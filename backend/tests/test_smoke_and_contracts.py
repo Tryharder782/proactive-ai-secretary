@@ -124,15 +124,12 @@ def test_sql_schema_does_not_require_pg_cron() -> None:
 # =============================================================================
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Ticket B-04: service modules still reference non-existent types.InteractionConfig and interaction.tool_calls",
-)
 def test_no_nonexistent_sdk_symbols() -> None:
     src = "\n".join(path.read_text(encoding="utf-8") for path in (REPO_ROOT / "backend" / "app").rglob("*.py"))
     assert not hasattr(types, "InteractionConfig")
     assert "InteractionConfig" not in src
     assert ".tool_calls" not in src
+    assert ".outputs" not in src
 
 
 @pytest.mark.xfail(

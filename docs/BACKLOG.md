@@ -20,7 +20,7 @@
 | B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | done | O-01 |
 | B-02 | Settings module, `.env`, no fake API key, model IDs centralized | done | B-01 |
 | B-03 | Split `main.py` monolith into modules (no behaviour change) | done | B-02 |
-| B-04 | LLM gateway + migrate all Interactions calls to the real API | todo | B-03 |
+| B-04 | LLM gateway + migrate all Interactions calls to the real API | done | B-03 |
 | B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | todo | B-03 |
 | B-06 | Shared tool dispatcher, bounded loop, tool errors as results | todo | B-04, B-05 |
 | B-07 | TTS: WAV output, base64, latency | todo | B-04 |
@@ -141,15 +141,21 @@ REST/WS dependencies and explicit helper/job arguments replace the module-global
 the pre-refactor fixture exactly. Prompt text and persona/tool definitions were verified unchanged.
 Known SDK, tool-loop and Live bridge defects remain assigned to B-04/B-06/B-10.
 
-### B-04 — LLM gateway + real Interactions API · todo
+### B-04 — LLM gateway + real Interactions API · done
 Problem: every LLM call uses non-existent `types.InteractionConfig` / `types.ThinkingConfig` (`main.py:331, 386, 471, 538, 604, 708, 763`),
 reads non-existent `interaction.tool_calls` (`:616`) and `interaction.outputs` (`:341`). It will crash on the first request.
 Spec: `docs/sdk-reference/google-genai-interactions.md` §1–5.
-- [ ] `services/llm.py`: thin async wrapper (`create_interaction(...)`, `extract_function_calls(interaction)`, `function_result(...)`) — the only module that touches `client.aio.interactions`
-- [ ] Orchestrator, subagent spawn/turn, homework worker, archivist migrated (`generation_config={"thinking_level", "temperature"}`, `response_format` for JSON)
-- [ ] `FakeLLMClient` in `tests/` that returns scripted `Interaction`-like objects; unit tests for the orchestrator loop with 0, 1 and 2 rounds of tool calls
-- [ ] xfail test `test_no_nonexistent_sdk_symbols` flips to pass (remove the marker)
-- [ ] Docs updated if any runtime behaviour differs from the reference (mark ⚠ items as ✅)
+- [x] `services/llm.py`: thin async wrapper (`create_interaction(...)`, `extract_function_calls(interaction)`, `function_result(...)`) — the only module that touches `client.aio.interactions`
+- [x] Orchestrator, subagent spawn/turn, homework worker, archivist migrated (`generation_config={"thinking_level", "temperature"}`, `response_format` for JSON)
+- [x] `FakeLLMClient` in `tests/` that returns scripted `Interaction`-like objects; unit tests for the orchestrator loop with 0, 1 and 2 rounds of tool calls
+- [x] xfail test `test_no_nonexistent_sdk_symbols` flips to pass (remove the marker)
+- [x] Docs updated if any runtime behaviour differs from the reference (mark ⚠ items as ✅)
+
+All Interactions consumers, including TTS, now use the injected gateway and verified SDK shapes. Pending
+calls come from `steps`; results carry `function_result`, call identity and JSON payload. Handled call ids
+are deduplicated. Tests cover REST orchestration, chaining, isolated tutor/homework sessions, structured
+reports, archivist schema and base64 audio using SDK-validated scripted responses. Real API behavior and
+model availability remain unverified (B-08); WAV output/reply gating remain B-07, dispatch hardening B-06.
 
 ### B-05 — Gemini-compatible tool schemas · todo
 Problem: `stage1_persona_and_tools.py:270-316` uses `Model.model_json_schema()` which emits `$defs` + `$ref`
@@ -329,4 +335,5 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-01 | Installed editable backend with dev dependencies in `.venv`; Ruff passed, pytest: 6 passed / 4 xfailed; documented verified Windows setup. |
 | 2026-11-04 | Codex | B-02 | Centralized typed settings and model defaults, loaded root `.env`, removed fake key, validated credentials before network startup; added ADR-004 and configuration tests. Ruff passed; pytest: 15 passed / 4 xfailed. |
 | 2026-11-04 | Codex | B-03 | Split backend into modules, introduced app-scoped runtime dependencies, updated imports/rules/skills and ADR-005. Exact OpenAPI baseline and two-app resource isolation verified; Ruff passed, pytest: 17 passed / 4 xfailed. |
+| 2026-11-04 | Codex | B-04 | Added injectable Interactions gateway, migrated all consumers to SDK-verified requests/results, guarded replayed call ids, added FakeLLMClient and API-flow tests, documented SDK output helpers and ADR-006. Ruff passed; pytest: 33 passed / 3 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |

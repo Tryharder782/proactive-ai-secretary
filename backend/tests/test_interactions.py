@@ -1,0 +1,265 @@
+"""B-04: real SDK shapes and isolated, scripted orchestration flows."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import UUID
+
+import httpx
+import pytest
+from google.genai._gaos.types import interactions as sdk
+
+from app.api import orchestrator, subagent
+from app.api.contracts import SubagentTurnRequest
+from app.config import Settings
+from app.main import create_app
+from app.runtime import AppState
+from app.schemas.persona import UserPersonaState
+from app.schemas.tools import DelegateHomeworkWorkerArgs, SpawnStudySubagentArgs
+from app.services.llm import extract_function_calls, function_result
+from app.services.study import spawn_isolated_study_subagent
+from app.services.tts import synthesize_tts_kick
+from app.workers.archivist import run_nightly_archivist_consolidation
+from app.workers.homework import run_background_homework_worker
+from tests.fakes import FakeLLMClient
+
+USER_ID = UUID("00000000-0000-0000-0000-000000000001")
+TASK_ID = "00000000-0000-0000-0000-000000000002"
+
+
+@pytest.fixture
+def persona() -> UserPersonaState:
+    return UserPersonaState(identity_summary={}, priority_matrix={}, energy_and_procrastination_patterns={})
+
+
+@pytest.fixture
+def state() -> AppState:
+    runtime = AppState()
+    runtime.settings = Settings(_env_file=None, gemini_api_key="test-only")
+    conn = Mock(execute=AsyncMock(), fetchval=AsyncMock(), fetch=AsyncMock())
+    transaction = Mock()
+    transaction.__aenter__ = AsyncMock()
+    transaction.__aexit__ = AsyncMock(return_value=False)
+    conn.transaction.return_value = transaction
+    acquire = Mock()
+    acquire.__aenter__ = AsyncMock(return_value=conn)
+    acquire.__aexit__ = AsyncMock(return_value=False)
+    runtime.db_pool = Mock(acquire=Mock(return_value=acquire))
+    return runtime
+
+
+def completed(identifier: str, text: str = "Принято.") -> dict:
+    return {
+        "id": identifier,
+        "status": "completed",
+        "steps": [
+            {"type": "model_output", "content": [{"type": "text", "text": text}]},
+        ],
+    }
+
+
+def task_call(identifier: str) -> dict:
+    return {
+        "type": "function_call",
+        "id": identifier,
+        "name": "create_task",
+        "arguments": {"title": "Сети", "category": "study_exam", "scheduled_at_iso": "2026-11-04T18:00:00+09:00"},
+    }
+
+
+@pytest.mark.parametrize("rounds", [0, 1, 2])
+@pytest.mark.parametrize("deep", [False, True])
+async def test_orchestrator_tool_rounds_and_chaining(
+    rounds: int,
+    deep: bool,
+    state: AppState,
+    persona: UserPersonaState,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = [task_call(f"call-{index}") for index in range(rounds)]
+    # Include prior steps in later responses to guard against repeated side effects.
+    script = [
+        {"id": f"turn-{index}", "status": "requires_action", "steps": calls[: index + 1]} for index in range(rounds)
+    ]
+    final = completed(f"turn-{rounds}", "Задачи сохранены.")
+    final["steps"] = calls + final["steps"]
+    script.append(final)
+    client = FakeLLMClient(script)
+    state.genai_client = client
+    repo = Mock(
+        get_persona_and_active_slice=AsyncMock(return_value=(persona, "[]")),
+        create_task_record=AsyncMock(return_value=TASK_ID),
+        append_episodic_log=AsyncMock(),
+    )
+    monkeypatch.setattr(orchestrator, "MemoryRepository", Mock(return_value=repo))
+    monkeypatch.setattr(orchestrator, "synthesize_tts_kick", AsyncMock(return_value=None))
+    monkeypatch.setattr(orchestrator, "compute_embedding", AsyncMock(return_value=None))
+    app = create_app()
+    app.state.runtime = state
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        response = await http.post(
+            "/api/v1/orchestrator/voice-turn",
+            json={
+                "user_id": str(USER_ID),
+                "voice_transcript": "Запланируй сети",
+                "previous_interaction_id": "resume-0",
+                "force_deep_planning": deep,
+            },
+        )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["interaction_id"] == f"turn-{rounds}"
+    assert body["spoken_reply"] == "Задачи сохранены."
+    assert len(body["executed_actions"]) == rounds
+    assert repo.create_task_record.await_count == rounds
+    repo.append_episodic_log.assert_awaited_once()
+    assert len(client.requests) == rounds + 1
+    initial = client.requests[0]
+    assert initial["previous_interaction_id"] == "resume-0"
+    assert initial["generation_config"] == {"thinking_level": "high" if deep else "low", "temperature": 0.3}
+    assert "ACTIVE_TASKS_36H" not in initial["system_instruction"]
+    assert "ACTIVE_TASKS_36H" in initial["input"]
+    assert all("messages" not in request for request in client.requests)
+    for index, request in enumerate(client.requests[1:]):
+        assert request["previous_interaction_id"] == f"turn-{index}"
+        assert request["generation_config"]["thinking_level"] == "low"
+        assert len(request["input"]) == 1
+        result = request["input"][0]
+        assert result["type"] == "function_result"
+        assert result["call_id"] == f"call-{index}"
+        assert result["name"] == "create_task"
+        assert result["is_error"] is False
+        assert json.loads(result["result"])["task_id"] == TASK_ID
+    assert not client.responses
+
+
+def test_function_call_extraction_and_error_result() -> None:
+    call = sdk.FunctionCallStep.model_validate(task_call("call-1"))
+    interaction = SimpleNamespace(status="requires_action", steps=[SimpleNamespace(type="thought"), call])
+    assert extract_function_calls(interaction) == [call]
+    result = function_result(call, {"error": "Ошибка команды"}, is_error=True)
+    sdk.FunctionResultStep.model_validate(result)
+    assert result["is_error"] is True
+    assert json.loads(result["result"]) == {"error": "Ошибка команды"}
+    assert "Ошибка" in result["result"]
+    interaction.status = "completed"
+    assert extract_function_calls(interaction) == []
+    interaction.status, interaction.steps = "requires_action", None
+    assert extract_function_calls(interaction) == []
+
+
+async def test_tutor_spawn_starts_fresh_with_compact_profile(
+    state: AppState,
+    persona: UserPersonaState,
+) -> None:
+    state.genai_client = FakeLLMClient([completed("tutor-1", "Что такое BGP?")])
+    repo = Mock(fetch_study_material_prefix=AsyncMock(return_value="BGP study material"))
+    result = await spawn_isolated_study_subagent(
+        USER_ID,
+        persona,
+        SpawnStudySubagentArgs(
+            task_id=TASK_ID,
+            topic="BGP",
+        ),
+        repo,
+        state=state,
+    )
+    request = state.genai_client.requests[0]
+    assert request["previous_interaction_id"] is None
+    assert request["model"] == state.settings.model_subagent_tutor
+    assert request["generation_config"] == {"thinking_level": "medium", "temperature": 0.3}
+    assert "BGP study material" in request["system_instruction"]
+    assert persona.extract_subagent_tutor_slice() in request["system_instruction"]
+    assert "ACTIVE_TASKS_36H" not in request["system_instruction"]
+    assert result.opening_question == "Что такое BGP?"
+
+
+@pytest.mark.parametrize("finish", [False, True])
+async def test_tutor_turn_chains_and_requests_json_only_on_finish(state: AppState, finish: bool) -> None:
+    report = {"summary_for_orchestrator": "Спринт завершён", "mastery_score": 80}
+    state.genai_client = FakeLLMClient([completed("tutor-2", json.dumps(report) if finish else "Продолжим")])
+    response = await subagent.handle_subagent_study_turn(
+        SubagentTurnRequest(
+            user_id=USER_ID,
+            task_id=UUID(TASK_ID),
+            subagent_interaction_id="tutor-1",
+            user_answer="BGP",
+            finish_sprint=finish,
+        ),
+        pool=state.db_pool,
+        state=state,
+    )
+    request = state.genai_client.requests[0]
+    assert request["previous_interaction_id"] == "tutor-1"
+    assert request["response_format"]["mime_type"] == ("application/json" if finish else "text/plain")
+    assert response.is_completed is finish
+    assert response.final_report == (report if finish else None)
+
+
+async def test_homework_worker_uses_fresh_interaction(state: AppState, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.workers import homework
+
+    state.genai_client = FakeLLMClient([completed("homework-1", "Draft markdown")])
+    repo = Mock(append_episodic_log=AsyncMock())
+    monkeypatch.setattr(homework, "MemoryRepository", Mock(return_value=repo))
+    await run_background_homework_worker(
+        USER_ID,
+        DelegateHomeworkWorkerArgs(
+            task_id=TASK_ID,
+            subject="История",
+            assignment_prompt="Краткий конспект",
+            target_ready_by_iso="2026-11-05T00:00:00Z",
+        ),
+        state=state,
+    )
+    request = state.genai_client.requests[0]
+    assert request["previous_interaction_id"] is None
+    assert request["generation_config"] == {"thinking_level": "medium", "temperature": 0.4}
+    repo.append_episodic_log.assert_awaited_once()
+
+
+async def test_archivist_uses_persona_json_schema(state: AppState, persona: UserPersonaState) -> None:
+    conn = state.db_pool.acquire.return_value.__aenter__.return_value
+    conn.fetchval.return_value = persona.model_dump_json()
+    conn.fetch.side_effect = [[], [{"title": "Сети", "status": "completed"}]]
+    state.genai_client = FakeLLMClient([completed("archive-1", persona.model_dump_json())])
+    result = await run_nightly_archivist_consolidation(USER_ID, state=state)
+    request = state.genai_client.requests[0]
+    assert request["model"] == state.settings.model_archivist_lite
+    assert request["response_format"] == {
+        "type": "text",
+        "mime_type": "application/json",
+        "schema": UserPersonaState.model_json_schema(),
+    }
+    assert result["status"] == "consolidated"
+    conn.execute.assert_awaited_once()
+
+
+@pytest.mark.parametrize("audio", [None, {"data": "cGNt", "mime_type": "audio/l16"}])
+async def test_tts_uses_gateway_and_returns_base64(state: AppState, audio: dict | None) -> None:
+    state.genai_client = FakeLLMClient(
+        [
+            {
+                "id": "tts-1",
+                "status": "completed",
+                "steps": [
+                    {"type": "model_output", "content": [{"type": "audio", **audio}] if audio else []},
+                ],
+            }
+        ]
+    )
+    result = await synthesize_tts_kick("Пора заниматься", state=state)
+    assert result == (audio["data"] if audio else None)
+    assert state.genai_client.requests[0]["response_modalities"] == ["audio"]
+
+
+def test_only_gateway_touches_interactions_create() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "app"
+    callers = [
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*.py")
+        if ".aio.interactions.create(" in path.read_text(encoding="utf-8")
+    ]
+    assert callers == ["services/llm.py"]

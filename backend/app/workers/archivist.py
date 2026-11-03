@@ -2,18 +2,17 @@ import json
 from typing import Any, Dict
 from uuid import UUID
 
-from google.genai import types
-
 from app.prompts import (
     NIGHTLY_ARCHIVIST_SYSTEM_PROMPT,
 )
 from app.runtime import AppState
 from app.schemas.persona import UserPersonaState
-
+from app.services.llm import create_interaction
 
 # =============================================================================
 # 5. BACKGROUND WORKERS ("ХАЛТУРА" HOMEWORK DRAFTER & NIGHTLY ARCHIVIST)
 # =============================================================================
+
 
 async def run_nightly_archivist_consolidation(user_id: UUID, *, state: AppState) -> Dict[str, Any]:
     """
@@ -60,15 +59,17 @@ async def run_nightly_archivist_consolidation(user_id: UUID, *, state: AppState)
         }
 
         # Invoke `gemini-3.6-flash-lite` via Interactions API with structured JSON output
-        interaction = await state.genai_client.aio.interactions.create(
+        interaction = await create_interaction(
+            state.genai_client,
             model=state.settings.model_archivist_lite,
             system_instruction=NIGHTLY_ARCHIVIST_SYSTEM_PROMPT,
             input=json.dumps(daily_digest, ensure_ascii=False, default=str),
-            config=types.InteractionConfig(
-                response_mime_type="application/json",
-                response_schema=UserPersonaState,
-                temperature=0.2,
-            ),
+            generation_config={"temperature": 0.2},
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": UserPersonaState.model_json_schema(),
+            },
         )
 
         updated_persona = UserPersonaState.model_validate_json(interaction.output_text)

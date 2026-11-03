@@ -8,7 +8,8 @@
 
 The imported code (now in `backend/app/api/`, `services/` and `workers/`) was written against a **non-existent** API shape:
 `types.InteractionConfig`, `types.ThinkingConfig` inside it, `interaction.tool_calls`, `interaction.outputs[*].inline_data`.
-None of those exist on the Interactions API. Ticket **B-04** migrates the code to the shapes below.
+None of those exist on the Interactions API. **B-04** migrated the Interactions consumers to the shapes below
+through `backend/app/services/llm.py`. Live API migration remains in B-10.
 
 ---
 
@@ -57,6 +58,12 @@ There is **no** `thinking_config` / `ThinkingConfig` on the Interactions API —
 - `usage`: `total_input_tokens`, `total_cached_tokens`, `total_output_tokens`, `total_thought_tokens`, `total_tokens`
   → log these to enforce the 300–600 token budget and confirm cache hits.
 
+✅ Rechecked on 2026-11-04 against installed `google-genai==2.34.0`: `Interaction._populate_output_helpers`
+derives `output_text` from `model_output` step content during validation. Test fixtures must provide text
+as `{"type":"model_output","content":[{"type":"text","text":"..."}]}` rather than only setting
+`output_text`. Audio can likewise be supplied as an audio content item in that step. `FakeLLMClient`
+validates scripted responses and outgoing requests with the installed SDK models; no API calls are made.
+
 ## 4. Function-calling loop (pattern) ✅ shapes / ⚠ loop semantics
 
 ```python
@@ -96,13 +103,17 @@ spoken_reply = interaction.output_text or "Принято."
 ⚠ Whether `steps` of a chained interaction contains only the *new* steps or the whole history — verify on the
 first real call and document here. Filter by call ids already handled if needed.
 
+B-04 runtime behavior: execute function-call steps only while status is `requires_action`, and track handled
+call ids across responses in one turn. Tests include cumulative steps to ensure old commands are not repeated.
+The tool-round cap and error-to-result handling remain in B-06. Actual server step-history semantics remain ⚠.
+
 ## 5. Structured JSON output ✅
 
 ```python
 response_format={"type": "text", "mime_type": "application/json", "schema": UserPersonaState.model_json_schema()}
 ```
 (`schema` is the wire alias of `TextResponseFormat.schema_`). Then `UserPersonaState.model_validate_json(interaction.output_text)`.
-⚠ The schema may need `$defs`/`$ref` inlined — see ticket B-03.
+⚠ The schema may need `$defs`/`$ref` inlined — tool schema compatibility is tracked in B-05.
 
 ## 6. TTS via Interactions ✅ shapes / ⚠ voices
 
@@ -118,6 +129,9 @@ audio_b64 = interaction.output_audio.data if interaction.output_audio else None 
 ```
 `AudioResponseFormat.mime_type` ∈ `audio/mp3 | audio/ogg_opus | audio/l16 | audio/wav | audio/alaw | audio/mulaw`;
 also `sample_rate`, `bit_rate`, `delivery` (`inline`/`uri`).
+
+B-04 routes TTS through the gateway and returns `output_audio.data` as base64. It explicitly requests
+`audio/l16` to retain the existing PCM behavior; switching to WAV and applying the reply-TTS setting remain B-07.
 
 ## 7. Live API (realtime voice) ✅ signatures
 

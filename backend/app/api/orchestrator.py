@@ -4,7 +4,6 @@ from typing import Any, Dict, List, Optional
 
 import asyncpg
 from fastapi import APIRouter, BackgroundTasks, Depends
-from google.genai import types
 
 from app.api.contracts import (
     ActiveSubagentSession,
@@ -28,6 +27,7 @@ from app.schemas.tools import (
     SyncAndroidAlarmStateArgs,
 )
 from app.services.embeddings import compute_embedding
+from app.services.llm import create_interaction, extract_function_calls, function_result
 from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
 from app.workers.homework import run_background_homework_worker
@@ -38,6 +38,7 @@ router = APIRouter()
 # =============================================================================
 # 7. MAIN ORCHESTRATOR ENDPOINT (`/api/v1/orchestrator/voice-turn`)
 # =============================================================================
+
 
 @router.post("/api/v1/orchestrator/voice-turn", response_model=VoiceTurnResponse)
 async def handle_orchestrator_voice_turn(
@@ -68,28 +69,27 @@ async def handle_orchestrator_voice_turn(
     # Dynamic thinking_level selection: "low" for fast command routing, "high" for complex schedule conflicts
     thinking_level = "high" if req.force_deep_planning else "low"
 
-    interaction = await state.genai_client.aio.interactions.create(
+    interaction = await create_interaction(
+        state.genai_client,
         model=state.settings.model_orchestrator,
         system_instruction=system_prompt,
         input=turn_input,
         previous_interaction_id=req.previous_interaction_id,
         tools=ORCHESTRATOR_TOOL_DECLARATIONS,
-        config=types.InteractionConfig(
-            thinking_config=types.ThinkingConfig(thinking_level=thinking_level),
-            temperature=0.3,
-        ),
+        generation_config={"thinking_level": thinking_level, "temperature": 0.3},
     )
 
     executed_actions: List[Dict[str, Any]] = []
     alarm_directive: Optional[AndroidAlarmDirective] = None
     subagent_session: Optional[ActiveSubagentSession] = None
     tool_outputs_for_model: List[Dict[str, Any]] = []
+    handled_call_ids: set[str] = set()
 
     # Process function calls emitted by `gemini-3.8-flash`
-    while getattr(interaction, "tool_calls", None):
-        tool_outputs_for_model.clear()
+    while calls := [call for call in extract_function_calls(interaction) if call.id not in handled_call_ids]:
+        tool_outputs_for_model = []
 
-        for call in interaction.tool_calls:
+        for call in calls:
             fn_name = call.name
             fn_args = call.arguments if isinstance(call.arguments, dict) else json.loads(call.arguments)
             result_payload: Dict[str, Any] = {}
@@ -168,25 +168,17 @@ async def handle_orchestrator_voice_turn(
                 result_payload = {"matches": memories}
                 executed_actions.append({"tool": fn_name, "matches_count": len(memories)})
 
-            tool_outputs_for_model.append(
-                {
-                    "type": "tool_result",
-                    "call_id": call.id,
-                    "name": fn_name,
-                    "output": json.dumps(result_payload, ensure_ascii=False, default=str),
-                }
-            )
+            tool_outputs_for_model.append(function_result(call, result_payload))
+            handled_call_ids.add(call.id)
 
         # Return tool outputs to the SAME server-side interaction via `previous_interaction_id`
-        interaction = await state.genai_client.aio.interactions.create(
+        interaction = await create_interaction(
+            state.genai_client,
             model=state.settings.model_orchestrator,
             previous_interaction_id=interaction.id,
             input=tool_outputs_for_model,
             tools=ORCHESTRATOR_TOOL_DECLARATIONS,
-            config=types.InteractionConfig(
-                thinking_config=types.ThinkingConfig(thinking_level="low"),
-                temperature=0.3,
-            ),
+            generation_config={"thinking_level": "low", "temperature": 0.3},
         )
 
     spoken_reply = interaction.output_text or "Принято."

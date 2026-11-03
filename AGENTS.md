@@ -95,6 +95,7 @@ Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass onc
 - `backend/app/prompts.py` — cache-aligned prompt builders (orchestrator, tutor, worker, archivist, TTS)
 - `backend/app/api/` — Android contracts, orchestrator / study / Live / internal routes
 - `backend/app/db/repository.py`, `services/`, `workers/` — persistence, TTS / embeddings / tutor, background jobs
+- `backend/app/services/llm.py` — only Interactions SDK entry point; call extraction and function-result helpers
 - `backend/migrations/001_init_schema.sql` — Postgres 16 + pgvector schema and SQL functions
 - `backend/tests/` — pytest suite (`xfail` tests mark known bugs; flip them when fixing the ticket)
 - `android-app/.../voice/PowerButtonAndMcpService.kt` — Live audio client, power-button overlay, AppFunctions, REST client

@@ -1,7 +1,5 @@
 from uuid import UUID
 
-from google.genai import types
-
 from app.api.contracts import (
     ActiveSubagentSession,
 )
@@ -14,11 +12,12 @@ from app.schemas.persona import UserPersonaState
 from app.schemas.tools import (
     SpawnStudySubagentArgs,
 )
-
+from app.services.llm import create_interaction
 
 # =============================================================================
 # 6. ISOLATED SUBAGENT TUTOR ENGINE (`gemini-4-argon` + 95% Implicit Caching)
 # =============================================================================
+
 
 async def spawn_isolated_study_subagent(
     user_id: UUID,
@@ -45,17 +44,16 @@ async def spawn_isolated_study_subagent(
     subtopics_str = ", ".join(args.focus_subtopics) if args.focus_subtopics else "ключевые темы по правилу Парето 20/80"
 
     # Zero-history call to `gemini-4-argon`
-    subagent_interaction = await state.genai_client.aio.interactions.create(
+    subagent_interaction = await create_interaction(
+        state.genai_client,
         model=state.settings.model_subagent_tutor,
         system_instruction=cached_system_prompt,
         input=(
             f"Начинаем {args.time_limit_min}-минутный спринт по теме: '{args.topic}'. "
             f"Фокус: {subtopics_str}. Задай первый жесткий проверочный вопрос без прелюдий."
         ),
-        config=types.InteractionConfig(
-            thinking_config=types.ThinkingConfig(thinking_level="medium"),
-            temperature=0.3,
-        ),
+        previous_interaction_id=None,
+        generation_config={"thinking_level": "medium", "temperature": 0.3},
     )
 
     async with state.db_pool.acquire() as conn:

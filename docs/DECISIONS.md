@@ -49,3 +49,11 @@
 - **Status:** Accepted
 - **Context:** `main.py` mixed route contracts, persistence, prompts, SDK calls and workers around a mutable module-global state, preventing independent application instances.
 - **Decision:** Keep application creation, lifespan and router registration in `main.py`. Store the typed `AppState` container at `app.state.runtime`; resolve it via `HTTPConnection` dependencies for both REST and WebSocket routes. Pass it explicitly to services and background jobs. Separate contracts/routes (`api/`), persona/tool schemas (`schemas/`), prompt builders (`prompts.py`), repository (`db/`), helpers (`services/`) and workers (`workers/`). Preserve the existing OpenAPI exactly and keep known SDK/dispatcher defects for B-04/B-06/B-10. No new dependencies.
+
+---
+
+## ADR-006 — Thin, injectable Interactions gateway (B-04)
+- **Date:** 2026-11-04
+- **Status:** Accepted
+- **Context:** Interactions consumers used nonexistent SDK config classes and tool-response fields. Tests need to validate real SDK contracts without credentials or network access.
+- **Decision:** Only `services/llm.py` calls `client.aio.interactions.create`. Pass the application client explicitly, use dictionary `generation_config` and `response_format`, and retain raw interaction responses behind small structural protocols. Extract pending calls from `steps` only for `requires_action`; serialize results as `function_result` with original call ids, names and `is_error`. The orchestrator deduplicates handled call ids within each turn. Tutors and homework workers start fresh interactions; subsequent tutor turns and orchestrator results chain via `previous_interaction_id`. Scripted tests validate requests/responses against installed SDK types. Live and embeddings retain their separate APIs. WAV output, bounded dispatch and API model verification remain in B-07/B-06/B-08.

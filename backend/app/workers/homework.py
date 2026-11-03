@@ -1,8 +1,6 @@
 import logging
 from uuid import UUID
 
-from google.genai import types
-
 from app.db.repository import MemoryRepository
 from app.prompts import (
     HOMEWORK_WORKER_SYSTEM_PROMPT,
@@ -11,6 +9,7 @@ from app.runtime import AppState
 from app.schemas.tools import (
     DelegateHomeworkWorkerArgs,
 )
+from app.services.llm import create_interaction
 
 logger = logging.getLogger("proactive_ai_backend")
 
@@ -18,6 +17,7 @@ logger = logging.getLogger("proactive_ai_backend")
 # =============================================================================
 # 5. BACKGROUND WORKERS ("ХАЛТУРА" HOMEWORK DRAFTER & NIGHTLY ARCHIVIST)
 # =============================================================================
+
 
 async def run_background_homework_worker(
     user_id: UUID,
@@ -33,14 +33,13 @@ async def run_background_homework_worker(
     logger.info(f"[HomeworkWorker] Starting background draft for task {args.task_id} ({args.subject})")
     repo = MemoryRepository(state.db_pool)
 
-    interaction = await state.genai_client.aio.interactions.create(
+    interaction = await create_interaction(
+        state.genai_client,
         model=state.settings.model_orchestrator,
         system_instruction=HOMEWORK_WORKER_SYSTEM_PROMPT,
         input=(f"Предмет: {args.subject}\nФормат: {args.output_format}\nЗадание: {args.assignment_prompt}"),
-        config=types.InteractionConfig(
-            thinking_config=types.ThinkingConfig(thinking_level="medium"),
-            temperature=0.4,
-        ),
+        previous_interaction_id=None,
+        generation_config={"thinking_level": "medium", "temperature": 0.4},
     )
 
     draft_text = interaction.output_text

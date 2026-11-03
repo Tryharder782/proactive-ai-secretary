@@ -2,13 +2,13 @@ import json
 
 import asyncpg
 from fastapi import APIRouter, Depends
-from google.genai import types
 
 from app.api.contracts import (
     SubagentTurnRequest,
     SubagentTurnResponse,
 )
 from app.runtime import AppState, get_db, get_runtime
+from app.services.llm import create_interaction
 
 router = APIRouter()
 
@@ -16,6 +16,7 @@ router = APIRouter()
 # =============================================================================
 # 8. SUBAGENT TUTOR STEP ENDPOINT (`/api/v1/subagent/study-turn`)
 # =============================================================================
+
 
 @router.post("/api/v1/subagent/study-turn", response_model=SubagentTurnResponse)
 async def handle_subagent_study_turn(
@@ -30,15 +31,13 @@ async def handle_subagent_study_turn(
     """
     user_input = "[FINISH_SPRINT] Подведи итог и верни JSON-отчет." if req.finish_sprint else req.user_answer
 
-    interaction = await state.genai_client.aio.interactions.create(
+    interaction = await create_interaction(
+        state.genai_client,
         model=state.settings.model_subagent_tutor,
         previous_interaction_id=req.subagent_interaction_id,
         input=user_input,
-        config=types.InteractionConfig(
-            thinking_config=types.ThinkingConfig(thinking_level="medium"),
-            response_mime_type="application/json" if req.finish_sprint else "text/plain",
-            temperature=0.3,
-        ),
+        generation_config={"thinking_level": "medium", "temperature": 0.3},
+        response_format={"type": "text", "mime_type": "application/json" if req.finish_sprint else "text/plain"},
     )
 
     output_text = interaction.output_text
