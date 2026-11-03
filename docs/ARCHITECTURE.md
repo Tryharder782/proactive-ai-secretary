@@ -1,0 +1,155 @@
+# Architecture — Proactive AI Life-Manager & Escalation Engine
+
+> Detailed design. Rules derived from it are in `AGENTS.md` §1. Status of each part: `docs/BACKLOG.md`.
+
+## 1. Product in one paragraph
+
+A personal anti-procrastination assistant for a university student. The user talks to it by holding the
+**Android power button** (or via the Android 17 system agent through AppFunctions/MCP). A backend
+**Orchestrator** (`gemini-3.8-flash`) turns speech into task-state changes. Routine homework ("халтура")
+is drafted in the background by an AI worker; exam prep is enforced as live sprints with an isolated
+**`gemini-4-argon` tutor**. When the user procrastinates, the phone escalates: notification → voice nag →
+**un-swipeable full-screen lock** with a sarcastic TTS "kick" and a live voice channel where the user can
+bargain for a delay — but only in exchange for a locked-in minimum `fallback_action`.
+
+## 2. Components
+
+```mermaid
+flowchart LR
+    subgraph Android["Android 17 client (android-app/)"]
+        PB["Power button overlay<br/>VoiceInteractionSession"]
+        MCP["AppFunctions / MCP service"]
+        ESC["Escalation engine<br/>AlarmManager + FGS"]
+        LOCK["FullScreenLockActivity"]
+    end
+    subgraph Backend["FastAPI backend (backend/)"]
+        ORC["/api/v1/orchestrator/voice-turn"]
+        SUB["/api/v1/subagent/study-turn"]
+        WS["/ws/v1/live-voice/{user_id}"]
+        CRON["/internal/cron/nightly-archivist"]
+        HW["Homework worker (background)"]
+    end
+    subgraph Gemini["Gemini API"]
+        F["gemini-3.8-flash"]
+        A["gemini-4-argon"]
+        T["gemini-3.8-flash-tts"]
+        L["Live model"]
+        E["Embeddings"]
+        LITE["Flash-Lite (archivist)"]
+    end
+    DB[("PostgreSQL 16 + pgvector")]
+
+    PB -- "PCM 16k over WS" --> WS
+    MCP -- REST --> ORC
+    LOCK -- "REST / WS" --> ORC
+    LOCK --> WS
+    ORC -- "alarm_directive" --> ESC
+    ESC --> LOCK
+    ORC --> F
+    ORC --> T
+    ORC --> HW --> F
+    ORC -- "spawn" --> A
+    SUB --> A
+    WS --> L
+    CRON --> LITE
+    ORC --> E
+    ORC --> DB
+    SUB --> DB
+    HW --> DB
+    CRON --> DB
+```
+
+## 3. Three-layer memory (PostgreSQL)
+
+| Layer | Table | In prompt? | Size | Written by |
+|---|---|---|---|---|
+| 1 Persona | `user_persona_state.persona_payload` (JSONB, 1 row/user) | Always — in `system_instruction` (cached prefix) | ≤ 350 tokens | Nightly archivist; `reschedule_task` bumps `current_resistance_level` |
+| 2 Active tasks | `tasks_state_machine` | Only the 36h slice from `get_active_tasks_slice()` with minified keys `id,title,cat,st,at,dur_m,esc,snoozes,last_excuse,fallback,ai_ready` | ~150–250 tokens | Tool calls |
+| 3 Cold archive | `episodic_logs` (+ `embedding vector(768)`, HNSW cosine) | Never by default; only via `search_memory` tool → `search_episodic_memory()` | 0 at rest | Every voice turn (background) |
+| — | `study_materials_registry` | Tutor only, as `<CACHED_STUDY_MATERIAL>` | large, cached | (no upload endpoint yet) |
+
+Enums: `task_category` = `study_exam | study_routine | life | project`;
+`task_status` = `pending | in_progress | snoozed | delegated | completed | failed_abandoned`;
+`escalation_level` = `soft_push | voice_nag | fullscreen_lock`.
+
+## 4. Prompt layout & caching
+
+```
+system_instruction (deterministic, cache prefix):
+  ORCHESTRATOR_STATIC_SYSTEM_HEADER
+  <USER_PERSONA_STATE>{compact persona json}</USER_PERSONA_STATE>
+input (dynamic):
+  <RUNTIME_STATE now=".." trigger="..">
+    <ACTIVE_TASKS_36H>[...]</ACTIVE_TASKS_36H>
+  </RUNTIME_STATE>
+  <USER_VOICE>...</USER_VOICE>
+```
+Tutor: `SUBAGENT_TUTOR_STATIC_HEADER` → `<CACHED_STUDY_MATERIAL>` → `<USER_LEARNING_PROFILE>` → `<SESSION_CONFIG>`.
+Persona changes at most once a day (03:00) + on resistance bumps, so the prefix stays hot during the day.
+
+## 5. Orchestrator tools
+
+| Tool | Effect |
+|---|---|
+| `create_task` | Insert into Layer 2 (`study_routine` → `delegatable_to_ai=True`, status `delegated`) |
+| `reschedule_task` | Snooze: new time, `snooze_count+1`, append excuse, raise escalation, lock `fallback_action`, bump resistance |
+| `delegate_homework_worker` | Queue background draft (fresh `gemini-3.8-flash` session) |
+| `spawn_study_subagent` | Create isolated `gemini-4-argon` session; store id in `tasks_state_machine.active_interaction_id` |
+| `sync_android_alarm_state` | Pre-synthesize TTS kick; return `alarm_directive` for the phone |
+| `search_memory` | Vector search over Layer 3 |
+
+## 6. Main flows
+
+### 6.1 Voice turn (REST)
+```mermaid
+sequenceDiagram
+    participant P as Phone
+    participant B as Backend
+    participant DB as Postgres
+    participant G as gemini-3.8-flash
+    P->>B: POST voice-turn {user_id, transcript, previous_interaction_id?}
+    B->>DB: persona + get_active_tasks_slice()
+    B->>G: interactions.create(system=static+persona, input=state+voice, tools)
+    loop while function_call steps (bounded)
+        G-->>B: function_call(s)
+        B->>DB: execute tool(s)
+        B->>G: input=[function_result...], previous_interaction_id
+    end
+    G-->>B: output_text
+    B-->>P: spoken_reply, tts_audio_base64, alarm_directive?, subagent_session?
+    B-)DB: episodic log + embedding (background)
+```
+
+### 6.2 Escalation ladder (Android)
+`soft_push` (notification + TTS ping) → after 10 min ignored → `voice_nag` (overlay + TTS + mic) →
+`fullscreen_lock` (`setAlarmClock`, full-screen intent over games/video, Back blocked, `STREAM_ALARM` ≥ 70%,
+TTS kick, then Live mic). Exit only via server-confirmed reschedule (with `fallback_action`) or a sprint.
+
+### 6.3 Study sprint
+`spawn_study_subagent` → opening question → client loops `POST /api/v1/subagent/study-turn` with
+`subagent_interaction_id` → `finish_sprint=True` → tutor returns JSON report
+`{status, mastery_score, weak_spots, summary_for_orchestrator}` → stored in `subagent_result_summary`.
+Only the report flows back into the Orchestrator's world.
+
+### 6.4 Nightly archivist (03:00)
+Reads unconsolidated `episodic_logs` + 24h task stats → Flash-Lite with JSON schema `UserPersonaState`
+→ overwrite Layer 1 → mark logs consolidated. Scheduler: not implemented yet (pg_cron is not in the
+`pgvector/pgvector` image) — see backlog.
+
+## 7. Android entry points
+
+- **Path A — power button:** app must hold the Assistant role. `ProactiveVoiceInteractionService` →
+  `ProactiveVoiceSessionService` → `ProactivePowerButtonSession` (Compose overlay) streaming PCM 16 kHz up /
+  24 kHz down over `/ws/v1/live-voice/{user_id}`.
+- **Path B — Android 17 system agent:** `@AppFunction` tools `schedule_smart_task`, `reschedule_freeform`,
+  `delegate_homework`, `start_exam_prep` — each forwards a synthesized phrase to `voice-turn`.
+- **Escalation:** `EscalationAlarmScheduler` (caches TTS audio, arms alarm) → `EscalationAlarmReceiver`
+  (wakelock) → `EscalationForegroundService` (notification with full-screen intent) → `FullScreenLockActivity`.
+
+## 8. Not designed yet (open questions)
+
+- Authentication / multi-device identity (currently `user_id` is trusted from the client, hardcoded on Android).
+- Timezones (`get_active_tasks_slice` renders UTC; persona windows like `"18:30-21:30"` are local time).
+- Study materials ingestion (upload, chunking to fit cache limits).
+- Where homework artifacts are stored and how the user reviews them on the phone.
+- Deployment target for the backend (needs a public HTTPS/WSS URL reachable from the phone).

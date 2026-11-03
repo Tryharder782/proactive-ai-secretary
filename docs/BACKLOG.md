@@ -1,0 +1,313 @@
+# BACKLOG — work queue
+
+> How to use: take the **first `todo` ticket in the lowest open phase** whose dependencies are `done`.
+> Statuses: `todo` · `doing` · `done` · `blocked` (write why) · `owner` (needs the human: accounts, installs, decisions).
+> Line references point to the code as imported in commit `9417ff3` and may drift — search by symbol.
+> When you finish a ticket: set status, tick criteria, add a line to **Session log** at the bottom.
+
+## Overview
+
+| ID | Title | Status | Depends on |
+|---|---|---|---|
+| F-00 | Repo setup, agent docs, verified SDK reference | done | — |
+| F-01 | Minimal boot fixes (import path, pg_cron, unused imports) + smoke tests + CI | done | F-00 |
+| **Phase 0 — owner environment** ||||
+| O-01 | Install Python 3.12+ (or `uv`) | owner | — |
+| O-02 | Install Docker Desktop (Postgres + pgvector) | owner | — |
+| O-03 | Gemini API key in `.env` | owner | — |
+| O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
+| **Phase 1 — backend foundation** ||||
+| B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | todo | O-01 |
+| B-02 | Settings module, `.env`, no fake API key, model IDs centralized | todo | B-01 |
+| B-03 | Split `main.py` monolith into modules (no behaviour change) | todo | B-02 |
+| B-04 | LLM gateway + migrate all Interactions calls to the real API | todo | B-03 |
+| B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | todo | B-03 |
+| B-06 | Shared tool dispatcher, bounded loop, tool errors as results | todo | B-04, B-05 |
+| B-07 | TTS: WAV output, base64, latency | todo | B-04 |
+| B-08 | Verify model IDs with a real key (archivist, live, embeddings) | todo | B-02, O-03 |
+| B-09 | DB: migration runner, idempotent schema, persona default fix, pgvector codec | todo | B-01, O-02 |
+| **Phase 2 — backend completeness** ||||
+| B-10 | Live WS bridge rewrite (real Live API, server-side tool execution) | todo | B-06, B-08 |
+| B-11 | Integration tests on real Postgres | todo | B-09 |
+| B-12 | Auth: per-device bearer token, protect `/internal/*` | todo | B-03 |
+| B-13 | Archivist scheduler (all users, local 03:00) | todo | B-04, B-09 |
+| B-14 | Homework worker: artifact storage, failure status, fetch endpoint | todo | B-06 |
+| B-15 | Backend Dockerfile + compose service + `/healthz` | todo | B-02 |
+| B-16 | Token-budget telemetry (usage logging + budget test) | todo | B-04 |
+| **Phase 3 — Android builds** ||||
+| A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | todo | O-04 |
+| A-02 | Manifest ↔ code consistency | todo | A-01 |
+| A-03 | Split Kotlin files, one class per file | todo | A-02 |
+| A-04 | `BuildConfig` for backend URL / user id / token; debug network config | todo | A-01 |
+| A-05 | Networking layer: OkHttp 4 API, typed DTOs, error handling | todo | A-03, A-04 |
+| A-06 | ComposeView lifecycle inside `VoiceInteractionSession` | todo | A-03 |
+| A-07 | Onboarding + runtime permissions + Assistant role | todo | A-02 |
+| **Phase 4 — Android correctness & integration** ||||
+| A-08 | Escalation reliability (persisted alarms, boot, FGS rules, auto-escalation) | todo | A-05 |
+| A-09 | Live voice contract with backend; lock release only on confirmed results | todo | A-05, B-10 |
+| A-10 | Study sprint UI (answer tutor, finish sprint) | todo | A-05 |
+| A-11 | AppFunctions aligned with the real `androidx.appfunctions` + KSP | todo | A-03 |
+| **Phase 5 — product gaps (need owner decisions first)** ||||
+| P-01 | Identity & auth design | owner | — |
+| P-02 | Timezone model | todo | — |
+| P-03 | Study materials ingestion | todo | B-09 |
+| P-04 | "Today" task screen in the app | todo | A-05 |
+| P-05 | Review homework drafts on the phone | todo | B-14, A-05 |
+| P-06 | Backend deployment target (public HTTPS/WSS) | owner | B-15 |
+
+---
+
+## Done
+
+### F-00 — Repo setup · done
+Git repo, `.gitignore`/`.gitattributes`/`.editorconfig`, `AGENTS.md` (single source of rules), `GEMINI.md` pointer,
+`.agent/` → `.agents/` (duplicate rules file removed), `docs/` (this backlog, architecture, decisions,
+`sdk-reference/google-genai-interactions.md` verified against `google-genai==2.34.0`).
+
+### F-01 — Minimal boot fixes · done
+- `main.py` imported `stage1_persona_and_tools` as a top-level module → `uvicorn app.main:app` crashed with `ModuleNotFoundError`. Now package-relative imports.
+- `001_init_schema.sql` did `CREATE EXTENSION pg_cron` — not present in `pgvector/pgvector:pg16`; docker init runs with `ON_ERROR_STOP`, so **no tables were created at all**. Line removed (scheduler → B-13).
+- Removed 5 unused imports (ruff F401).
+- `backend/tests/`: smoke tests + `xfail(strict=True)` tests for known bugs. `.github/workflows/backend-ci.yml`.
+
+---
+
+## Phase 0 — owner
+
+### O-01 — Python 3.12+ · owner
+`pyproject.toml` requires `>=3.12`. On this machine `py -0p` shows 3.11 working, and 3.13 registered but its
+executable is missing (broken install). Fix: reinstall Python 3.13 from python.org, **or** install `uv`
+(`winget install astral-sh.uv`) and let it manage Python (`uv python install 3.12`).
+
+### O-02 — Docker Desktop · owner
+Needed for `docker compose up -d db` (Postgres 16 + pgvector). Alternative: a hosted Postgres with pgvector
+(Supabase/Neon) → put its URL in `DATABASE_URL`.
+
+### O-03 — Gemini API key · owner
+`copy .env.example .env`, set `GEMINI_API_KEY`. Never commit `.env`.
+
+### O-04 — Android toolchain · owner
+Android Studio (latest), SDK Platform **37** (currently only `android-36.1` is installed), build-tools,
+an emulator image for API 37 or a real Android 17 device.
+
+---
+
+## Phase 1 — backend foundation
+
+### B-01 — Dev environment green · todo
+- [ ] `cd backend; py -3.12 -m venv .venv` (or `uv venv -p 3.12`), `.venv\Scripts\python -m pip install -e ".[dev]"`
+- [ ] `python -m ruff check .` and `python -m pytest -q` pass (xfails allowed)
+- [ ] README "Быстрый старт" commands confirmed working on Windows; fix README if not
+
+### B-02 — Settings module · todo
+Problem: `main.py:59-68` reads env directly; `GEMINI_API_KEY` has a fake default (`"AIzaSy_NOV2026_PRODUCTION_KEY"`)
+so a missing key fails late with a confusing API error; nothing loads `.env`; model IDs are module constants.
+- [ ] `app/config.py` with `pydantic-settings` `Settings` (`database_url`, `gemini_api_key: SecretStr` **required**, all model IDs, `max_tool_rounds`, `enable_reply_tts`), reads `.env`
+- [ ] App fails at startup with a clear message if the key is missing
+- [ ] `.env.example` lists every setting with comments
+- [ ] Record the `pydantic-settings` dependency in `DECISIONS.md`
+
+### B-03 — Split the monolith · todo
+`main.py` is 880 lines mixing API models, repository, LLM calls, workers and WS. Pure move, **no behaviour change**.
+Suggested layout:
+```
+app/
+  main.py            # create_app(), lifespan, router include only
+  config.py          # (B-02)
+  schemas/persona.py, schemas/tools.py      # from stage1_persona_and_tools.py
+  prompts.py                                # from stage2_prompts.py
+  api/contracts.py                          # VoiceTurnRequest/Response, Subagent*, AndroidAlarmDirective
+  api/orchestrator.py, api/subagent.py, api/live.py, api/internal.py
+  db/repository.py                          # MemoryRepository
+  services/llm.py (B-04), services/tools.py (B-06), services/tts.py, services/embeddings.py
+  workers/homework.py, workers/archivist.py
+```
+- [ ] Old `stage1_*`/`stage2_*` modules removed (update imports, tests, `AGENTS.md` repo map, skills)
+- [ ] `state` global replaced by `app.state` + FastAPI dependencies
+- [ ] All tests still pass; OpenAPI (`/openapi.json`) unchanged except titles
+
+### B-04 — LLM gateway + real Interactions API · todo
+Problem: every LLM call uses non-existent `types.InteractionConfig` / `types.ThinkingConfig` (`main.py:331, 386, 471, 538, 604, 708, 763`),
+reads non-existent `interaction.tool_calls` (`:616`) and `interaction.outputs` (`:341`). It will crash on the first request.
+Spec: `docs/sdk-reference/google-genai-interactions.md` §1–5.
+- [ ] `services/llm.py`: thin async wrapper (`create_interaction(...)`, `extract_function_calls(interaction)`, `function_result(...)`) — the only module that touches `client.aio.interactions`
+- [ ] Orchestrator, subagent spawn/turn, homework worker, archivist migrated (`generation_config={"thinking_level", "temperature"}`, `response_format` for JSON)
+- [ ] `FakeLLMClient` in `tests/` that returns scripted `Interaction`-like objects; unit tests for the orchestrator loop with 0, 1 and 2 rounds of tool calls
+- [ ] xfail test `test_no_nonexistent_sdk_symbols` flips to pass (remove the marker)
+- [ ] Docs updated if any runtime behaviour differs from the reference (mark ⚠ items as ✅)
+
+### B-05 — Gemini-compatible tool schemas · todo
+Problem: `stage1_persona_and_tools.py:270-316` uses `Model.model_json_schema()` which emits `$defs` + `$ref`
+(enums `TaskCategoryEnum`, `EscalationLevelEnum`) and `title` noise. Function declarations may reject `$ref`, and titles waste tokens.
+- [ ] Helper `to_function_parameters(model)` that inlines refs and strips `title`; used for all tools
+- [ ] xfail test `test_tool_schemas_have_no_refs` flips to pass
+- [ ] Unit test: total serialized size of all tool declarations reported (keep an eye on prompt tokens)
+
+### B-06 — Tool dispatcher & loop hardening · todo
+Problems (`main.py:616-712`): unbounded `while` loop; unknown tool name silently returns `{}`; any exception
+(e.g. `ValueError` from `reschedule_task_record`, Pydantic validation) becomes HTTP 500 mid-negotiation;
+`search_memory.category_filter` is ignored; dispatch logic is inline so the Live bridge can't reuse it.
+- [ ] `services/tools.py`: `async def dispatch(name, args, ctx) -> ToolOutcome` (payload + side effects like `alarm_directive`, `subagent_session`, background jobs)
+- [ ] Loop capped by `settings.max_tool_rounds`; on cap → graceful spoken fallback
+- [ ] Validation/DB errors returned to the model as `is_error=True` results
+- [ ] Unit tests per tool with fake repo; test for unknown tool and for the cap
+
+### B-07 — TTS · todo
+Problems: `synthesize_tts_kick` (`main.py:323-347`) would return raw bytes into a `str` field; the format is PCM
+while Android saves it as `.wav` and plays it with `MediaPlayer` (`EscalationEngineAndFullScreenLock.kt:79`) — no WAV header, no sound.
+Reply TTS runs synchronously on every voice turn (`main.py:715`), adding latency.
+- [ ] Request `response_format={"type":"audio","mime_type":"audio/wav"}`; return `interaction.output_audio.data` (base64 str)
+- [ ] Reply TTS behind `settings.enable_reply_tts` and run concurrently with episodic logging
+- [ ] Test with fake client that the directive carries base64 WAV
+
+### B-08 — Verify model IDs · todo
+- [ ] `backend/scripts/check_models.py`: lists models via the API and checks every configured ID; prints a table
+- [ ] Archivist: `gemini-3.6-flash-lite` is **not** in the SDK enum → pick from `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `gemini-flash-lite-latest`
+- [ ] Live model id (`gemini-3.8-live`?) and embeddings (`text-embedding-004` vs `gemini-embedding-001` with `output_dimensionality=768`) confirmed
+- [ ] Update `AGENTS.md` §3 table + `DECISIONS.md`
+
+### B-09 — Database hygiene · todo
+Problems in `001_init_schema.sql`: non-idempotent `CREATE INDEX` (lines 122, 138, 157, 161) and `CREATE TRIGGER` (244-250);
+persona default JSON uses key `Study_style` (line 56) while the model expects `study_style`; typo "reviewsfor" (line 59);
+no migration tracking (compose only runs it on an empty volume). In `main.py:304-308, 681` vectors are passed as text strings without a pgvector codec.
+- [ ] Tiny migration runner (`python -m app.db.migrate`) with a `schema_migrations` table, applies `migrations/*.sql` in order
+- [ ] `001` is never edited again after this ticket; fixes go to `002_*.sql` (idempotent indexes/triggers, default persona fix)
+- [ ] `pgvector` Python package; `register_vector` in pool `init`; pass `numpy`/list vectors directly
+- [ ] Document DB reset/migrate commands in README
+
+## Phase 2 — backend completeness
+
+### B-10 — Live voice bridge · todo
+Problems (`main.py:810-870`): tool calls are only forwarded to the phone, never executed nor answered with
+`send_tool_response` → the model stalls; uses legacy `session.send(input=LiveClientRealtimeInput(...))`;
+passes Interactions-style tool dicts to `LiveConnectConfig.tools` (wrong format); puts the dynamic task slice into `system_instruction`;
+Android then treats raw tool *args* as success and releases the lock (see A-09).
+- [ ] Use `send_realtime_input(audio=...)`, convert tools to `types.Tool(function_declarations=...)`
+- [ ] Execute via B-06 dispatcher, reply with `send_tool_response`, then push `{"type":"tool_result","name","ok","result"}` to the phone
+- [ ] Write the WS message contract into `docs/ARCHITECTURE.md` (server→client: binary PCM 24k, `transcript`, `tool_result`, `error`, `session_end`)
+- [ ] Test with a fake live session
+
+### B-11 — Integration tests · todo
+- [ ] `pytest -m integration` against a disposable Postgres (compose service or testcontainers) — migrations, `get_active_tasks_slice`, `search_episodic_memory`, reschedule transaction
+- [ ] CI job runs them with a `services: postgres` container (`pgvector/pgvector:pg16`)
+
+### B-12 — Auth · todo (needs P-01 for the full design; do the minimal version now)
+- [ ] `Authorization: Bearer <device token>` → `user_id` on every endpoint; client no longer sends `user_id`
+- [ ] `/internal/*` protected by a separate secret; WS auth via header or first message
+
+### B-13 — Archivist scheduler · todo
+pg_cron is unavailable. Options: APScheduler inside the app, or an external cron calling `/internal/...`. Decide in `DECISIONS.md`.
+- [ ] Runs for **all** users at their local 03:00 (depends on P-02 for tz; default to one configured tz)
+- [ ] Idempotent; failures logged, don't block other users
+
+### B-14 — Homework worker · todo
+Problems (`main.py:366-417`): no error handling (failure leaves task `delegated` forever); artifact URI is fake
+`local://...`; draft is truncated into `description`.
+- [ ] Store full markdown (file under `backend/artifacts/` for now, behind a storage interface)
+- [ ] On failure: status + episodic log `homework_failed`; retry policy
+- [ ] `GET /api/v1/tasks/{id}/artifact`
+
+### B-15 — Containerize backend · todo
+- [ ] `backend/Dockerfile` (python:3.12-slim, non-root), compose service `api` depending on `db` healthcheck
+- [ ] `GET /healthz` (DB ping)
+
+### B-16 — Token-budget telemetry · todo
+- [ ] Log `usage.total_input_tokens`, `total_cached_tokens`, `total_output_tokens` per Orchestrator turn
+- [ ] Test that a built orchestrator prompt (persona + 10-task slice) stays under a conservative char/token estimate
+
+## Phase 3 — Android builds
+
+> The Android code was never compiled. Expect many compile errors; fix them inside these tickets.
+
+### A-01 — Gradle bootstrap · todo
+Missing: Gradle wrapper (`gradlew`, `gradle/wrapper/*`), `gradle.properties` (`android.useAndroidX=true` is mandatory),
+`res/values` (strings, theme), launcher icon. AGP `8.9.0` likely doesn't support `compileSdk = 37` — use the AGP version that does.
+Kotlin `jvmToolchain`/`jvmTarget` not set (Java 21 vs Kotlin default mismatch). Manifest `package=` attribute (line 9) conflicts with `namespace`.
+Theme `@style/Theme.Material3.Dark.NoActionBar` (line 43) needs the Material Components library — use a platform theme + Compose `MaterialTheme`.
+- [ ] Open `android-app/` in Android Studio once to generate the wrapper, or `gradle wrapper`; commit wrapper files
+- [ ] `.\gradlew.bat assembleDebug` succeeds (temporarily stub missing classes from A-02 if needed)
+- [ ] Versions recorded in `gradle/libs.versions.toml` (version catalog)
+
+### A-02 — Manifest ↔ code · todo
+- [ ] `.LifeManagerApp` (manifest line 39) does not exist → create `Application` class or remove attribute
+- [ ] `.voice.QuickAssistOverlayActivity` (line 69) does not exist → implement minimal activity or remove
+- [ ] Manifest registers `.mcp.ProactiveMcpAppFunctionService` (line 86) but the class is in package `...voice` → move class to `mcp/`
+- [ ] `res/xml/voice_interaction_service.xml`: `recognitionService` must point to a `RecognitionService` (not the VoiceInteractionService) — implement a stub or follow current Android docs; add `settingsActivity` if required
+- [ ] Remove the commented duplicate XML block at the end of the manifest
+
+### A-03 — File structure · todo
+Split the two mega-files into one class per file: `live/GeminiLiveAudioClient.kt`, `net/BackendOrchestratorRestClient.kt`,
+`voice/*Service.kt`, `voice/ui/PowerButtonVoiceOverlaySheet.kt`, `mcp/ProactiveMcpAppFunctionService.kt`,
+`escalation/{EscalationAlarmScheduler,EscalationAlarmReceiver,EscalationForegroundService,FullScreenLockActivity}.kt`,
+`escalation/ui/FullScreenEscalationLockScreen.kt`. No behaviour change.
+
+### A-04 — Build config · todo
+URL `https://api.lifemanager.ai` / `wss://...` and user id `00000000-...-0001` are hardcoded in 4 places
+(`PowerButtonAndMcpService.kt:230-231, 354-355`, `EscalationEngineAndFullScreenLock.kt:371-372, 396-397`).
+- [ ] `buildFeatures { buildConfig = true }`; `BACKEND_BASE_URL`, `BACKEND_WS_URL` per build type (debug → `http://10.0.2.2:8000`); values from `local.properties`
+- [ ] Debug-only `network_security_config` allowing cleartext to 10.0.2.2 / LAN
+- [ ] Single `AppConfig` object used everywhere
+
+### A-05 — Networking layer · todo
+`BackendOrchestratorRestClient` (`PowerButtonAndMcpService.kt:461-472`) uses OkHttp 3 Java APIs
+(`RequestBody.create(MediaType.parse())`, `resp.body()`) that don't compile against OkHttp 4 in Kotlin.
+Coroutines calling it (`EscalationEngineAndFullScreenLock.kt:400-413`) have no error handling → crash on network failure.
+- [ ] OkHttp 4 idioms (`toRequestBody`, `toMediaType`, `body?.string()`), HTTP error → typed result
+- [ ] DTOs (kotlinx.serialization) mirroring backend contracts (`VoiceTurnResponse`, `AndroidAlarmDirective`, `SubagentTurn*`)
+- [ ] All callers handle failure with a user-visible message; no crash in airplane mode
+
+### A-06 — Compose in VoiceInteractionSession · todo
+`ProactivePowerButtonSession.onCreateContentView` (`PowerButtonAndMcpService.kt:215-225`) returns a `ComposeView`
+without `ViewTreeLifecycleOwner` / `SavedStateRegistryOwner` → runtime crash. Implement a session-scoped lifecycle owner.
+
+### A-07 — Onboarding & permissions · todo
+There is no launcher activity at all.
+- [ ] `MainActivity` (launcher) with a checklist: `RECORD_AUDIO`, `POST_NOTIFICATIONS`, exact alarms (`canScheduleExactAlarms`),
+  full-screen intents (`NotificationManager.canUseFullScreenIntent`, Android 14+), Assistant role (`RoleManager.ROLE_ASSISTANT`), battery-optimization exemption
+- [ ] Each item shows status and deep-links to the right settings screen
+
+## Phase 4 — Android correctness & integration
+
+### A-08 — Escalation reliability · todo
+- `EscalationAlarmReceiver` lists `BOOT_COMPLETED` but returns early for it → all alarms lost after reboot; alarms are not persisted anywhere.
+- `soft_push` → `voice_nag` auto-escalation uses a coroutine `delay(10 min)` inside the FGS (`:219-232`) — killed with the process.
+- Starting a `microphone`-type FGS from a background receiver is restricted on Android 14+ (while-in-use rule); manifest also claims `systemExempted`.
+- `directBootAware` components read TTS audio from `cacheDir` (credential-encrypted) — unavailable before first unlock.
+- [ ] Persist armed alarms (DataStore/Room) and re-arm on boot
+- [ ] Auto-escalation via a second exact alarm
+- [ ] FGS type `mediaPlayback` for the kick; microphone only while `FullScreenLockActivity` is visible
+- [ ] Decide on direct boot (likely drop `directBootAware`)
+
+### A-09 — Live contract & lock release · todo
+`FullScreenLockActivity` releases the lock as soon as a `reschedule_task` tool call *appears* (`:375-382`), before the
+server executed it, and reads `opening_question` from tool *args* (`:384`) where it never exists.
+- [ ] Consume B-10 `tool_result` messages; release only on `ok=true` for `reschedule_task`/`sync_android_alarm_state` with `fallback_action`
+- [ ] Reconnect/backoff and visible error state
+
+### A-10 — Study sprint UI · todo
+The lock screen shows the tutor's opening question but there is no way to answer or finish the sprint.
+- [ ] Voice/text answer → `POST /api/v1/subagent/study-turn`; timer; finish → report → `releaseLockAndFinish()`
+
+### A-11 — AppFunctions · todo
+`ProactiveMcpAppFunctionService` extends `AppFunctionService` and uses `@AppFunction(isEnabledByDefault=..., description=...)`
+with `androidx.appfunctions:appfunctions:1.0.0-alpha01` and no KSP compiler. The real Jetpack API is code-generated and its
+annotation parameters may differ.
+- [ ] Check current `androidx.appfunctions` docs/version, add `appfunctions-service` + KSP compiler as required
+- [ ] Functions compile and are discoverable (verify with `adb shell cmd app_function list-app-functions` or current equivalent)
+
+## Phase 5 — product gaps
+
+- **P-01 Identity & auth (owner):** single user forever, or multi-user? Google Sign-In? Determines B-12.
+- **P-02 Timezones:** store user tz in persona/settings; render task slice in local time; archivist at local 03:00.
+- **P-03 Study materials:** upload endpoint + Android share target; size limits vs caching; `subject_tag` matching (currently fuzzy `ILIKE`).
+- **P-04 Today screen:** list of active tasks, snooze history, current escalation.
+- **P-05 Homework review:** open drafted artifact on the phone, mark reviewed.
+- **P-06 Deployment (owner):** where the backend runs (VPS / Cloud Run / home server + tunnel); TLS for WSS.
+
+---
+
+## Session log
+
+| Date | Agent | Tickets | Notes |
+|---|---|---|---|
+| 2026-11-03 | Claude (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog. |

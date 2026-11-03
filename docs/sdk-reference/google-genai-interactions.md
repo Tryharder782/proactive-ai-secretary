@@ -1,0 +1,148 @@
+# google-genai SDK reference (verified)
+
+> **Source of truth for every LLM call in `backend/`.**
+> Verified on **2026-11-03** by introspecting the installed package `google-genai==2.34.0`
+> (`google.genai._gaos.types.interactions`, `google.genai.live.AsyncSession`).
+> Legend: ✅ verified from SDK types/signatures · ⚠ inferred, verify at runtime before relying on it.
+> If you verify something new, add it here with the SDK version.
+
+The code in `backend/app/main.py` (Gemini-generated) was written against a **non-existent** API shape:
+`types.InteractionConfig`, `types.ThinkingConfig` inside it, `interaction.tool_calls`, `interaction.outputs[*].inline_data`.
+None of those exist on the Interactions API. Ticket **B-02** migrates the code to the shapes below.
+
+---
+
+## 1. `client.aio.interactions.create(...)` — accepted keyword arguments ✅
+
+From `CreateModelInteraction`:
+
+| kwarg | type | notes |
+|---|---|---|
+| `model` | str (required) | enum includes `gemini-3.8-flash`, `gemini-4-argon`, `gemini-3.8-flash-tts`, `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-flash-lite-latest`, … (unknown strings are accepted by the SDK but will fail server-side) |
+| `input` | `str` \| `Content` \| `list[Step]` \| `list[Content]` | user turn, or function results |
+| `system_instruction` | `str` | keep byte-deterministic for implicit caching |
+| `previous_interaction_id` | `str \| None` | server-side chaining; omit for isolated sessions |
+| `tools` | `list[Tool]` | function tool = `{"type": "function", "name", "description", "parameters"}` |
+| `generation_config` | `GenerationConfig` / dict | see §2 |
+| `response_format` | text/audio/image/video format | see §4, §5 |
+| `response_mime_type` | `str` | |
+| `response_modalities` | `list["text"\|"image"\|"audio"\|"video"\|"document"]` | lowercase |
+| `stream`, `background`, `store` | `bool` | `store=True` is default (needed for `previous_interaction_id`) ⚠ |
+| `cached_content`, `safety_settings`, `service_tier` (`flex`/`standard`/`priority`/`deferred`), `labels`, `webhook_config` | | |
+
+Extra call options: `timeout`, `automatic_continuation` (default `True`), `extra_body`, `extra_headers`.
+
+## 2. `generation_config` ✅
+
+```python
+generation_config={
+    "temperature": 0.3,
+    "thinking_level": "low",        # "minimal" | "low" | "medium" | "high"
+    "max_output_tokens": 512,
+    "tool_choice": ...,             # optional
+    "speech_config": {"voice": "Fenrir", "language": "ru-RU"},  # for TTS models ⚠ voice names unverified
+}
+```
+There is **no** `thinking_config` / `ThinkingConfig` on the Interactions API — `thinking_level` is a plain field.
+
+## 3. Result object `Interaction` ✅
+
+- `id`, `status` ∈ `in_progress | requires_action | completed | failed | cancelled | incomplete`
+- `output_text: str | None`, `output_audio: AudioContent | None` (`data` = base64 **str**, `mime_type`, `sample_rate`, `channels`)
+- `steps: list[Step]` — discriminated by `step.type`:
+  - `"function_call"` → `FunctionCallStep(id, name, arguments: dict)`
+  - `"function_result"` → `FunctionResultStep(call_id, name, result, is_error)`
+  - `"model_output"` → `ModelOutputStep(content=[TextContent|AudioContent|...])`
+  - `"thought"`, `"user_input"`, built-in tool steps (`google_search_call`, …)
+- `usage`: `total_input_tokens`, `total_cached_tokens`, `total_output_tokens`, `total_thought_tokens`, `total_tokens`
+  → log these to enforce the 300–600 token budget and confirm cache hits.
+
+## 4. Function-calling loop (pattern) ✅ shapes / ⚠ loop semantics
+
+```python
+interaction = await client.aio.interactions.create(
+    model=MODEL_ORCHESTRATOR,
+    system_instruction=system_prompt,          # deterministic
+    input=turn_input,                          # dynamic state here
+    previous_interaction_id=prev_id,           # None for a fresh negotiation
+    tools=ORCHESTRATOR_TOOL_DECLARATIONS,
+    generation_config={"thinking_level": "low", "temperature": 0.3},
+)
+
+for _ in range(MAX_TOOL_ROUNDS):               # always bound the loop
+    calls = [s for s in (interaction.steps or []) if s.type == "function_call"]
+    if not calls:
+        break
+    results = []
+    for call in calls:
+        try:
+            payload = await dispatch_tool(call.name, call.arguments)   # shared dispatcher (REST + Live)
+            results.append({"type": "function_result", "call_id": call.id, "name": call.name,
+                            "result": json.dumps(payload, ensure_ascii=False, default=str)})
+        except Exception as exc:
+            results.append({"type": "function_result", "call_id": call.id, "name": call.name,
+                            "result": str(exc), "is_error": True})
+    interaction = await client.aio.interactions.create(
+        model=MODEL_ORCHESTRATOR,
+        previous_interaction_id=interaction.id,
+        input=results,
+        tools=ORCHESTRATOR_TOOL_DECLARATIONS,
+        generation_config={"thinking_level": "low", "temperature": 0.3},
+    )
+
+spoken_reply = interaction.output_text or "Принято."
+```
+`FunctionResultStep.result` accepts `str`, a structured result object, or a list of content items ✅.
+⚠ Whether `steps` of a chained interaction contains only the *new* steps or the whole history — verify on the
+first real call and document here. Filter by call ids already handled if needed.
+
+## 5. Structured JSON output ✅
+
+```python
+response_format={"type": "text", "mime_type": "application/json", "schema": UserPersonaState.model_json_schema()}
+```
+(`schema` is the wire alias of `TextResponseFormat.schema_`). Then `UserPersonaState.model_validate_json(interaction.output_text)`.
+⚠ The schema may need `$defs`/`$ref` inlined — see ticket B-03.
+
+## 6. TTS via Interactions ✅ shapes / ⚠ voices
+
+```python
+interaction = await client.aio.interactions.create(
+    model=MODEL_VOICE_TTS,                      # "gemini-3.8-flash-tts"
+    input=f"[STYLE: {style}] {text}",
+    response_modalities=["audio"],
+    response_format={"type": "audio", "mime_type": "audio/wav"},   # WAV so Android MediaPlayer can play it
+    generation_config={"speech_config": {"voice": "Fenrir"}},
+)
+audio_b64 = interaction.output_audio.data if interaction.output_audio else None   # already base64 str
+```
+`AudioResponseFormat.mime_type` ∈ `audio/mp3 | audio/ogg_opus | audio/l16 | audio/wav | audio/alaw | audio/mulaw`;
+also `sample_rate`, `bit_rate`, `delivery` (`inline`/`uri`).
+
+## 7. Live API (realtime voice) ✅ signatures
+
+Realtime audio is **not** Interactions — it uses `client.aio.live.connect(model=..., config=types.LiveConnectConfig(...))`.
+
+- `LiveConnectConfig` fields include: `response_modalities`, `system_instruction`, `tools`, `speech_config`,
+  `thinking_config`, `input_audio_transcription`, `output_audio_transcription`, `realtime_input_config`,
+  `session_resumption`, `context_window_compression`, `proactivity`.
+- **Tools format differs from Interactions:** use `types.Tool(function_declarations=[types.FunctionDeclaration(...)])`.
+  The flat `{"type": "function", ...}` dicts in `ORCHESTRATOR_TOOL_DECLARATIONS` must be converted (ticket B-10).
+- Session methods: `send_realtime_input(audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000"), audio_stream_end=..., text=..., activity_start/end=...)`,
+  `send_tool_response(function_responses=[types.FunctionResponse(id=..., name=..., response={...})])`,
+  `send_client_content(...)`, `receive()`, `close()`.
+- The old `session.send(input=LiveClientRealtimeInput(media_chunks=...))` used in `main.py` is legacy — replace.
+- Every `tool_call` received **must** be answered with `send_tool_response`, otherwise the model stalls.
+- ⚠ `gemini-3.8-live` model id is not verifiable offline (Live models are not in the Interactions enum).
+
+## 8. Embeddings ✅ signature / ⚠ model
+
+```python
+res = await client.aio.models.embed_content(
+    model=MODEL_EMBEDDING, contents=text,
+    config=types.EmbedContentConfig(output_dimensionality=768, task_type="RETRIEVAL_DOCUMENT"),
+)
+vec = res.embeddings[0].values
+```
+⚠ `text-embedding-004` may be retired; candidate: `gemini-embedding-001` with `output_dimensionality=768`
+(keeps the `vector(768)` column). Decide in ticket B-07.
