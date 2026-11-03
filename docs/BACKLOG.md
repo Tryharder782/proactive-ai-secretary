@@ -17,7 +17,7 @@
 | O-03 | Gemini API key in `.env` | owner | — |
 | O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
 | **Phase 1 — backend foundation** ||||
-| B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | todo | O-01 |
+| B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | done | O-01 |
 | B-02 | Settings module, `.env`, no fake API key, model IDs centralized | todo | B-01 |
 | B-03 | Split `main.py` monolith into modules (no behaviour change) | todo | B-02 |
 | B-04 | LLM gateway + migrate all Interactions calls to the real API | todo | B-03 |
@@ -94,10 +94,14 @@ an emulator image for API 37 or a real Android 17 device.
 
 ## Phase 1 — backend foundation
 
-### B-01 — Dev environment green · todo
-- [ ] `cd backend; py -3.12 -m venv .venv` (or `uv venv -p 3.12`), `.venv\Scripts\python -m pip install -e ".[dev]"`
-- [ ] `python -m ruff check .` and `python -m pytest -q` pass (xfails allowed)
-- [ ] README "Быстрый старт" commands confirmed working on Windows; fix README if not
+### B-01 — Dev environment green · done
+- [x] `cd backend; py -3.12 -m venv .venv` (or `uv venv -p 3.12`), `.venv\Scripts\python -m pip install -e ".[dev]"`
+- [x] `python -m ruff check .` and `python -m pytest -q` pass (xfails allowed)
+- [x] README "Быстрый старт" commands confirmed working on Windows; fix README if not
+
+Verified environment creation, pip upgrade, editable dev install, Ruff and pytest on Windows with Python 3.12.10.
+Ruff: all checks passed. Pytest: 6 passed, 4 expected failures. README now includes the Python install command
+and verification results; server startup requires the separately tracked database/key setup (O-02/O-03).
 
 ### B-02 — Settings module · todo
 Problem: `main.py:59-68` reads env directly; `GEMINI_API_KEY` has a fake default (`"AIzaSy_NOV2026_PRODUCTION_KEY"`)
@@ -311,4 +315,5 @@ annotation parameters may differ.
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
 | 2026-11-04 | Codex | O-01 | Installed user-scoped Python 3.12.10 with winget (installer hash verified); confirmed launcher selection and venv creation. |
+| 2026-11-04 | Codex | B-01 | Installed editable backend with dev dependencies in `.venv`; Ruff passed, pytest: 6 passed / 4 xfailed; documented verified Windows setup. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |

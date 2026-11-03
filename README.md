@@ -20,6 +20,13 @@
 - **Docker Desktop** (для локального контейнера `pgvector/pgvector:pg16`)
 - **Android Studio** + **Android SDK Platform 37** (для сборки `android-app/`)
 
+Установка Python для текущего пользователя и проверка версии:
+```powershell
+winget install --id Python.Python.3.12 --exact --source winget --scope user
+py -3.12 --version
+```
+Используйте явный выбор `py -3.12`: на машине может остаться нерабочая регистрация другой версии Python.
+
 ### 2. Переменные окружения и база данных PostgreSQL + `pgvector`
 ```powershell
 Copy-Item .env.example .env
@@ -41,6 +48,10 @@ py -3.12 -m venv .venv
 # Запуск dev-сервера:
 .\.venv\Scripts\uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
+
+Установка зависимостей, Ruff и pytest проверены на Windows с Python 3.12.10 (2026-11-04):
+Ruff — без ошибок, pytest — `6 passed, 4 xfailed`. Для этих модульных тестов база данных
+и реальный Gemini API key не требуются; для запуска сервера выполните шаг 2.
 
 ### 4. Работа над проектом через ИИ-агентов
 В начале каждой сессии агент читает `docs/BACKLOG.md`, берёт первый открытый тикет со статусом `todo` (начиная с `B-01` → `B-02` → `B-03` → `B-04`), сверяется с `docs/sdk-reference/google-genai-interactions.md`, прогоняет `ruff` и `pytest`, отмечает тикет выполненным и делает атомарный коммит.
