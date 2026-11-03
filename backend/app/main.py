@@ -16,7 +16,6 @@ Key Features Implemented:
 import asyncio
 import json
 import logging
-import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
@@ -24,12 +23,13 @@ from uuid import UUID
 
 import asyncpg
 from fastapi import BackgroundTasks, Depends, FastAPI, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 # Official Google GenAI SDK (Nov 2026 standard)
 from google import genai
 from google.genai import types
 
+from .config import MODEL_SUBAGENT_TUTOR, Settings
 from .stage1_persona_and_tools import (
     CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
@@ -56,19 +56,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 # 1. CONFIGURATION & LIFESPAN (Database Pool + GenAI Client)
 # =============================================================================
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/life_manager")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "AIzaSy_NOV2026_PRODUCTION_KEY")
-
-# Model Constants (November 2026 Lineup)
-MODEL_ORCHESTRATOR = "gemini-3.8-flash"
-MODEL_SUBAGENT_TUTOR = "gemini-4-argon"
-MODEL_ARCHIVIST_LITE = "gemini-3.6-flash-lite"
-MODEL_VOICE_LIVE = "gemini-3.8-live"
-MODEL_VOICE_TTS = "gemini-3.8-flash-tts"
-MODEL_EMBEDDING = "text-embedding-004"
-
-
 class AppState:
+    settings: Settings
     db_pool: asyncpg.Pool
     genai_client: genai.Client
 
@@ -78,9 +67,17 @@ state = AppState()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        state.settings = Settings()
+    except ValidationError as exc:
+        fields = ", ".join(".".join(map(str, error["loc"])).upper() for error in exc.errors())
+        raise RuntimeError(
+            f"Ошибка настроек: {fields}. Проверьте переменные окружения или .env; "
+            "GEMINI_API_KEY обязателен и не должен быть пустым."
+        ) from None
     logger.info("Initializing PostgreSQL pool and Google GenAI Client (Interactions API)...")
-    state.db_pool = await asyncpg.create_pool(dsn=DATABASE_URL, min_size=5, max_size=20)
-    state.genai_client = genai.Client(api_key=GEMINI_API_KEY)
+    state.db_pool = await asyncpg.create_pool(dsn=state.settings.database_url, min_size=5, max_size=20)
+    state.genai_client = genai.Client(api_key=state.settings.gemini_api_key.get_secret_value())
     yield
     await state.db_pool.close()
 
@@ -326,7 +323,7 @@ async def synthesize_tts_kick(text: str, style_hint: str = "Sarcastic, energetic
     """
     try:
         interaction = await state.genai_client.aio.interactions.create(
-            model=MODEL_VOICE_TTS,
+            model=state.settings.model_voice_tts,
             input=f"[STYLE: {style_hint}] {text}",
             config=types.InteractionConfig(
                 response_modalities=["AUDIO"],
@@ -350,7 +347,7 @@ async def synthesize_tts_kick(text: str, style_hint: str = "Sarcastic, energetic
 async def compute_embedding(text: str) -> Optional[List[float]]:
     try:
         res = await state.genai_client.aio.models.embed_content(
-            model=MODEL_EMBEDDING,
+            model=state.settings.model_embedding,
             contents=text,
         )
         return res.embeddings[0].values
@@ -376,7 +373,7 @@ async def run_background_homework_worker(
     repo = MemoryRepository(state.db_pool)
 
     interaction = await state.genai_client.aio.interactions.create(
-        model=MODEL_ORCHESTRATOR,
+        model=state.settings.model_orchestrator,
         system_instruction=HOMEWORK_WORKER_SYSTEM_PROMPT,
         input=(
             f"Предмет: {args.subject}\n"
@@ -465,7 +462,7 @@ async def run_nightly_archivist_consolidation(user_id: UUID) -> Dict[str, Any]:
 
         # Invoke `gemini-3.6-flash-lite` via Interactions API with structured JSON output
         interaction = await state.genai_client.aio.interactions.create(
-            model=MODEL_ARCHIVIST_LITE,
+            model=state.settings.model_archivist_lite,
             system_instruction=NIGHTLY_ARCHIVIST_SYSTEM_PROMPT,
             input=json.dumps(daily_digest, ensure_ascii=False, default=str),
             config=types.InteractionConfig(
@@ -529,7 +526,7 @@ async def spawn_isolated_study_subagent(
 
     # Zero-history call to `gemini-4-argon`
     subagent_interaction = await state.genai_client.aio.interactions.create(
-        model=MODEL_SUBAGENT_TUTOR,
+        model=state.settings.model_subagent_tutor,
         system_instruction=cached_system_prompt,
         input=(
             f"Начинаем {args.time_limit_min}-минутный спринт по теме: '{args.topic}'. "
@@ -557,7 +554,7 @@ async def spawn_isolated_study_subagent(
     return ActiveSubagentSession(
         subagent_interaction_id=subagent_interaction.id,
         task_id=args.task_id,
-        model=MODEL_SUBAGENT_TUTOR,
+        model=state.settings.model_subagent_tutor,
         opening_question=subagent_interaction.output_text,
         time_limit_min=args.time_limit_min,
     )
@@ -596,7 +593,7 @@ async def handle_orchestrator_voice_turn(
     thinking_level = "high" if req.force_deep_planning else "low"
 
     interaction = await state.genai_client.aio.interactions.create(
-        model=MODEL_ORCHESTRATOR,
+        model=state.settings.model_orchestrator,
         system_instruction=system_prompt,
         input=turn_input,
         previous_interaction_id=req.previous_interaction_id,
@@ -701,7 +698,7 @@ async def handle_orchestrator_voice_turn(
 
         # Return tool outputs to the SAME server-side interaction via `previous_interaction_id`
         interaction = await state.genai_client.aio.interactions.create(
-            model=MODEL_ORCHESTRATOR,
+            model=state.settings.model_orchestrator,
             previous_interaction_id=interaction.id,
             input=tool_outputs_for_model,
             tools=ORCHESTRATOR_TOOL_DECLARATIONS,
@@ -757,7 +754,7 @@ async def handle_subagent_study_turn(
     user_input = "[FINISH_SPRINT] Подведи итог и верни JSON-отчет." if req.finish_sprint else req.user_answer
 
     interaction = await state.genai_client.aio.interactions.create(
-        model=MODEL_SUBAGENT_TUTOR,
+        model=state.settings.model_subagent_tutor,
         previous_interaction_id=req.subagent_interaction_id,
         input=user_input,
         config=types.InteractionConfig(
@@ -830,7 +827,9 @@ async def live_voice_negotiation_ws(websocket: WebSocket, user_id: UUID):
     )
 
     try:
-        async with state.genai_client.aio.live.connect(model=MODEL_VOICE_LIVE, config=live_config) as live_session:
+        async with state.genai_client.aio.live.connect(
+            model=state.settings.model_voice_live, config=live_config,
+        ) as live_session:
             async def _client_to_gemini():
                 try:
                     while True:

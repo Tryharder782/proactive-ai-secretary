@@ -33,3 +33,11 @@
 - **Status:** Accepted
 - **Context:** `docker-compose.yml` uses `pgvector/pgvector:pg16`, which does not bundle the `pg_cron` extension. Because `docker-entrypoint-initdb.d` runs `psql` with `ON_ERROR_STOP=1`, `CREATE EXTENSION IF NOT EXISTS "pg_cron"` caused the entire init script to abort before creating any tables. Furthermore, `001_init_schema.sql` never created any `cron.schedule(...)` jobs anyway — it only exposed `POST /internal/cron/nightly-archivist/{user_id}` in FastAPI.
 - **Decision:** Remove `CREATE EXTENSION IF NOT EXISTS "pg_cron"` from `001_init_schema.sql` so the database container initializes cleanly. Scheduling of the 03:00 AM archivist will be handled in ticket `B-13` (in-process scheduler or external cron trigger).
+
+---
+
+## ADR-004 — Typed startup settings with `pydantic-settings` (B-02)
+- **Date:** 2026-11-04
+- **Status:** Accepted
+- **Context:** Direct environment reads did not load `.env`, supplied a fake API key, and scattered model selection in `main.py`.
+- **Decision:** Add `pydantic-settings>=2.7.0` to both dependency manifests for Pydantic v2 validation, environment parsing and dotenv loading. `app/config.py` owns model defaults and `Settings`; the repository-root `.env` path is absolute so launching from `backend/` works. Environment variables override dotenv values; unrelated dotenv entries are ignored. Load settings during lifespan startup, before network resources, keeping imports and unit tests independent of credentials. Require a nonblank `SecretStr` API key and report only invalid field names on startup errors. Runtime calls use loaded model settings. Keep current model defaults pending B-08; expose `max_tool_rounds` and `enable_reply_tts` now, with enforcement deferred to B-06/B-07 respectively.

@@ -18,7 +18,7 @@
 | O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
 | **Phase 1 — backend foundation** ||||
 | B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | done | O-01 |
-| B-02 | Settings module, `.env`, no fake API key, model IDs centralized | todo | B-01 |
+| B-02 | Settings module, `.env`, no fake API key, model IDs centralized | done | B-01 |
 | B-03 | Split `main.py` monolith into modules (no behaviour change) | todo | B-02 |
 | B-04 | LLM gateway + migrate all Interactions calls to the real API | todo | B-03 |
 | B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | todo | B-03 |
@@ -103,13 +103,18 @@ Verified environment creation, pip upgrade, editable dev install, Ruff and pytes
 Ruff: all checks passed. Pytest: 6 passed, 4 expected failures. README now includes the Python install command
 and verification results; server startup requires the separately tracked database/key setup (O-02/O-03).
 
-### B-02 — Settings module · todo
+### B-02 — Settings module · done
 Problem: `main.py:59-68` reads env directly; `GEMINI_API_KEY` has a fake default (`"AIzaSy_NOV2026_PRODUCTION_KEY"`)
 so a missing key fails late with a confusing API error; nothing loads `.env`; model IDs are module constants.
-- [ ] `app/config.py` with `pydantic-settings` `Settings` (`database_url`, `gemini_api_key: SecretStr` **required**, all model IDs, `max_tool_rounds`, `enable_reply_tts`), reads `.env`
-- [ ] App fails at startup with a clear message if the key is missing
-- [ ] `.env.example` lists every setting with comments
-- [ ] Record the `pydantic-settings` dependency in `DECISIONS.md`
+- [x] `app/config.py` with `pydantic-settings` `Settings` (`database_url`, `gemini_api_key: SecretStr` **required**, all model IDs, `max_tool_rounds`, `enable_reply_tts`), reads `.env`
+- [x] App fails at startup with a clear message if the key is missing
+- [x] `.env.example` lists every setting with comments
+- [x] Record the `pydantic-settings` dependency in `DECISIONS.md`
+
+Settings load before network resources, from repository-root `.env` with environment overrides. Runtime model
+selection uses settings; missing/blank keys fail clearly without leaking secrets. Tool-round/TTS enforcement
+remains scoped to B-06/B-07. Tests cover dotenv loading across working directories, precedence, redaction,
+invalid limits, early startup failure, configured resources/model selection and example completeness.
 
 ### B-03 — Split the monolith · todo
 `main.py` is 880 lines mixing API models, repository, LLM calls, workers and WS. Pure move, **no behaviour change**.
@@ -316,4 +321,5 @@ annotation parameters may differ.
 |---|---|---|---|
 | 2026-11-04 | Codex | O-01 | Installed user-scoped Python 3.12.10 with winget (installer hash verified); confirmed launcher selection and venv creation. |
 | 2026-11-04 | Codex | B-01 | Installed editable backend with dev dependencies in `.venv`; Ruff passed, pytest: 6 passed / 4 xfailed; documented verified Windows setup. |
+| 2026-11-04 | Codex | B-02 | Centralized typed settings and model defaults, loaded root `.env`, removed fake key, validated credentials before network startup; added ADR-004 and configuration tests. Ruff passed; pytest: 15 passed / 4 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |

@@ -21,6 +21,7 @@ from google.genai import types
 from google.genai._gaos.types import interactions as sdk_interactions
 
 from app import main as app_main
+from app.config import Settings
 from app.stage1_persona_and_tools import (
     IdentitySummary,
     ORCHESTRATOR_TOOL_DECLARATIONS,
@@ -154,10 +155,10 @@ def test_configured_interactions_models_exist_in_sdk_enum() -> None:
     ann = sdk_interactions.Interaction.model_fields["model"].annotation
     literals = [a for a in typing.get_args(ann) if typing.get_origin(a) is typing.Literal]
     allowed_models = {m for lit in literals for m in typing.get_args(lit)}
-    assert app_main.MODEL_ORCHESTRATOR in allowed_models
-    assert app_main.MODEL_SUBAGENT_TUTOR in allowed_models
-    assert app_main.MODEL_VOICE_TTS in allowed_models
-    assert app_main.MODEL_ARCHIVIST_LITE in allowed_models
+    assert Settings.model_fields["model_orchestrator"].default in allowed_models
+    assert Settings.model_fields["model_subagent_tutor"].default in allowed_models
+    assert Settings.model_fields["model_voice_tts"].default in allowed_models
+    assert Settings.model_fields["model_archivist_lite"].default in allowed_models
 
 
 @pytest.mark.xfail(

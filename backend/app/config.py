@@ -1,0 +1,43 @@
+"""Typed backend settings, loaded at startup from the environment and repository .env."""
+
+from pathlib import Path
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+# Model defaults remain unchanged until their API verification in B-08.
+MODEL_ORCHESTRATOR = "gemini-3.8-flash"
+MODEL_SUBAGENT_TUTOR = "gemini-4-argon"
+MODEL_ARCHIVIST_LITE = "gemini-3.6-flash-lite"
+MODEL_VOICE_LIVE = "gemini-3.8-live"
+MODEL_VOICE_TTS = "gemini-3.8-flash-tts"
+MODEL_EMBEDDING = "text-embedding-004"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
+
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/life_manager"
+    gemini_api_key: SecretStr
+    model_orchestrator: str = MODEL_ORCHESTRATOR
+    model_subagent_tutor: str = MODEL_SUBAGENT_TUTOR
+    model_archivist_lite: str = MODEL_ARCHIVIST_LITE
+    model_voice_live: str = MODEL_VOICE_LIVE
+    model_voice_tts: str = MODEL_VOICE_TTS
+    model_embedding: str = MODEL_EMBEDDING
+    max_tool_rounds: int = Field(default=5, ge=1)
+    enable_reply_tts: bool = True
+
+    @field_validator("gemini_api_key")
+    @classmethod
+    def require_nonempty_api_key(cls, value: SecretStr) -> SecretStr:
+        if not value.get_secret_value().strip():
+            raise ValueError("GEMINI_API_KEY не должен быть пустым")
+        return value
