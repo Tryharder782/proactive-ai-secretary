@@ -1,0 +1,60 @@
+"""Regression checks for B-03: API compatibility and application-scoped resources."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import UUID
+
+import httpx
+import pytest
+from starlette.requests import Request
+from starlette.websockets import WebSocket
+
+from app import main
+from app.api import internal
+from app.config import Settings
+from app.runtime import get_db, get_runtime
+
+
+def test_openapi_matches_before_module_split() -> None:
+    baseline = json.loads((Path(__file__).parent / "fixtures" / "openapi_b03.json").read_text(encoding="utf-8"))
+    assert main.create_app().openapi() == baseline
+
+
+async def test_two_apps_keep_independent_resources_and_dependencies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first, second = main.create_app(), main.create_app()
+    pools = [SimpleNamespace(close=AsyncMock()), SimpleNamespace(close=AsyncMock())]
+    clients = [object(), object()]
+    settings = [
+        Settings(_env_file=None, gemini_api_key="test-first", database_url="postgresql://first/db"),
+        Settings(_env_file=None, gemini_api_key="test-second", database_url="postgresql://second/db"),
+    ]
+    pool_factory = AsyncMock(side_effect=pools)
+    client_factory = Mock(side_effect=clients)
+    monkeypatch.setattr(main, "Settings", Mock(side_effect=settings))
+    monkeypatch.setattr(main.asyncpg, "create_pool", pool_factory)
+    monkeypatch.setattr(main.genai, "Client", client_factory)
+    worker = AsyncMock(return_value={"status": "skipped_no_activity"})
+    monkeypatch.setattr(internal, "run_nightly_archivist_consolidation", worker)
+
+    async with first.router.lifespan_context(first), second.router.lifespan_context(second):
+        assert first.state.runtime is not second.state.runtime
+        for index, app in enumerate((first, second)):
+            runtime = app.state.runtime
+            assert runtime.settings is settings[index]
+            assert runtime.db_pool is pools[index]
+            assert runtime.genai_client is clients[index]
+            assert get_runtime(Request({"type": "http", "app": app})) is runtime
+            assert get_runtime(WebSocket({"type": "websocket", "app": app}, AsyncMock(), AsyncMock())) is runtime
+            assert await get_db(runtime) is pools[index]
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await client.post("/internal/cron/nightly-archivist/00000000-0000-0000-0000-000000000001")
+            assert response.status_code == 200
+            assert response.json() == {"status": "skipped_no_activity"}
+            worker.assert_awaited_with(UUID("00000000-0000-0000-0000-000000000001"), state=runtime)
+
+    for pool in pools:
+        pool.close.assert_awaited_once()

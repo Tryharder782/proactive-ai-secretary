@@ -6,9 +6,9 @@
 > Legend: ✅ verified from SDK types/signatures · ⚠ inferred, verify at runtime before relying on it.
 > If you verify something new, add it here with the SDK version.
 
-The code in `backend/app/main.py` (Gemini-generated) was written against a **non-existent** API shape:
+The imported code (now in `backend/app/api/`, `services/` and `workers/`) was written against a **non-existent** API shape:
 `types.InteractionConfig`, `types.ThinkingConfig` inside it, `interaction.tool_calls`, `interaction.outputs[*].inline_data`.
-None of those exist on the Interactions API. Ticket **B-02** migrates the code to the shapes below.
+None of those exist on the Interactions API. Ticket **B-04** migrates the code to the shapes below.
 
 ---
 

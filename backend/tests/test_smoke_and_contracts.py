@@ -10,11 +10,10 @@ Baseline unit & contract test suite for the Proactive AI Life-Manager backend.
 
 from __future__ import annotations
 
-import inspect
 import json
-from pathlib import Path
 import re
 import typing
+from pathlib import Path
 
 import pytest
 from google.genai import types
@@ -22,18 +21,18 @@ from google.genai._gaos.types import interactions as sdk_interactions
 
 from app import main as app_main
 from app.config import Settings
-from app.stage1_persona_and_tools import (
-    IdentitySummary,
-    ORCHESTRATOR_TOOL_DECLARATIONS,
-    PriorityMatrix,
-    EnergyAndProcrastinationPatterns,
-    UserPersonaState,
-)
-from app.stage2_prompts import (
+from app.prompts import (
     build_orchestrator_system_prompt,
     build_orchestrator_turn_input,
     build_subagent_tutor_cached_system_prompt,
 )
+from app.schemas.persona import (
+    EnergyAndProcrastinationPatterns,
+    IdentitySummary,
+    PriorityMatrix,
+    UserPersonaState,
+)
+from app.schemas.tools import ORCHESTRATOR_TOOL_DECLARATIONS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SQL_SCHEMA_PATH = REPO_ROOT / "backend" / "migrations" / "001_init_schema.sql"
@@ -50,10 +49,10 @@ def _make_default_persona() -> UserPersonaState:
 
 def test_fastapi_app_imports_and_registers_routes() -> None:
     """F-01: `uvicorn app.main:app` must import cleanly and expose core routes."""
-    paths = {route.path for route in app_main.app.routes}
+    paths = set(app_main.app.openapi()["paths"])
     assert "/api/v1/orchestrator/voice-turn" in paths
     assert "/api/v1/subagent/study-turn" in paths
-    assert "/ws/v1/live-voice/{user_id}" in paths
+    assert str(app_main.app.url_path_for("live_voice_negotiation_ws", user_id="example")) == "/ws/v1/live-voice/example"
     assert "/internal/cron/nightly-archivist/{user_id}" in paths
 
 
@@ -127,10 +126,10 @@ def test_sql_schema_does_not_require_pg_cron() -> None:
 
 @pytest.mark.xfail(
     strict=True,
-    reason="Ticket B-04: main.py still references non-existent types.InteractionConfig and interaction.tool_calls",
+    reason="Ticket B-04: service modules still reference non-existent types.InteractionConfig and interaction.tool_calls",
 )
 def test_no_nonexistent_sdk_symbols() -> None:
-    src = inspect.getsource(app_main)
+    src = "\n".join(path.read_text(encoding="utf-8") for path in (REPO_ROOT / "backend" / "app").rglob("*.py"))
     assert not hasattr(types, "InteractionConfig")
     assert "InteractionConfig" not in src
     assert ".tool_calls" not in src

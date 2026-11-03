@@ -19,7 +19,7 @@
 | **Phase 1 — backend foundation** ||||
 | B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | done | O-01 |
 | B-02 | Settings module, `.env`, no fake API key, model IDs centralized | done | B-01 |
-| B-03 | Split `main.py` monolith into modules (no behaviour change) | todo | B-02 |
+| B-03 | Split `main.py` monolith into modules (no behaviour change) | done | B-02 |
 | B-04 | LLM gateway + migrate all Interactions calls to the real API | todo | B-03 |
 | B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | todo | B-03 |
 | B-06 | Shared tool dispatcher, bounded loop, tool errors as results | todo | B-04, B-05 |
@@ -116,7 +116,7 @@ selection uses settings; missing/blank keys fail clearly without leaking secrets
 remains scoped to B-06/B-07. Tests cover dotenv loading across working directories, precedence, redaction,
 invalid limits, early startup failure, configured resources/model selection and example completeness.
 
-### B-03 — Split the monolith · todo
+### B-03 — Split the monolith · done
 `main.py` is 880 lines mixing API models, repository, LLM calls, workers and WS. Pure move, **no behaviour change**.
 Suggested layout:
 ```
@@ -131,9 +131,15 @@ app/
   services/llm.py (B-04), services/tools.py (B-06), services/tts.py, services/embeddings.py
   workers/homework.py, workers/archivist.py
 ```
-- [ ] Old `stage1_*`/`stage2_*` modules removed (update imports, tests, `AGENTS.md` repo map, skills)
-- [ ] `state` global replaced by `app.state` + FastAPI dependencies
-- [ ] All tests still pass; OpenAPI (`/openapi.json`) unchanged except titles
+- [x] Old `stage1_*`/`stage2_*` modules removed (update imports, tests, `AGENTS.md` repo map, skills)
+- [x] `state` global replaced by `app.state` + FastAPI dependencies
+- [x] All tests still pass; OpenAPI (`/openapi.json`) unchanged except titles
+
+Implemented `create_app()`, separate routers/contracts, persona/tool schemas, prompt module, repository,
+TTS/embedding/tutor services and homework/archivist workers. Resources live in `app.state.runtime`;
+REST/WS dependencies and explicit helper/job arguments replace the module-global state. OpenAPI matches
+the pre-refactor fixture exactly. Prompt text and persona/tool definitions were verified unchanged.
+Known SDK, tool-loop and Live bridge defects remain assigned to B-04/B-06/B-10.
 
 ### B-04 — LLM gateway + real Interactions API · todo
 Problem: every LLM call uses non-existent `types.InteractionConfig` / `types.ThinkingConfig` (`main.py:331, 386, 471, 538, 604, 708, 763`),
@@ -322,4 +328,5 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | O-01 | Installed user-scoped Python 3.12.10 with winget (installer hash verified); confirmed launcher selection and venv creation. |
 | 2026-11-04 | Codex | B-01 | Installed editable backend with dev dependencies in `.venv`; Ruff passed, pytest: 6 passed / 4 xfailed; documented verified Windows setup. |
 | 2026-11-04 | Codex | B-02 | Centralized typed settings and model defaults, loaded root `.env`, removed fake key, validated credentials before network startup; added ADR-004 and configuration tests. Ruff passed; pytest: 15 passed / 4 xfailed. |
+| 2026-11-04 | Codex | B-03 | Split backend into modules, introduced app-scoped runtime dependencies, updated imports/rules/skills and ADR-005. Exact OpenAPI baseline and two-app resource isolation verified; Ruff passed, pytest: 17 passed / 4 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |

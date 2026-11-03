@@ -7,6 +7,11 @@ description: Enforce Google GenAI Interactions API (`client.aio.interactions.cre
 
 > **Always check `docs/sdk-reference/google-genai-interactions.md` before writing any SDK call.**
 
+After B-03, runtime resources come from `backend/app/runtime.py` (`get_runtime` / `get_db`)
+and belong to `app.state.runtime`. Routes live in `api/`; helpers in `services/`; workers in `workers/`.
+Pass the injected runtime explicitly to helpers and background jobs; never add module-global clients.
+Tool declarations live in `schemas/tools.py`; prompt builders in `prompts.py`.
+
 ## 1. Golden Rules
 1. **Forbidden legacy/hallucinated symbols**:
    - NEVER use `google.generativeai`, `client.models.generate_content`, or `ChatSession`.

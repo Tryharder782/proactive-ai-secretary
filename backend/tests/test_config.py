@@ -9,6 +9,7 @@ from pydantic import SecretStr, ValidationError
 
 from app import main
 from app.config import ENV_FILE, Settings
+from app.services.embeddings import compute_embedding
 
 
 @pytest.fixture(autouse=True)
@@ -17,7 +18,6 @@ def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name.upper(), raising=False)
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setitem(Settings.model_config, "env_file", None)
-    monkeypatch.setattr(main, "state", main.AppState())
 
 
 @pytest.mark.parametrize("key", [None, "", "   "])
@@ -100,7 +100,7 @@ async def test_startup_passes_loaded_settings_to_resources(
     async with main.lifespan(main.app):
         pool_factory.assert_awaited_once_with(dsn="postgresql://configured/db", min_size=5, max_size=20)
         client_factory.assert_called_once_with(api_key="test-only-secret")
-        assert await main.compute_embedding("example") == [0.5]
+        assert await compute_embedding("example", state=main.app.state.runtime) == [0.5]
         client.aio.models.embed_content.assert_awaited_once_with(model="custom-embedding", contents="example")
 
     pool.close.assert_awaited_once()

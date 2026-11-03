@@ -1,0 +1,446 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Proactive AI Life-Manager & Escalation Engine",
+    "version": "2026.11.1"
+  },
+  "paths": {
+    "/api/v1/orchestrator/voice-turn": {
+      "post": {
+        "summary": "Handle Orchestrator Voice Turn",
+        "description": "Core entry point for Power Button voice commands and FullScreenIntent alarm negotiations.\nConsumes only ~300-600 input tokens per call by combining:\n  1. Implicitly cached `ORCHESTRATOR_STATIC_SYSTEM_HEADER` + Layer 1 `UserPersonaState`.\n  2. Layer 2 compact 36-hour task slice (`get_active_tasks_slice`).\n  3. Server-side `previous_interaction_id` when continuing a short voice negotiation.",
+        "operationId": "handle_orchestrator_voice_turn_api_v1_orchestrator_voice_turn_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceTurnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTurnResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/subagent/study-turn": {
+      "post": {
+        "summary": "Handle Subagent Study Turn",
+        "description": "Continues the isolated `gemini-4-argon` study sprint using `previous_interaction_id`.\nWhen `finish_sprint=True`, forces `gemini-4-argon` to emit the compact JSON mastery report,\nwrites ONLY that report back to `tasks_state_machine.subagent_result_summary`, and destroys the session.",
+        "operationId": "handle_subagent_study_turn_api_v1_subagent_study_turn_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubagentTurnRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubagentTurnResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/cron/nightly-archivist/{user_id}": {
+      "post": {
+        "summary": "Trigger Nightly Archivist",
+        "description": "Triggered by pg_cron / Celery Beat at 03:00 AM local time.",
+        "operationId": "trigger_nightly_archivist_internal_cron_nightly_archivist__user_id__post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActiveSubagentSession": {
+        "properties": {
+          "subagent_interaction_id": {
+            "type": "string",
+            "title": "Subagent Interaction Id"
+          },
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "default": "gemini-4-argon"
+          },
+          "opening_question": {
+            "type": "string",
+            "title": "Opening Question"
+          },
+          "time_limit_min": {
+            "type": "integer",
+            "title": "Time Limit Min"
+          }
+        },
+        "type": "object",
+        "required": [
+          "subagent_interaction_id",
+          "task_id",
+          "opening_question",
+          "time_limit_min"
+        ],
+        "title": "ActiveSubagentSession"
+      },
+      "AndroidAlarmDirective": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "trigger_at_epoch_ms": {
+            "type": "integer",
+            "title": "Trigger At Epoch Ms"
+          },
+          "escalation_level": {
+            "$ref": "#/components/schemas/EscalationLevelEnum"
+          },
+          "tts_kick_script": {
+            "type": "string",
+            "title": "Tts Kick Script"
+          },
+          "tts_audio_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Audio Base64"
+          },
+          "auto_open_live_mic": {
+            "type": "boolean",
+            "title": "Auto Open Live Mic",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id",
+          "trigger_at_epoch_ms",
+          "escalation_level",
+          "tts_kick_script"
+        ],
+        "title": "AndroidAlarmDirective"
+      },
+      "EscalationLevelEnum": {
+        "type": "string",
+        "enum": [
+          "soft_push",
+          "voice_nag",
+          "fullscreen_lock"
+        ],
+        "title": "EscalationLevelEnum"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "SubagentTurnRequest": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Task Id"
+          },
+          "subagent_interaction_id": {
+            "type": "string",
+            "title": "Subagent Interaction Id"
+          },
+          "user_answer": {
+            "type": "string",
+            "title": "User Answer"
+          },
+          "finish_sprint": {
+            "type": "boolean",
+            "title": "Finish Sprint",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "task_id",
+          "subagent_interaction_id",
+          "user_answer"
+        ],
+        "title": "SubagentTurnRequest"
+      },
+      "SubagentTurnResponse": {
+        "properties": {
+          "subagent_interaction_id": {
+            "type": "string",
+            "title": "Subagent Interaction Id"
+          },
+          "tutor_reply": {
+            "type": "string",
+            "title": "Tutor Reply"
+          },
+          "is_completed": {
+            "type": "boolean",
+            "title": "Is Completed",
+            "default": false
+          },
+          "final_report": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Report"
+          }
+        },
+        "type": "object",
+        "required": [
+          "subagent_interaction_id",
+          "tutor_reply"
+        ],
+        "title": "SubagentTurnResponse"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "VoiceTurnRequest": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "voice_transcript": {
+            "type": "string",
+            "title": "Voice Transcript",
+            "description": "Recognized speech or quick voice reply from user."
+          },
+          "trigger_source": {
+            "type": "string",
+            "enum": [
+              "power_button",
+              "alarm_negotiation",
+              "quick_tile"
+            ],
+            "title": "Trigger Source",
+            "default": "power_button"
+          },
+          "previous_interaction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Interaction Id",
+            "description": "Server-side session ID from Interactions API if continuing a multi-turn bargain."
+          },
+          "force_deep_planning": {
+            "type": "boolean",
+            "title": "Force Deep Planning",
+            "description": "If True, upgrades gemini-3.8-flash thinking_level from 'low' to 'high'.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "voice_transcript"
+        ],
+        "title": "VoiceTurnRequest"
+      },
+      "VoiceTurnResponse": {
+        "properties": {
+          "interaction_id": {
+            "type": "string",
+            "title": "Interaction Id",
+            "description": "New Interactions API ID to pass as previous_interaction_id if dialogue continues."
+          },
+          "spoken_reply": {
+            "type": "string",
+            "title": "Spoken Reply",
+            "description": "Short, punchy voice response for the user."
+          },
+          "tts_audio_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts Audio Base64",
+            "description": "Synthesized audio from gemini-3.8-flash-tts."
+          },
+          "executed_actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Executed Actions"
+          },
+          "alarm_directive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AndroidAlarmDirective"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subagent_session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActiveSubagentSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "interaction_id",
+          "spoken_reply"
+        ],
+        "title": "VoiceTurnResponse"
+      }
+    }
+  }
+}

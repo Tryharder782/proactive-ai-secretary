@@ -41,3 +41,11 @@
 - **Status:** Accepted
 - **Context:** Direct environment reads did not load `.env`, supplied a fake API key, and scattered model selection in `main.py`.
 - **Decision:** Add `pydantic-settings>=2.7.0` to both dependency manifests for Pydantic v2 validation, environment parsing and dotenv loading. `app/config.py` owns model defaults and `Settings`; the repository-root `.env` path is absolute so launching from `backend/` works. Environment variables override dotenv values; unrelated dotenv entries are ignored. Load settings during lifespan startup, before network resources, keeping imports and unit tests independent of credentials. Require a nonblank `SecretStr` API key and report only invalid field names on startup errors. Runtime calls use loaded model settings. Keep current model defaults pending B-08; expose `max_tool_rounds` and `enable_reply_tts` now, with enforcement deferred to B-06/B-07 respectively.
+
+---
+
+## ADR-005 — Application-scoped resources and module boundaries (B-03)
+- **Date:** 2026-11-04
+- **Status:** Accepted
+- **Context:** `main.py` mixed route contracts, persistence, prompts, SDK calls and workers around a mutable module-global state, preventing independent application instances.
+- **Decision:** Keep application creation, lifespan and router registration in `main.py`. Store the typed `AppState` container at `app.state.runtime`; resolve it via `HTTPConnection` dependencies for both REST and WebSocket routes. Pass it explicitly to services and background jobs. Separate contracts/routes (`api/`), persona/tool schemas (`schemas/`), prompt builders (`prompts.py`), repository (`db/`), helpers (`services/`) and workers (`workers/`). Preserve the existing OpenAPI exactly and keep known SDK/dispatcher defects for B-04/B-06/B-10. No new dependencies.

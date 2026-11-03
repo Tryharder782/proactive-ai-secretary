@@ -89,9 +89,12 @@ Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass onc
 
 ## 6. Repository map
 
-- `backend/app/main.py` — FastAPI app, endpoints, tool loop, workers, Live WS bridge (monolith → split in B-08)
-- `backend/app/stage1_persona_and_tools.py` — `UserPersonaState`, tool arg schemas, `ORCHESTRATOR_TOOL_DECLARATIONS`
-- `backend/app/stage2_prompts.py` — cache-aligned prompt builders (orchestrator, tutor, worker, archivist, TTS)
+- `backend/app/main.py` — `create_app()`, lifespan, router registration
+- `backend/app/runtime.py` — application-scoped resources, `get_runtime` / `get_db` dependencies
+- `backend/app/schemas/{persona,tools}.py` — `UserPersonaState`, tool args, `ORCHESTRATOR_TOOL_DECLARATIONS`
+- `backend/app/prompts.py` — cache-aligned prompt builders (orchestrator, tutor, worker, archivist, TTS)
+- `backend/app/api/` — Android contracts, orchestrator / study / Live / internal routes
+- `backend/app/db/repository.py`, `services/`, `workers/` — persistence, TTS / embeddings / tutor, background jobs
 - `backend/migrations/001_init_schema.sql` — Postgres 16 + pgvector schema and SQL functions
 - `backend/tests/` — pytest suite (`xfail` tests mark known bugs; flip them when fixing the ticket)
 - `android-app/.../voice/PowerButtonAndMcpService.kt` — Live audio client, power-button overlay, AppFunctions, REST client

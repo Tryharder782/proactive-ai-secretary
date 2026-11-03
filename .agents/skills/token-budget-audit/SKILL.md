@@ -5,6 +5,9 @@ description: Verify that Orchestrator prompts stay under the 300-600 token ceili
 
 # Token Budget Audit Skill (300–600 Token Ceiling)
 
+Current modules: `backend/app/schemas/persona.py` (`UserPersonaState`),
+`backend/app/prompts.py` (prompt builders), `backend/app/db/repository.py` (SQL access).
+
 ## Checklist Before Committing Schema or Prompt Changes
 1. **Layer 1 (`UserPersonaState`)**:
    - Does `persona.to_compact_prompt_block()` use `indent=None`?
