@@ -12,7 +12,7 @@
 | F-00 | Repo setup, agent docs, verified SDK reference | done | — |
 | F-01 | Minimal boot fixes (import path, pg_cron, unused imports) + smoke tests + CI | done | F-00 |
 | **Phase 0 — owner environment** ||||
-| O-01 | Install Python 3.12+ (or `uv`) | owner | — |
+| O-01 | Install Python 3.12+ (or `uv`) | done | — |
 | O-02 | Install Docker Desktop (Postgres + pgvector) | owner | — |
 | O-03 | Gemini API key in `.env` | owner | — |
 | O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
@@ -74,10 +74,10 @@ Git repo, `.gitignore`/`.gitattributes`/`.editorconfig`, `AGENTS.md` (single sou
 
 ## Phase 0 — owner
 
-### O-01 — Python 3.12+ · owner
-`pyproject.toml` requires `>=3.12`. On this machine `py -0p` shows 3.11 working, and 3.13 registered but its
-executable is missing (broken install). Fix: reinstall Python 3.13 from python.org, **or** install `uv`
-(`winget install astral-sh.uv`) and let it manage Python (`uv python install 3.12`).
+### O-01 — Python 3.12+ · done
+Installed Python 3.12.10 for the current user via `winget install --id Python.Python.3.12 --exact --source winget --scope user`.
+Verified `py -3.12 --version` and created `backend/.venv` with `py -3.12 -m venv .venv`.
+The stale Python 3.13 launcher registration still exists; use the explicit `py -3.12` command.
 
 ### O-02 — Docker Desktop · owner
 Needed for `docker compose up -d db` (Postgres 16 + pgvector). Alternative: a hosted Postgres with pgvector
@@ -310,4 +310,5 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-04 | Codex | O-01 | Installed user-scoped Python 3.12.10 with winget (installer hash verified); confirmed launcher selection and venv creation. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |
