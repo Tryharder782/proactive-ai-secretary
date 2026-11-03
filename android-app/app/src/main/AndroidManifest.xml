@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  STAGE 3 (Part 1): Android 17 (API 37) Manifest & Voice/MCP Service Declarations
+  Package: ai.lifemanager.escalator
+  Target SDK: 37 (Android 17)
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    package="ai.lifemanager.escalator">
+
+    <!-- Network & WebSocket Streaming (gemini-3.8-live) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!-- Escalation Engine ("Пинок под зад") & Exact Alarms -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Foreground Services (Android 17 strict foreground service types) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+
+    <!-- Voice Interaction & Digital Assistant Binding -->
+    <uses-permission
+        android:name="android.permission.BIND_VOICE_INTERACTION"
+        tools:ignore="ProtectedPermissions" />
+
+    <application
+        android:name=".LifeManagerApp"
+        android:allowBackup="false"
+        android:label="Proactive AI Escalator"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Material3.Dark.NoActionBar">
+
+        <!-- =============================================================== -->
+        <!-- 1. PATH A: FULL AUTONOMY POWER BUTTON INTERCEPTOR               -->
+        <!--    VoiceInteractionService + ASSIST Intent Filter               -->
+        <!-- =============================================================== -->
+        <service
+            android:name=".voice.ProactiveVoiceInteractionService"
+            android:exported="true"
+            android:label="Proactive AI Assistant"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".voice.ProactiveVoiceSessionService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <!-- Fallback Assist Activity if user holds Power Button via standard ASSIST role -->
+        <activity
+            android:name=".voice.QuickAssistOverlayActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- =============================================================== -->
+        <!-- 2. PATH B: ANDROID 17 NATIVE MCP & APPFUNCTIONS SERVICE         -->
+        <!--    Exposes local tools (`schedule_smart_task`, etc.) to OS      -->
+        <!-- =============================================================== -->
+        <service
+            android:name=".mcp.ProactiveMcpAppFunctionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
+            <intent-filter>
+                <action android:name="androidx.appfunctions.AppFunctionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.appfunctions.schema"
+                android:value="ai.lifemanager.escalator.mcp.schema_v2026" />
+        </service>
+
+        <!-- =============================================================== -->
+        <!-- 3. ESCALATION ENGINE ("ПИНОК ПОД ЗАД")                          -->
+        <!--    Exact Alarm Receiver + ForegroundService + FullScreenLock    -->
+        <!-- =============================================================== -->
+        <receiver
+            android:name=".escalation.EscalationAlarmReceiver"
+            android:directBootAware="true"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="ai.lifemanager.escalator.ACTION_TRIGGER_ESCALATION" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".escalation.EscalationForegroundService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaPlayback|systemExempted" />
+
+        <!-- Un-swipeable FullScreenIntent Activity over Games, Video, & LockScreen -->
+        <activity
+            android:name=".escalation.FullScreenLockActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showOnLockScreen="true"
+            android:turnScreenOn="true" />
+
+    </application>
+</manifest>
+
+<!-- ======================================================================= -->
+<!-- Below: res/xml/voice_interaction_service.xml (include in Android project) -->
+<!--
+<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="ai.lifemanager.escalator.voice.ProactiveVoiceSessionService"
+    android:recognitionService="ai.lifemanager.escalator.voice.ProactiveVoiceInteractionService"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true"
+    android:supportsLocalInteraction="true" />
+-->
