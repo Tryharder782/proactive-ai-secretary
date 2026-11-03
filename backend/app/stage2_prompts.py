@@ -8,9 +8,6 @@ Design Principle:
   - Dynamic state (current timestamp, Layer 2 active task slice) is appended at the very end.
 """
 
-from typing import Any, Dict, List
-import json
-
 
 # =============================================================================
 # 1. ORCHESTRATOR (`gemini-3.8-flash`) SYSTEM PROMPT

@@ -310,4 +310,4 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
-| 2026-11-03 | Claude (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog. |
+| 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |

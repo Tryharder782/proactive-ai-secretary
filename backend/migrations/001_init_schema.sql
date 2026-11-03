@@ -7,7 +7,7 @@
 -- 1. EXTENSIONS
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "vector";
-CREATE EXTENSION IF NOT EXISTS "pg_cron";
+-- Note: pg_cron omitted because pgvector/pgvector:pg16 does not ship it (see ADR-003 / ticket B-13).
 
 -- 2. CUSTOM ENUM TYPES
 DO $$ BEGIN

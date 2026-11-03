@@ -23,14 +23,14 @@ from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
 import asyncpg
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, Depends, FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 # Official Google GenAI SDK (Nov 2026 standard)
 from google import genai
 from google.genai import types
 
-from stage1_persona_and_tools import (
+from .stage1_persona_and_tools import (
     CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
     EscalationLevelEnum,
@@ -41,7 +41,7 @@ from stage1_persona_and_tools import (
     SyncAndroidAlarmStateArgs,
     UserPersonaState,
 )
-from stage2_prompts import (
+from .stage2_prompts import (
     HOMEWORK_WORKER_SYSTEM_PROMPT,
     NIGHTLY_ARCHIVIST_SYSTEM_PROMPT,
     build_orchestrator_system_prompt,

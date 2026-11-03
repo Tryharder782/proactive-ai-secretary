@@ -1,32 +1,46 @@
-# Proactive AI Life-Manager & Escalation Engine (Nov 2026 Stack)
+# Proactive AI Life-Manager & Escalation Engine
 
-Монорепозиторий продакшн-системы проактивного ИИ-ассистента на Android 17 (API 37) и FastAPI (`Interactions API`).
+Монорепозиторий проактивного ИИ-ассистента и анти-прокрастинационного движка для **Android 17 (API 37)** и **FastAPI (`google-genai >= 2.34.0` Interactions API + PostgreSQL 16 `pgvector`)**.
 
-## Быстрый старт в Antigravity IDE
+## Документация проекта (с чего начать)
 
-1. Распакуй архив и открой папку `proactive-ai-escalator` в **Antigravity** (`File -> Open Folder...`).
-2. Инициализируй локальный Git-репозиторий (и при желании привяжи к своему GitHub):
-   ```bash
-   git init
-   git add .
-   git commit -m "feat: initial Stage 1-3 architecture (PostgreSQL, FastAPI Interactions API, Android 17)"
-   ```
-3. Запусти базу данных PostgreSQL 16 + `pgvector` (миграция `001_init_schema.sql` накатится автоматически):
-   ```bash
-   cp .env.example .env
-   docker compose up -d db
-   ```
-4. Подними FastAPI-бэкенд в терминале Antigravity:
-   ```bash
-   cd backend
-   python3 -m venv .venv
-   source .venv/bin/activate  # На Windows: .venv\Scripts\activate
-   pip install -r requirements.txt
-   uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-   ```
-5. Для сборки Android-клиента (`android-app/`):
-   Убедись, что установлен Android SDK (API 37), и выполни:
-   ```bash
-   cd android-app
-   ./gradlew assembleDebug
-   ```
+- **[`AGENTS.md`](AGENTS.md)** — главные правила для ИИ-агентов (Antigravity / Gemini 4 Argon), инварианты архитектуры и протокол сессии.
+- **[`docs/BACKLOG.md`](docs/BACKLOG.md)** — пошаговая очередь задач (`Phase 0` → `Phase 5`) с критериями приёмки.
+- **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** — детальная схема 3-слойной памяти, потоков данных и Android-интеграции.
+- **[`docs/sdk-reference/google-genai-interactions.md`](docs/sdk-reference/google-genai-interactions.md)** — верифицированный справочник по реальному `google-genai==2.34.0` SDK (`interactions.create`, `GenerationConfig`, `steps`, `Live API`).
+- **[`docs/DECISIONS.md`](docs/DECISIONS.md)** — журнал архитектурных решений (ADR).
+
+---
+
+## Быстрый старт (Windows / PowerShell в Antigravity)
+
+### 1. Подготовка окружения (`Phase 0` в `docs/BACKLOG.md`)
+Убедитесь, что установлены:
+- **Python 3.12+** (или пакетный менеджер `uv`: `winget install astral-sh.uv`)
+- **Docker Desktop** (для локального контейнера `pgvector/pgvector:pg16`)
+- **Android Studio** + **Android SDK Platform 37** (для сборки `android-app/`)
+
+### 2. Переменные окружения и база данных PostgreSQL + `pgvector`
+```powershell
+Copy-Item .env.example .env
+# Укажите ваш реальный GEMINI_API_KEY в файле .env
+docker compose up -d db
+```
+
+### 3. Установка и проверка FastAPI-бэкенда
+```powershell
+cd backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install --upgrade pip
+.\.venv\Scripts\python -m pip install -e ".[dev]"
+
+# Линтер и тесты (Definition of Done для каждого тикета):
+.\.venv\Scripts\python -m ruff check .
+.\.venv\Scripts\python -m pytest -q
+
+# Запуск dev-сервера:
+.\.venv\Scripts\uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+### 4. Работа над проектом через ИИ-агентов
+В начале каждой сессии агент читает `docs/BACKLOG.md`, берёт первый открытый тикет со статусом `todo` (начиная с `B-01` → `B-02` → `B-03` → `B-04`), сверяется с `docs/sdk-reference/google-genai-interactions.md`, прогоняет `ruff` и `pytest`, отмечает тикет выполненным и делает атомарный коммит.
