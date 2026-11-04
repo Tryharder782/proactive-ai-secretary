@@ -16,7 +16,7 @@
 | O-02 | Install Docker Desktop (Postgres + pgvector) | owner | — |
 | O-03 | Gemini API key in `.env` | done | — |
 | O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
-| O-05 | Replenish Gemini project prepaid credits | owner | O-03 |
+| O-05 | Replenish Gemini project prepaid credits | done | O-03 |
 | **Phase 1 — backend foundation** ||||
 | B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | done | O-01 |
 | B-02 | Settings module, `.env`, no fake API key, model IDs centralized | done | B-01 |
@@ -93,7 +93,7 @@ without displaying the key. Never commit `.env`; API access/model verification i
 Android Studio (latest), SDK Platform **37** (currently only `android-36.1` is installed), build-tools,
 an emulator image for API 37 or a real Android 17 device.
 
-### O-05 — Gemini prepaid credits · owner
+### O-05 — Gemini prepaid credits · done
 Discovered during B-08 real API probes on 2026-11-04. The key can list models, but Interactions and
 embedding requests return HTTP 402 / `RESOURCE_EXHAUSTED` with depleted prepaid-credit diagnostics.
 Owner must restore credits for the key's project in Google AI Studio; then rerun the model probes.
@@ -101,6 +101,8 @@ Google's [Prepay rules](https://aistudio.google.com/docs/billing#buy-credits) re
 Prepay balance before eligible GCP promotional credits can be used; eligible GCP credits are then consumed
 first. The owner's screenshot shows eligible GCP credits, so this is an activation/balance requirement,
 not evidence that those promotional credits are unavailable. No account/billing changes are performed by the agent.
+Owner supplied a positive Prepay balance (screenshot: JPY 800); real Interactions, TTS, Live setup and
+768-d embedding requests succeeded on 2026-11-04. The HTTP 402 blocker is resolved.
 
 ---
 
@@ -381,6 +383,7 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-04 | Codex | O-05 | Owner replenished Prepay balance; successful real model requests confirm the billing blocker is resolved. |
 | 2026-11-04 | Codex | O-03 | Confirmed required key loads from ignored root `.env`; no secret value printed or committed. |
 | 2026-11-04 | Codex | O-01 | Installed user-scoped Python 3.12.10 with winget (installer hash verified); confirmed launcher selection and venv creation. |
 | 2026-11-04 | Codex | B-01 | Installed editable backend with dev dependencies in `.venv`; Ruff passed, pytest: 6 passed / 4 xfailed; documented verified Windows setup. |
