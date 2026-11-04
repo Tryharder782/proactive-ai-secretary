@@ -29,7 +29,11 @@ def test_migration_filenames_and_line_endings(tmp_path: Path) -> None:
 @pytest.mark.integration
 async def test_fresh_migration_repeat_and_pool_vector_roundtrip(database: tuple[asyncpg.Connection, str]) -> None:
     conn, name = database
-    assert await apply_migrations(conn) == ["001_init_schema.sql", "002_database_hygiene.sql"]
+    assert await apply_migrations(conn) == [
+        "001_init_schema.sql",
+        "002_database_hygiene.sql",
+        "003_orchestrator_sessions.sql",
+    ]
     assert await apply_migrations(conn) == []
     user_id = await conn.fetchval("INSERT INTO user_persona_state DEFAULT VALUES RETURNING user_id")
     payload = json.loads(
@@ -70,7 +74,11 @@ async def test_legacy_baseline_repairs_rows_and_fix_sql_is_idempotent(database: 
     with pytest.raises(ValueError, match="--baseline"):
         await apply_migrations(conn)
     assert await conn.fetchval("SELECT to_regclass('schema_migrations')") is None
-    assert await apply_migrations(conn, baseline=True) == ["baseline: 001_init_schema.sql", "002_database_hygiene.sql"]
+    assert await apply_migrations(conn, baseline=True) == [
+        "baseline: 001_init_schema.sql",
+        "002_database_hygiene.sql",
+        "003_orchestrator_sessions.sql",
+    ]
     for _ in range(2):
         await conn.execute((MIGRATIONS_DIR / "002_database_hygiene.sql").read_text(encoding="utf-8"))
     payload = json.loads(await conn.fetchval("SELECT persona_payload FROM user_persona_state WHERE user_id=$1", second))
@@ -118,7 +126,7 @@ async def test_concurrent_migration_runners_apply_each_file_once(database: tuple
     other = await asyncpg.connect(os.environ["TEST_DATABASE_URL"], database=name)
     try:
         changes = await asyncio.wait_for(asyncio.gather(apply_migrations(conn), apply_migrations(other)), timeout=10)
-        assert sorted(len(result) for result in changes) == [0, 2]
-        assert await conn.fetchval("SELECT count(*) FROM schema_migrations") == 2
+        assert sorted(len(result) for result in changes) == [0, 3]
+        assert await conn.fetchval("SELECT count(*) FROM schema_migrations") == 3
     finally:
         await other.close()

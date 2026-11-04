@@ -4,6 +4,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val deviceProperties = java.util.Properties().apply {
+    val source = rootProject.file("local.properties")
+    if (source.exists()) source.inputStream().use { load(it) }
+}
+val deviceApiToken = deviceProperties.getProperty("DEVICE_API_TOKEN", "")
+require(deviceApiToken.matches(Regex("[A-Za-z0-9_-]*"))) { "DEVICE_API_TOKEN must be URL-safe" }
+
 android {
     namespace = "ai.lifemanager.escalator"
     compileSdk = 37
@@ -14,10 +21,12 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "2026.11.1"
+        buildConfigField("String", "DEVICE_API_TOKEN", "\"$deviceApiToken\"")
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

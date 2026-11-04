@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import MODEL_SUBAGENT_TUTOR
 from app.schemas.tools import EscalationLevelEnum
@@ -11,8 +11,9 @@ from app.schemas.tools import EscalationLevelEnum
 # 2. REQUEST / RESPONSE CONTRACTS FOR ANDROID 17 CLIENT
 # =============================================================================
 
+
 class VoiceTurnRequest(BaseModel):
-    user_id: UUID
+    model_config = ConfigDict(extra="forbid")
     voice_transcript: str = Field(..., description="Recognized speech or quick voice reply from user.")
     trigger_source: Literal["power_button", "alarm_negotiation", "quick_tile"] = "power_button"
     previous_interaction_id: Optional[str] = Field(
@@ -52,7 +53,7 @@ class VoiceTurnResponse(BaseModel):
 
 
 class SubagentTurnRequest(BaseModel):
-    user_id: UUID
+    model_config = ConfigDict(extra="forbid")
     task_id: UUID
     subagent_interaction_id: str
     user_answer: str

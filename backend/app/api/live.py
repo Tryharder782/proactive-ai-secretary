@@ -11,6 +11,8 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from google.genai import types
 
+from app.api.auth import get_ws_user_id
+
 from app.db.repository import MemoryRepository
 from app.prompts import build_orchestrator_system_prompt, build_orchestrator_turn_input
 from app.runtime import AppState, get_runtime
@@ -63,9 +65,9 @@ async def _run_background_job(job: BackgroundJob) -> None:
         logger.warning("Live background job failed")
 
 
-@router.websocket("/ws/v1/live-voice/{user_id}")
+@router.websocket("/ws/v1/live-voice")
 async def live_voice_negotiation_ws(
-    websocket: WebSocket, user_id: UUID, state: AppState = Depends(get_runtime)
+    websocket: WebSocket, user_id: UUID = Depends(get_ws_user_id), state: AppState = Depends(get_runtime)
 ) -> None:
     """Stream PCM 16kHz up / 24kHz down and execute commands before confirming them to Android."""
     await websocket.accept()

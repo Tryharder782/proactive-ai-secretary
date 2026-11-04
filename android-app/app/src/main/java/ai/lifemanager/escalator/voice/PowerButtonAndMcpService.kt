@@ -2,6 +2,8 @@
 
 package ai.lifemanager.escalator.voice
 
+import ai.lifemanager.escalator.BuildConfig
+
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
@@ -52,7 +54,7 @@ import java.util.concurrent.TimeUnit
 
 class GeminiLiveAudioClient(
     private val backendWsUrl: String,
-    private val userId: String,
+    private val deviceToken: String,
     private val onTranscriptUpdate: (String) -> Unit,
     private val onToolCallExecuted: (String, JSONObject) -> Unit
 ) {
@@ -105,7 +107,8 @@ class GeminiLiveAudioClient(
             .apply { play() }
 
         val request = Request.Builder()
-            .url("$backendWsUrl/ws/v1/live-voice/$userId")
+            .url("$backendWsUrl/ws/v1/live-voice")
+            .header("Authorization", "Bearer $deviceToken")
             .build()
 
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
@@ -228,7 +231,7 @@ class ProactivePowerButtonSession(context: Context) : VoiceInteractionSession(co
         super.onShow(args, showFlags)
         liveClient = GeminiLiveAudioClient(
             backendWsUrl = "wss://api.lifemanager.ai",
-            userId = "00000000-0000-0000-0000-000000000001",
+            deviceToken = BuildConfig.DEVICE_API_TOKEN,
             onTranscriptUpdate = { text -> transcriptState.value = text },
             onToolCallExecuted = { name, toolArgs ->
                 lastExecutedToolState.value = "Выполнено: $name"
@@ -352,7 +355,7 @@ class ProactiveMcpAppFunctionService : AppFunctionService() {
 
     private val backendRestClient = BackendOrchestratorRestClient(
         baseUrl = "https://api.lifemanager.ai",
-        userId = "00000000-0000-0000-0000-000000000001"
+        deviceToken = BuildConfig.DEVICE_API_TOKEN
     )
 
     @AppFunction(
@@ -436,7 +439,7 @@ class ProactiveMcpAppFunctionService : AppFunctionService() {
 
 class BackendOrchestratorRestClient(
     private val baseUrl: String,
-    private val userId: String
+    private val deviceToken: String
 ) {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -450,7 +453,6 @@ class BackendOrchestratorRestClient(
         previousInteractionId: String? = null
     ): JSONObject = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
-            put("user_id", userId)
             put("voice_transcript", transcript)
             put("trigger_source", triggerSource)
             if (previousInteractionId != null) {
@@ -460,6 +462,7 @@ class BackendOrchestratorRestClient(
 
         val req = Request.Builder()
             .url("$baseUrl/api/v1/orchestrator/voice-turn")
+            .header("Authorization", "Bearer $deviceToken")
             .post(
                 okhttp3.RequestBody.create(
                     okhttp3.MediaType.parse("application/json; charset=utf-8"),

@@ -125,7 +125,11 @@ async def test_archive_overlaps_tts_and_does_not_delay_reply(
         await asyncio.wait_for(archive_started.wait(), timeout=1)
         return "audio"
 
-    repo = Mock(get_persona_and_active_slice=AsyncMock(return_value=(persona, "[]")), append_episodic_log=AsyncMock())
+    repo = Mock(
+        get_persona_and_active_slice=AsyncMock(return_value=(persona, "[]")),
+        append_episodic_log=AsyncMock(),
+        record_interaction=AsyncMock(),
+    )
     monkeypatch.setattr(orchestrator, "MemoryRepository", Mock(return_value=repo))
     monkeypatch.setattr(orchestrator, "compute_embedding", embedding)
     monkeypatch.setattr(orchestrator, "synthesize_tts_kick", tts)
@@ -133,9 +137,10 @@ async def test_archive_overlaps_tts_and_does_not_delay_reply(
     try:
         response = await asyncio.wait_for(
             orchestrator.handle_orchestrator_voice_turn(
-                VoiceTurnRequest(user_id=USER_ID, voice_transcript="Учёба"),
+                VoiceTurnRequest(voice_transcript="Учёба"),
                 background,
                 pool=state.db_pool,
+                user_id=USER_ID,
                 state=state,
             ),
             timeout=1,
@@ -185,7 +190,7 @@ async def test_cancelled_turn_cancels_and_awaits_archive_task(
     state.settings.enable_reply_tts = True
     state.genai_client = FakeLLMClient([completed("reply")])
     archive_started, archive_finished = asyncio.Event(), asyncio.Event()
-    repo = Mock(get_persona_and_active_slice=AsyncMock(return_value=(persona, "[]")))
+    repo = Mock(get_persona_and_active_slice=AsyncMock(return_value=(persona, "[]")), record_interaction=AsyncMock())
 
     async def embedding(*args: Any, **kwargs: Any) -> None:
         archive_started.set()
@@ -202,9 +207,10 @@ async def test_cancelled_turn_cancels_and_awaits_archive_task(
     monkeypatch.setattr(orchestrator, "synthesize_tts_kick", tts)
     turn = asyncio.create_task(
         orchestrator.handle_orchestrator_voice_turn(
-            VoiceTurnRequest(user_id=USER_ID, voice_transcript="Учёба"),
+            VoiceTurnRequest(voice_transcript="Учёба"),
             BackgroundTasks(),
             pool=state.db_pool,
+            user_id=USER_ID,
             state=state,
         )
     )

@@ -36,8 +36,13 @@ def persona() -> UserPersonaState:
 @pytest.fixture
 def state() -> AppState:
     runtime = AppState()
-    runtime.settings = Settings(_env_file=None, gemini_api_key="test-only")
-    conn = Mock(execute=AsyncMock(), fetchval=AsyncMock(), fetch=AsyncMock())
+    runtime.settings = Settings(
+        _env_file=None,
+        gemini_api_key="test-only",
+        device_tokens={USER_ID: ["test-device-token"]},
+        internal_api_token="test-internal-token",
+    )
+    conn = Mock(execute=AsyncMock(), fetchval=AsyncMock(return_value=True), fetch=AsyncMock())
     transaction = Mock()
     transaction.__aenter__ = AsyncMock()
     transaction.__aexit__ = AsyncMock(return_value=False)
@@ -91,17 +96,22 @@ async def test_orchestrator_tool_rounds_and_chaining(
         get_persona_and_active_slice=AsyncMock(return_value=(persona, "[]")),
         create_task_record=AsyncMock(return_value=TASK_ID),
         append_episodic_log=AsyncMock(),
+        owns_interaction=AsyncMock(return_value=True),
+        record_interaction=AsyncMock(),
     )
     monkeypatch.setattr(orchestrator, "MemoryRepository", Mock(return_value=repo))
     monkeypatch.setattr(orchestrator, "synthesize_tts_kick", AsyncMock(return_value=None))
     monkeypatch.setattr(orchestrator, "compute_embedding", AsyncMock(return_value=None))
     app = create_app()
     app.state.runtime = state
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": "Bearer test-device-token"},
+    ) as http:
         response = await http.post(
             "/api/v1/orchestrator/voice-turn",
             json={
-                "user_id": str(USER_ID),
                 "voice_transcript": "Запланируй сети",
                 "previous_interaction_id": "resume-0",
                 "force_deep_planning": deep,
@@ -181,13 +191,13 @@ async def test_tutor_turn_chains_and_requests_json_only_on_finish(state: AppStat
     state.genai_client = FakeLLMClient([completed("tutor-2", json.dumps(report) if finish else "Продолжим")])
     response = await subagent.handle_subagent_study_turn(
         SubagentTurnRequest(
-            user_id=USER_ID,
             task_id=UUID(TASK_ID),
             subagent_interaction_id="tutor-1",
             user_answer="BGP",
             finish_sprint=finish,
         ),
         pool=state.db_pool,
+        user_id=USER_ID,
         state=state,
     )
     request = state.genai_client.requests[0]
@@ -274,6 +284,8 @@ def tool_app(state: AppState, persona: UserPersonaState, monkeypatch: pytest.Mon
         create_task_record=AsyncMock(return_value=TASK_ID),
         reschedule_task_record=AsyncMock(),
         append_episodic_log=AsyncMock(),
+        owns_interaction=AsyncMock(return_value=True),
+        record_interaction=AsyncMock(),
     )
     monkeypatch.setattr(orchestrator, "MemoryRepository", Mock(return_value=repo))
     monkeypatch.setattr(orchestrator, "synthesize_tts_kick", AsyncMock(return_value=None))
@@ -284,11 +296,14 @@ def tool_app(state: AppState, persona: UserPersonaState, monkeypatch: pytest.Mon
 
 
 async def post_tool_turn(app: FastAPI) -> httpx.Response:
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": "Bearer test-device-token"},
+    ) as http:
         return await http.post(
             "/api/v1/orchestrator/voice-turn",
             json={
-                "user_id": str(USER_ID),
                 "voice_transcript": "Создай задачу",
             },
         )

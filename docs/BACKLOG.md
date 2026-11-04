@@ -31,18 +31,20 @@
 | **Phase 2 — backend completeness** ||||
 | B-10 | Live WS bridge rewrite (real Live API, server-side tool execution) | done | B-06, B-08 |
 | B-11 | Integration tests on real Postgres | done | B-09 |
-| B-12 | Auth: per-device bearer token, protect `/internal/*` | todo | B-03 |
+| B-12 | Auth: per-device bearer token, protect `/internal/*` | done | B-03 |
 | B-13 | Archivist scheduler (all users, local 03:00) | todo | B-04, B-09 |
 | B-14 | Homework worker: artifact storage, failure status, fetch endpoint | todo | B-06 |
 | B-15 | Backend Dockerfile + compose service + `/healthz` | todo | B-02 |
 | B-16 | Token-budget telemetry (usage logging + budget test) | todo | B-04 |
 | B-17 | Include tool declarations in total input-token budget | todo | B-05, B-16 |
 | B-18 | Handle provider Live tool-call cancellation notifications | todo | B-10 |
+| B-19 | Purge expired orchestrator session ownership records | todo | B-12, B-13 |
+| B-20 | Handle concurrent study turns and state changes | todo | B-12 |
 | **Phase 3 — Android builds** ||||
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | todo | O-04 |
 | A-02 | Manifest ↔ code consistency | todo | A-01 |
 | A-03 | Split Kotlin files, one class per file | todo | A-02 |
-| A-04 | `BuildConfig` for backend URL / user id / token; debug network config | todo | A-01 |
+| A-04 | `BuildConfig` for backend URLs / token; debug network config | todo | A-01 |
 | A-05 | Networking layer: OkHttp 4 API, typed DTOs, error handling | todo | A-03, A-04 |
 | A-06 | ComposeView lifecycle inside `VoiceInteractionSession` | todo | A-03 |
 | A-07 | Onboarding + runtime permissions + Assistant role | todo | A-02 |
@@ -299,9 +301,21 @@ memory filtering, reschedule commit/rollback/ownership and concurrent history/co
 CI separates unit tests from a PostgreSQL service-backed integration job with health checks and an explicit
 test DSN. Workflow YAML was parsed locally; hosted GitHub Actions execution was not triggered in this session.
 
-### B-12 — Auth · todo (needs P-01 for the full design; do the minimal version now)
-- [ ] `Authorization: Bearer <device token>` → `user_id` on every endpoint; client no longer sends `user_id`
-- [ ] `/internal/*` protected by a separate secret; WS auth via header or first message
+### B-12 — Auth · done (production identity/provisioning remains P-01)
+- [x] `Authorization: Bearer <device token>` → `user_id` on every endpoint; client no longer sends `user_id`
+- [x] `/internal/*` protected by a separate secret; WS auth via header or first message
+
+Settings maps owner UUIDs to distinct device secrets; blank configuration denies access, secret values
+are redacted, duplicate/reused internal credentials are rejected. REST bodies forbid supplied identity;
+Live uses the upgrade header at `/ws/v1/live-voice`. Invalid credentials fail before database/model work.
+Migration `003` binds returned voice Interactions IDs to the owner with a one-hour expiry; tutor turns
+require the owner's matching active task/session and advance the stored interaction ID after each reply.
+Android REST/Live now send the device credential from BuildConfig, sourced from ignored local.properties.
+Local device/internal secrets were generated in ignored files without displaying or committing values.
+Production provisioning/storage remains P-01/A-04; APK compilation awaits O-04/A-01.
+Ruff passed; pytest: 139 passed, including 16 real PostgreSQL tests. Local migration applied successfully.
+No real Gemini API calls in tests. OpenAPI regression permits only the intentional identity/security changes.
+Follow-ups discovered: expired registry cleanup (B-19) and concurrent tutor updates (B-20).
 
 ### B-13 — Archivist scheduler · todo
 pg_cron is unavailable. Options: APScheduler inside the app, or an external cron calling `/internal/...`. Decide in `DECISIONS.md`.
@@ -338,6 +352,18 @@ The bridge currently reports audio interruption but does not consume this separa
 - [ ] Define behavior for cancellation arriving during dispatch versus after a committed action
 - [ ] Test interruption/cancellation races without falsely reporting an action as undone
 
+### B-19 — Expired orchestrator session cleanup · todo
+Discovered in B-12: expiry checks deny access immediately, but ownership records remain physically stored.
+- [ ] Add periodic bounded deletion of expired `orchestrator_sessions` rows via the B-13 scheduler
+- [ ] Test that live records remain and cleanup is safe across scheduler instances
+
+### B-20 — Concurrent study turns and state changes · todo
+Discovered in B-12: study ownership is checked before the model call; another request may advance/finish
+or reschedule the same task while that call is running. A stale reply can currently report success
+without advancing the session, or a finishing reply can overwrite the newer state.
+- [ ] Serialize/conditionally commit study turns with explicit conflict handling
+- [ ] Test overlapping answers, finish-vs-answer and reschedule-vs-finish without incorrect success
+
 ## Phase 3 — Android builds
 
 
@@ -366,11 +392,14 @@ Split the two mega-files into one class per file: `live/GeminiLiveAudioClient.kt
 `escalation/ui/FullScreenEscalationLockScreen.kt`. No behaviour change.
 
 ### A-04 — Build config · todo
-URL `https://api.lifemanager.ai` / `wss://...` and user id `00000000-...-0001` are hardcoded in 4 places
+URL `https://api.lifemanager.ai` / `wss://...` is hardcoded in 4 places; B-12 removed client-supplied user IDs
 (`PowerButtonAndMcpService.kt:230-231, 354-355`, `EscalationEngineAndFullScreenLock.kt:371-372, 396-397`).
 - [ ] `buildFeatures { buildConfig = true }`; `BACKEND_BASE_URL`, `BACKEND_WS_URL` per build type (debug → `http://10.0.2.2:8000`); values from `local.properties`
 - [ ] Debug-only `network_security_config` allowing cleartext to 10.0.2.2 / LAN
 - [ ] Single `AppConfig` object used everywhere
+
+B-12 already enables BuildConfig and reads the development device token from local.properties.
+Keep that credential wiring while adding build-specific URLs and the eventual provisioning/storage design.
 
 ### A-05 — Networking layer · todo
 `BackendOrchestratorRestClient` (`PowerButtonAndMcpService.kt:461-472`) uses OkHttp 3 Java APIs
@@ -453,3 +482,4 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-08 (partial), O-05 | Authenticated catalog confirms selected model IDs; added catalog/probe CLI, selected available archivist/embedding defaults and requested 768-d embeddings. Real probes blocked by depleted prepaid credits (HTTP 402); Live setup returned 1011. B-08 remains blocked. Ruff passed; pytest: 76 passed / 1 xfailed. |
 | 2026-11-04 | Codex | B-08 | After owner restored Prepay, all six real model probes passed: Interactions, WAV TTS, Live setup and 768-d embeddings. Raised diagnostic text budget to avoid incomplete probe replies; updated verified model statuses. Ruff passed; pytest: 76 passed / 1 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |
+| 2026-11-04 | Codex | B-12 | Added device/internal bearer auth, removed client identity, authenticated Live upgrades, owner-bound expiring voice sessions and tutor session checks/rotation. Configured ignored local credentials, updated Android source and ADR-014; recorded B-19/B-20 follow-ups. Ruff passed; pytest: 139 passed (16 PostgreSQL); local migration 003 applied. Android build awaits O-04/A-01. |

@@ -2,9 +2,12 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+
+from app.api.auth import get_user_id
 
 from app.api.contracts import (
     ActiveSubagentSession,
@@ -41,6 +44,7 @@ async def handle_orchestrator_voice_turn(
     background_tasks: BackgroundTasks,
     pool: asyncpg.Pool = Depends(get_db),
     state: AppState = Depends(get_runtime),
+    user_id: UUID = Depends(get_user_id),
 ) -> VoiceTurnResponse:
     """
     Core entry point for Power Button voice commands and FullScreenIntent alarm negotiations.
@@ -50,7 +54,9 @@ async def handle_orchestrator_voice_turn(
       3. Server-side `previous_interaction_id` when continuing a short voice negotiation.
     """
     repo = MemoryRepository(pool)
-    persona, active_slice_json = await repo.get_persona_and_active_slice(req.user_id)
+    if req.previous_interaction_id and not await repo.owns_interaction(user_id, req.previous_interaction_id):
+        raise HTTPException(403, "Сессия недоступна или истекла. Начните новый запрос.")
+    persona, active_slice_json = await repo.get_persona_and_active_slice(user_id)
 
     now_iso = datetime.now(timezone.utc).isoformat()
     system_prompt = build_orchestrator_system_prompt(persona.to_compact_prompt_block())
@@ -80,7 +86,7 @@ async def handle_orchestrator_voice_turn(
     tool_outputs_for_model: List[Dict[str, Any]] = []
     handled_call_ids: set[str] = set()
 
-    ctx = ToolContext(req.user_id, persona, repo, state)
+    ctx = ToolContext(user_id, persona, repo, state)
     rounds = 0
     limit_reached = False
 
@@ -139,12 +145,14 @@ async def handle_orchestrator_voice_turn(
         else interaction.output_text or "Принято."
     )
 
+    await repo.record_interaction(user_id, interaction.id)
+
     # Asynchronously log episodic event + vector embedding to Layer 3 Cold Archive
     async def _log_to_cold_archive() -> None:
         try:
             emb = await compute_embedding(f"{req.voice_transcript} -> {spoken_reply}", state=state)
             await repo.append_episodic_log(
-                user_id=req.user_id,
+                user_id=user_id,
                 event_type="task_snoozed"
                 if any(a["tool"] == "reschedule_task" for a in executed_actions)
                 else "voice_command",

@@ -25,7 +25,7 @@ flowchart LR
     subgraph Backend["FastAPI backend (backend/)"]
         ORC["/api/v1/orchestrator/voice-turn"]
         SUB["/api/v1/subagent/study-turn"]
-        WS["/ws/v1/live-voice/{user_id}"]
+        WS["/ws/v1/live-voice"]
         CRON["/internal/cron/nightly-archivist"]
         HW["Homework worker (background)"]
     end
@@ -107,7 +107,7 @@ sequenceDiagram
     participant B as Backend
     participant DB as Postgres
     participant G as gemini-3.8-flash
-    P->>B: POST voice-turn {user_id, transcript, previous_interaction_id?}
+    P->>B: POST voice-turn {voice_transcript, previous_interaction_id?} + device bearer
     B->>DB: persona + get_active_tasks_slice()
     B->>G: interactions.create(system=static+persona, input=state+voice, tools)
     loop while function_call steps (bounded)
@@ -138,7 +138,8 @@ Reads unconsolidated `episodic_logs` + 24h task stats → Flash-Lite with JSON s
 
 ### 6.5 Live WebSocket contract (B-10)
 
-Endpoint: `/ws/v1/live-voice/{user_id}`. The server loads persona/task state and opens a Live session.
+Endpoint: `/ws/v1/live-voice` with `Authorization: Bearer <device token>` on the upgrade request.
+The server resolves the owner before accepting the socket, loads persona/task state and opens a Live session.
 Only the deterministic header + persona enter `system_instruction`; the timestamp and compact task slice
 are sent separately with `send_client_content(..., turn_complete=False)` before incoming audio.
 Live tools are `types.Tool(function_declarations=[types.FunctionDeclaration(parameters_json_schema=...)])`.
@@ -181,15 +182,32 @@ Dedicated handling of provider `tool_call_cancellation` notifications remains B-
 
 - **Path A — power button:** app must hold the Assistant role. `ProactiveVoiceInteractionService` →
   `ProactiveVoiceSessionService` → `ProactivePowerButtonSession` (Compose overlay) streaming PCM 16 kHz up /
-  24 kHz down over `/ws/v1/live-voice/{user_id}`.
+  24 kHz down over `/ws/v1/live-voice` with a device bearer header.
 - **Path B — Android 17 system agent:** `@AppFunction` tools `schedule_smart_task`, `reschedule_freeform`,
   `delegate_homework`, `start_exam_prep` — each forwards a synthesized phrase to `voice-turn`.
 - **Escalation:** `EscalationAlarmScheduler` (caches TTS audio, arms alarm) → `EscalationAlarmReceiver`
   (wakelock) → `EscalationForegroundService` (notification with full-screen intent) → `FullScreenLockActivity`.
 
+### 7.1 Minimal authentication (B-12)
+
+`Settings.device_tokens` maps owner UUIDs to distinct per-device secrets. REST derives identity from
+the bearer header; request models reject a supplied `user_id`. Empty configuration denies access.
+`/internal/*` requires a separate `internal_api_token`; its path UUID is an administrative target.
+Secrets are redacted in Settings and never passed to Gemini. Changing credentials requires a restart;
+an existing Live socket retains the identity checked at its handshake.
+
+Migration `003` adds `orchestrator_sessions`: returned IDs are bound to an owner for one hour and
+checked before forwarding `previous_interaction_id`. The registry contains no transcripts or prompt
+context. Expired IDs cannot be revived/reassigned; physical cleanup is tracked in B-19.
+Tutor requests require a matching owner, task, current `active_interaction_id` and `in_progress` status;
+each reply advances the stored session ID. Concurrent tutor turns remain B-20.
+
+Android reads the development credential from ignored `local.properties` into `BuildConfig.DEVICE_API_TOKEN`.
+Production credential provisioning/storage remains P-01/A-04. Android compilation awaits O-04/A-01.
+
 ## 8. Not designed yet (open questions)
 
-- Authentication / multi-device identity (currently `user_id` is trusted from the client, hardcoded on Android).
+- Production identity, credential provisioning/rotation and secure on-device storage (minimal bearer auth is implemented).
 - Timezones (`get_active_tasks_slice` renders UTC; persona windows like `"18:30-21:30"` are local time).
 - Study materials ingestion (upload, chunking to fit cache limits).
 - Where homework artifacts are stored and how the user reviews them on the phone.

@@ -2,10 +2,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends
 
+from app.api.auth import require_internal_token
+
 from app.runtime import AppState, get_runtime
 from app.workers.archivist import run_nightly_archivist_consolidation
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_internal_token)])
 
 
 # =============================================================================

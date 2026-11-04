@@ -1,8 +1,9 @@
 """Typed backend settings, loaded at startup from the environment and repository .env."""
 
 from pathlib import Path
+from uuid import UUID
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -34,6 +35,22 @@ class Settings(BaseSettings):
     model_embedding: str = MODEL_EMBEDDING
     max_tool_rounds: int = Field(default=5, ge=1)
     enable_reply_tts: bool = True
+    device_tokens: dict[UUID, list[SecretStr]] = Field(default_factory=dict)
+    internal_api_token: SecretStr = SecretStr("")
+
+    @model_validator(mode="after")
+    def validate_auth_credentials(self) -> "Settings":
+        seen: set[str] = set()
+        for tokens in self.device_tokens.values():
+            for token in tokens:
+                value = token.get_secret_value()
+                if not value.strip() or value in seen:
+                    raise ValueError("Device tokens must be nonempty and unique")
+                seen.add(value)
+        internal = self.internal_api_token.get_secret_value()
+        if internal and (not internal.strip() or internal in seen):
+            raise ValueError("Internal token must be separate from device credentials")
+        return self
 
     @field_validator("gemini_api_key")
     @classmethod

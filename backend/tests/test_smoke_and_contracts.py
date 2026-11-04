@@ -51,7 +51,7 @@ def test_fastapi_app_imports_and_registers_routes() -> None:
     paths = set(app_main.app.openapi()["paths"])
     assert "/api/v1/orchestrator/voice-turn" in paths
     assert "/api/v1/subagent/study-turn" in paths
-    assert str(app_main.app.url_path_for("live_voice_negotiation_ws", user_id="example")) == "/ws/v1/live-voice/example"
+    assert str(app_main.app.url_path_for("live_voice_negotiation_ws")) == "/ws/v1/live-voice"
     assert "/internal/cron/nightly-archivist/{user_id}" in paths
 
 

@@ -17,8 +17,18 @@ from app.config import Settings
 from app.runtime import get_db, get_runtime
 
 
-def test_openapi_matches_before_module_split() -> None:
+def test_openapi_preserves_baseline_except_explicit_auth_contract_changes() -> None:
     baseline = json.loads((Path(__file__).parent / "fixtures" / "openapi_b03.json").read_text(encoding="utf-8"))
+    # B-12 deliberately removes client identity and adds bearer security on each REST operation.
+    for name in ("VoiceTurnRequest", "SubagentTurnRequest"):
+        schema = baseline["components"]["schemas"][name]
+        del schema["properties"]["user_id"]
+        schema["required"].remove("user_id")
+        schema["additionalProperties"] = False
+    baseline["components"]["securitySchemes"] = {"HTTPBearer": {"type": "http", "scheme": "bearer"}}
+    for path in baseline["paths"].values():
+        for operation in path.values():
+            operation["security"] = [{"HTTPBearer": []}]
     assert main.create_app().openapi() == baseline
 
 
@@ -29,8 +39,18 @@ async def test_two_apps_keep_independent_resources_and_dependencies(
     pools = [SimpleNamespace(close=AsyncMock()), SimpleNamespace(close=AsyncMock())]
     clients = [object(), object()]
     settings = [
-        Settings(_env_file=None, gemini_api_key="test-first", database_url="postgresql://first/db"),
-        Settings(_env_file=None, gemini_api_key="test-second", database_url="postgresql://second/db"),
+        Settings(
+            _env_file=None,
+            gemini_api_key="test-first",
+            database_url="postgresql://first/db",
+            internal_api_token="test-internal-token",
+        ),
+        Settings(
+            _env_file=None,
+            gemini_api_key="test-second",
+            database_url="postgresql://second/db",
+            internal_api_token="test-internal-token",
+        ),
     ]
     pool_factory = AsyncMock(side_effect=pools)
     client_factory = Mock(side_effect=clients)
@@ -50,7 +70,11 @@ async def test_two_apps_keep_independent_resources_and_dependencies(
             assert get_runtime(Request({"type": "http", "app": app})) is runtime
             assert get_runtime(WebSocket({"type": "websocket", "app": app}, AsyncMock(), AsyncMock())) is runtime
             assert await get_db(runtime) is pools[index]
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test",
+                headers={"Authorization": "Bearer test-internal-token"},
+            ) as client:
                 response = await client.post("/internal/cron/nightly-archivist/00000000-0000-0000-0000-000000000001")
             assert response.status_code == 200
             assert response.json() == {"status": "skipped_no_activity"}

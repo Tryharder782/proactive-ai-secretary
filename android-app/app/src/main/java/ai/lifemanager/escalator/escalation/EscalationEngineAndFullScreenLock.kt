@@ -2,6 +2,8 @@
 
 package ai.lifemanager.escalator.escalation
 
+import ai.lifemanager.escalator.BuildConfig
+
 import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.Notification
@@ -369,7 +371,7 @@ class FullScreenLockActivity : ComponentActivity() {
         isLiveNegotiatingState.value = true
         liveAudioClient = GeminiLiveAudioClient(
             backendWsUrl = "wss://api.lifemanager.ai",
-            userId = "00000000-0000-0000-0000-000000000001",
+            deviceToken = BuildConfig.DEVICE_API_TOKEN,
             onTranscriptUpdate = { text -> aiTranscriptState.value = text },
             onToolCallExecuted = { toolName, args ->
                 when (toolName) {
@@ -394,7 +396,7 @@ class FullScreenLockActivity : ComponentActivity() {
 
         val restClient = BackendOrchestratorRestClient(
             baseUrl = "https://api.lifemanager.ai",
-            userId = "00000000-0000-0000-0000-000000000001"
+            deviceToken = BuildConfig.DEVICE_API_TOKEN
         )
 
         activityScope.launch {

@@ -20,6 +20,22 @@ class MemoryRepository:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
 
+    async def owns_interaction(self, user_id: UUID, interaction_id: str) -> bool:
+        async with self.pool.acquire() as conn:
+            return await conn.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM orchestrator_sessions WHERE user_id=$1 AND interaction_id=$2 AND expires_at > NOW())",
+                user_id,
+                interaction_id,
+            )
+
+    async def record_interaction(self, user_id: UUID, interaction_id: str) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO orchestrator_sessions(interaction_id,user_id) VALUES($1,$2) ON CONFLICT (interaction_id) DO NOTHING",
+                interaction_id,
+                user_id,
+            )
+
     async def get_persona_and_active_slice(self, user_id: UUID) -> tuple[UserPersonaState, str]:
         """Fetches Layer 1 (Persona) and Layer 2 (36-hour compact task slice) in a single round-trip."""
         async with self.pool.acquire() as conn:

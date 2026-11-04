@@ -7,9 +7,16 @@ from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
+from fastapi import HTTPException
 
+from app.api.contracts import SubagentTurnRequest
+from app.api.subagent import handle_subagent_study_turn
+from app.config import Settings
 from app.db.repository import MemoryRepository
+from app.runtime import AppState
 from app.schemas.tools import CreateTaskArgs, RescheduleTaskArgs
+from tests.fakes import FakeLLMClient
+from tests.test_interactions import completed
 
 pytestmark = pytest.mark.integration
 NOW = datetime(2026, 11, 4, 0, 0, tzinfo=timezone.utc)
@@ -33,6 +40,67 @@ def reschedule(task_id: str, reason: str = "Устал") -> RescheduleTaskArgs:
 
 async def seed_owner(conn: asyncpg.Connection) -> UUID:
     return await conn.fetchval("INSERT INTO user_persona_state DEFAULT VALUES RETURNING user_id")
+
+
+async def test_interaction_registry_is_owner_scoped_expires_and_cannot_be_reassigned(
+    database_repo: DatabaseRepo,
+) -> None:
+    repo, conn = database_repo
+    owner, other = await seed_owner(conn), await seed_owner(conn)
+    assert not await repo.owns_interaction(owner, "unknown-session")
+    await repo.record_interaction(owner, "session-1")
+    assert await repo.owns_interaction(owner, "session-1")
+    assert not await repo.owns_interaction(other, "session-1")
+    await repo.record_interaction(other, "session-1")
+    assert await repo.owns_interaction(owner, "session-1")
+    assert not await repo.owns_interaction(other, "session-1")
+    await conn.execute("UPDATE orchestrator_sessions SET expires_at=NOW()-INTERVAL '1 second'")
+    assert not await repo.owns_interaction(owner, "session-1")
+    await repo.record_interaction(owner, "session-1")
+    assert not await repo.owns_interaction(owner, "session-1")
+    await conn.execute("DELETE FROM user_persona_state WHERE user_id=$1", owner)
+    assert await conn.fetchval("SELECT count(*) FROM orchestrator_sessions") == 0
+
+
+async def test_study_session_owner_task_and_current_interaction_are_all_required(database_repo: DatabaseRepo) -> None:
+    repo, conn = database_repo
+    owner, other = await seed_owner(conn), await seed_owner(conn)
+    task_id = UUID(await repo.create_task_record(owner, new_task(NOW)))
+    other_task = UUID(await repo.create_task_record(owner, new_task(NOW)))
+    await conn.execute(
+        "UPDATE tasks_state_machine SET active_interaction_id='tutor-1',status='in_progress' WHERE id=$1", task_id
+    )
+    state = AppState()
+    state.db_pool = repo.pool
+    state.settings = Settings(_env_file=None, gemini_api_key="test")
+    client = FakeLLMClient([completed("tutor-2", "Next question"), completed("tutor-3", '{"mastery_score":80}')])
+    state.genai_client = client
+    request = SubagentTurnRequest(task_id=task_id, subagent_interaction_id="tutor-1", user_answer="BGP")
+    for supplied_owner, supplied_task, supplied_session in [
+        (other, task_id, "tutor-1"),
+        (owner, other_task, "tutor-1"),
+        (owner, task_id, "foreign-session"),
+    ]:
+        forged = request.model_copy(update={"task_id": supplied_task, "subagent_interaction_id": supplied_session})
+        with pytest.raises(HTTPException) as denied:
+            await handle_subagent_study_turn(forged, repo.pool, state, supplied_owner)
+        assert denied.value.status_code == 403
+    assert client.requests == []
+    response = await handle_subagent_study_turn(request, repo.pool, state, owner)
+    assert response.subagent_interaction_id == "tutor-2"
+    assert (
+        await conn.fetchval("SELECT active_interaction_id FROM tasks_state_machine WHERE id=$1", task_id) == "tutor-2"
+    )
+    with pytest.raises(HTTPException) as stale:
+        await handle_subagent_study_turn(request, repo.pool, state, owner)
+    assert stale.value.status_code == 403
+    finish = request.model_copy(update={"subagent_interaction_id": "tutor-2", "finish_sprint": True})
+    assert (await handle_subagent_study_turn(finish, repo.pool, state, owner)).is_completed
+    assert await conn.fetchval("SELECT status::text FROM tasks_state_machine WHERE id=$1", task_id) == "completed"
+    with pytest.raises(HTTPException) as closed:
+        await handle_subagent_study_turn(finish, repo.pool, state, owner)
+    assert closed.value.status_code == 403
+    assert len(client.requests) == 2
 
 
 async def test_active_slice_filters_owner_status_window_and_keeps_compact_fields(database_repo: DatabaseRepo) -> None:
