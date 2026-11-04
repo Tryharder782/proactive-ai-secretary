@@ -41,7 +41,7 @@ generation_config={
     "thinking_level": "low",        # "minimal" | "low" | "medium" | "high"
     "max_output_tokens": 512,
     "tool_choice": ...,             # optional
-    "speech_config": {"voice": "Fenrir", "language": "ru-RU"},  # for TTS models ⚠ voice names unverified
+    "speech_config": {"voice": "Fenrir", "language": "ru-RU"},  # Fenrir accepted in a real B-08 probe; language remains unverified
 }
 ```
 There is **no** `thinking_config` / `ThinkingConfig` on the Interactions API — `thinking_level` is a plain field.
@@ -125,7 +125,7 @@ which expands local acyclic references and strips schema titles while preserving
 defaults and constraints. This is tested locally, including SDK-validated orchestration requests;
 provider acceptance remains ⚠ until tested with a real key. Structured response schemas above are unchanged.
 
-## 6. TTS via Interactions ✅ shapes / ⚠ voices
+## 6. TTS via Interactions ✅ shapes / Fenrir accepted at runtime
 
 ```python
 interaction = await client.aio.interactions.create(
@@ -145,7 +145,8 @@ fixtures carry a real WAV header, verified through the REST alarm directive. Ord
 skipped when `enable_reply_tts=false`; alarm-kick synthesis remains enabled. With reply speech enabled,
 archive logging starts concurrently and is awaited after the response by `BackgroundTasks` if still running.
 Cancellation before the response cancels and awaits the archive task. Logging/TTS failures do not discard
-the text reply. These behaviors are unit-tested; actual voice/model availability and device playback remain ⚠.
+the text reply. These behaviors are unit-tested. B-08 additionally confirmed a real nonempty `audio/wav`
+response with `speech_config={"voice":"Fenrir"}` on 2026-11-04. Device playback remains ⚠.
 
 ## 7. Live API (realtime voice) ✅ signatures
 
@@ -161,7 +162,8 @@ Realtime audio is **not** Interactions — it uses `client.aio.live.connect(mode
   `send_client_content(...)`, `receive()`, `close()`.
 - The old `session.send(input=LiveClientRealtimeInput(media_chunks=...))` used in `main.py` is legacy — replace.
 - Every `tool_call` received **must** be answered with `send_tool_response`, otherwise the model stalls.
-- ⚠ `gemini-3.8-live` model id is not verifiable offline (Live models are not in the Interactions enum).
+- ✅ `gemini-3.8-live` accepted a real Live setup handshake on 2026-11-04 after Prepay activation.
+  Audio streaming and tool execution are still unverified and remain B-10.
 
 ## 8. Embeddings ✅ signature / ⚠ model
 
@@ -174,10 +176,10 @@ vec = res.embeddings[0].values
 ```
 ✅ Authenticated catalog check on 2026-11-04 lists `gemini-embedding-001` with `embedContent` and does not list
 the former `text-embedding-004` default. B-08 selects `gemini-embedding-001`; runtime calls explicitly set
-`config={"output_dimensionality": 768}` to match the database. Actual returned dimensionality remains ⚠:
-the real probe returned HTTP 402 (depleted prepaid credits).
+`config={"output_dimensionality": 768}` to match the database. Initial requests were blocked by HTTP 402;
+after Prepay activation, a real embedding response returned exactly 768 values on 2026-11-04 ✅.
 
-## 9. Model catalog and probe CLI (B-08, partial)
+## 9. Model catalog and probe CLI (B-08, verified availability)
 
 ✅ Installed SDK signatures rechecked on 2026-11-04 (`google-genai==2.34.0`):
 - `await client.aio.models.list()` returns an async pager; iterate with `async for model in pager`.
@@ -189,6 +191,14 @@ The authenticated catalog lists `gemini-3.8-flash`, `gemini-4-argon`, `gemini-3.
 The catalog does not explicitly advertise Interactions support; it is checked separately by real probes.
 `python -m scripts.check_models` checks all six settings and their catalog capabilities. `--probe` additionally
 makes small Interactions, TTS, Live setup and 768-d embedding requests. No prompts or credentials are printed.
-On 2026-11-04 Interactions/embedding probes returned HTTP 402 with depleted prepaid-credit diagnostics;
-Live setup failed with APIError 1011. Listing is verified; generation, WAV output, Live session usability and
-returned vector dimensionality remain ⚠ pending O-05. Unit tests validate the checker with fakes only.
+Initial probes returned HTTP 402 with depleted prepaid-credit diagnostics; Live setup failed with 1011.
+After the owner restored a positive Prepay balance on 2026-11-04, all six probes passed ✅:
+- `gemini-3.8-flash`, `gemini-4-argon`, `gemini-3.5-flash-lite`: completed text Interactions responses.
+- `gemini-3.8-flash-tts`: nonempty audio response with WAV MIME type, Fenrir voice accepted.
+- `gemini-3.8-live`: successful Live setup handshake (no audio streaming in this probe).
+- `gemini-embedding-001`: exactly 768 returned values with the configured dimensionality.
+
+The text diagnostic budget is 256 output tokens; the orchestrator probe uses low thinking. The former
+32-token limit caused an incomplete orchestrator response and was too small for this check.
+Tool execution, chained Interactions semantics, prompt-schema compatibility and Android playback are not
+established by these availability probes. Unit tests validate the checker with fakes only.

@@ -53,13 +53,13 @@
 
 | Role | Model ID | Status |
 |---|---|---|
-| Orchestrator / router (`thinking_level` low; high for conflicts) | `gemini-3.8-flash` | ✅ in SDK enum |
-| Study subagent (isolated, 95% prefix cache) | `gemini-4-argon` | ✅ in SDK enum |
-| Homework worker | `gemini-3.8-flash` (`thinking_level="medium"`) | ✅ |
-| TTS kick | `gemini-3.8-flash-tts` | ✅ in SDK enum |
-| Nightly archivist | `gemini-3.5-flash-lite` | ✅ catalog + SDK; generation blocked by billing |
-| Live voice | `gemini-3.8-live` | ✅ catalog: `bidiGenerateContent`; connection unverified |
-| Embeddings (768-d) | `gemini-embedding-001` | ✅ catalog: `embedContent`; 768-d request configured, runtime blocked by billing |
+| Orchestrator / router (`thinking_level` low; high for conflicts) | `gemini-3.8-flash` | ✅ real Interactions probe |
+| Study subagent (isolated, 95% prefix cache) | `gemini-4-argon` | ✅ real Interactions probe |
+| Homework worker | `gemini-3.8-flash` (`thinking_level="medium"`) | ✅ model available via Interactions; worker flow untested |
+| TTS kick | `gemini-3.8-flash-tts` | ✅ real nonempty WAV audio response; Fenrir accepted |
+| Nightly archivist | `gemini-3.5-flash-lite` | ✅ real Interactions probe |
+| Live voice | `gemini-3.8-live` | ✅ real setup handshake; streaming remains B-10 |
+| Embeddings (768-d) | `gemini-embedding-001` | ✅ real response with 768 dimensions |
 
 Model IDs live **only** in backend config constants — never hardcode them elsewhere.
 

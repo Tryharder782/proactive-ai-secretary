@@ -96,6 +96,7 @@ async def test_probes_validate_interactions_wav_live_and_768_embeddings(settings
     checks = await run_checks(client, settings, probe=True)
     assert all(check.probe.startswith("ok:") for check in checks)
     assert len(client.requests) == 4
+    assert client.requests[0]["generation_config"] == {"max_output_tokens": 256, "thinking_level": "low"}
     client.aio.models.embed_content.assert_awaited_once_with(
         model=settings.model_embedding,
         contents="Проверка",

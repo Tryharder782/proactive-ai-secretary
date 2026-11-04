@@ -25,7 +25,7 @@
 | B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | done | B-03 |
 | B-06 | Shared tool dispatcher, bounded loop, tool errors as results | done | B-04, B-05 |
 | B-07 | TTS: WAV output, base64, latency | done | B-04 |
-| B-08 | Verify model IDs with a real key (archivist, live, embeddings) | blocked | B-02, O-03, O-05 |
+| B-08 | Verify model IDs with a real key (archivist, live, embeddings) | done | B-02, O-03, O-05 |
 | B-09 | DB: migration runner, idempotent schema, persona default fix, pgvector codec | todo | B-01, O-02 |
 | **Phase 2 — backend completeness** ||||
 | B-10 | Live WS bridge rewrite (real Live API, server-side tool execution) | todo | B-06, B-08 |
@@ -217,19 +217,21 @@ the text reply. Tests verify a real WAV fixture through the REST alarm directive
 calls, overlap without waiting for slow archive work, failure fallback and cancellation cleanup.
 Actual provider speech generation and Android playback remain unverified until environment/device setup.
 
-### B-08 — Verify model IDs · blocked (O-05: prepaid credits depleted)
+### B-08 — Verify model IDs · done
 - [x] `backend/scripts/check_models.py`: lists models via the API and checks every configured ID; prints a table
 - [x] Archivist: `gemini-3.6-flash-lite` is **not** in the SDK enum → pick from `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `gemini-flash-lite-latest`
-- [ ] Live model id (`gemini-3.8-live`?) and embeddings (`text-embedding-004` vs `gemini-embedding-001` with `output_dimensionality=768`) confirmed
+- [x] Live model id (`gemini-3.8-live`?) and embeddings (`text-embedding-004` vs `gemini-embedding-001` with `output_dimensionality=768`) confirmed
 - [x] Update `AGENTS.md` §3 table + `DECISIONS.md`
 
-**Blocked by O-05 (2026-11-04):** authenticated model listing succeeds, but real Interactions and embedding
-requests return HTTP 402 / `RESOURCE_EXHAUSTED`: prepaid project credits are depleted. Live setup returns
-APIError 1011, so a working session is not confirmed either. Do not mark runtime verification complete.
+Initial probes were blocked by O-05 (HTTP 402 / depleted prepaid credits; Live setup returned 1011).
+After the owner restored Prepay, `python -m scripts.check_models --probe` passed all six roles on 2026-11-04:
+orchestrator/tutor/archivist Interactions, nonempty WAV TTS, Live setup handshake and 768-d embeddings.
+The diagnostic text-response limit was raised from 32 to 256 tokens (orchestrator uses low thinking)
+after a valid initial response hit the old limit with `incomplete` status. Live audio streaming remains B-10;
+these probes do not establish complete application behavior or tool-schema acceptance.
 Catalog confirms all selected model IDs/capabilities. Selected `gemini-3.5-flash-lite` and
 `gemini-embedding-001`; configured runtime embeddings to request 768 dimensions. Updated the ignored local
-`.env` entries only where they matched the obsolete defaults. `python -m scripts.check_models --probe`
-will retry small real probes after credits are restored; unit tests use fakes and never call the API.
+`.env` entries only where they matched the obsolete defaults. Unit tests use fakes and never call the API.
 
 ### B-09 — Database hygiene · todo
 Problems in `001_init_schema.sql`: non-idempotent `CREATE INDEX` (lines 122, 138, 157, 161) and `CREATE TRIGGER` (244-250);
@@ -394,4 +396,5 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-06 | Added shared dispatcher/outcomes/jobs, bounded REST tool rounds with explicit rejection/fallback, structured errors and memory category filtering. Added per-tool and API regression coverage; ADR-008 and SDK notes updated. Ruff passed; pytest: 63 passed / 2 xfailed. |
 | 2026-11-04 | Codex | B-07 | Switched TTS to base64 WAV, gated ordinary reply speech, overlapped owned archive tasks with synthesis and added cancellation/error coverage. Valid WAV verified in REST alarm directive; ADR-009 and setup/SDK docs updated. Ruff passed; pytest: 70 passed / 2 xfailed. |
 | 2026-11-04 | Codex | B-08 (partial), O-05 | Authenticated catalog confirms selected model IDs; added catalog/probe CLI, selected available archivist/embedding defaults and requested 768-d embeddings. Real probes blocked by depleted prepaid credits (HTTP 402); Live setup returned 1011. B-08 remains blocked. Ruff passed; pytest: 76 passed / 1 xfailed. |
+| 2026-11-04 | Codex | B-08 | After owner restored Prepay, all six real model probes passed: Interactions, WAV TTS, Live setup and 768-d embeddings. Raised diagnostic text budget to avoid incomplete probe replies; updated verified model statuses. Ruff passed; pytest: 76 passed / 1 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |

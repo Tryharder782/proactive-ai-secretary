@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
-# Model defaults verified against the Gemini catalog in B-08 (2026-11-04).
+# Model defaults verified against the Gemini catalog and minimal API probes in B-08 (2026-11-04).
 MODEL_ORCHESTRATOR = "gemini-3.8-flash"
 MODEL_SUBAGENT_TUTOR = "gemini-4-argon"
 MODEL_ARCHIVIST_LITE = "gemini-3.5-flash-lite"
