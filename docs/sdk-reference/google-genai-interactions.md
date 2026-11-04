@@ -105,7 +105,12 @@ first real call and document here. Filter by call ids already handled if needed.
 
 B-04 runtime behavior: execute function-call steps only while status is `requires_action`, and track handled
 call ids across responses in one turn. Tests include cumulative steps to ensure old commands are not repeated.
-The tool-round cap and error-to-result handling remain in B-06. Actual server step-history semantics remain ⚠.
+B-06 adds shared dispatch and `is_error=True` results for validation, database, unknown-command and execution
+failures. Execution is limited to `settings.max_tool_rounds`; if more commands arrive, one final request rejects
+them as `tool_round_limit` with `tools=[]`, without executing them. The spoken response uses a deterministic
+Russian fallback and retains completed actions. This allows at most `max_tool_rounds + 2` orchestration
+Interactions calls (initial request, allowed tool rounds, optional final rejection), excluding separate TTS/tutor calls.
+These flows are verified with SDK-validated fakes; actual server step-history and finalization semantics remain ⚠.
 
 ## 5. Structured JSON output ✅
 

@@ -7,6 +7,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from google.genai._gaos.types import interactions as sdk
 
 from app.api import orchestrator, subagent
@@ -263,3 +264,126 @@ def test_only_gateway_touches_interactions_create() -> None:
         if ".aio.interactions.create(" in path.read_text(encoding="utf-8")
     ]
     assert callers == ["services/llm.py"]
+
+
+@pytest.fixture
+def tool_app(state: AppState, persona: UserPersonaState, monkeypatch: pytest.MonkeyPatch) -> tuple[FastAPI, Mock]:
+    repo = Mock(
+        get_persona_and_active_slice=AsyncMock(return_value=(persona, "[]")),
+        create_task_record=AsyncMock(return_value=TASK_ID),
+        reschedule_task_record=AsyncMock(),
+        append_episodic_log=AsyncMock(),
+    )
+    monkeypatch.setattr(orchestrator, "MemoryRepository", Mock(return_value=repo))
+    monkeypatch.setattr(orchestrator, "synthesize_tts_kick", AsyncMock(return_value=None))
+    monkeypatch.setattr(orchestrator, "compute_embedding", AsyncMock(return_value=None))
+    app = create_app()
+    app.state.runtime = state
+    return app, repo
+
+
+async def post_tool_turn(app: FastAPI) -> httpx.Response:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        return await http.post(
+            "/api/v1/orchestrator/voice-turn",
+            json={
+                "user_id": str(USER_ID),
+                "voice_transcript": "Создай задачу",
+            },
+        )
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+async def test_tool_round_cap_rejects_pending_calls_without_extra_side_effects(
+    state: AppState, tool_app: tuple[FastAPI, Mock], limit: int
+) -> None:
+    app, repo = tool_app
+    state.settings.max_tool_rounds = limit
+    script = [
+        {"id": f"turn-{i}", "status": "requires_action", "steps": [task_call(f"call-{i}")]} for i in range(limit + 1)
+    ] + [completed("limit-closed", "Не следует использовать этот ответ как подтверждение.")]
+    client = FakeLLMClient(script)
+    state.genai_client = client
+    response = await post_tool_turn(app)
+    assert response.status_code == 200
+    body = response.json()
+    assert "лимит" in body["spoken_reply"]
+    assert len(body["executed_actions"]) == limit
+    assert body["interaction_id"] == "limit-closed"
+    assert repo.create_task_record.await_count == limit
+    assert len(client.requests) == limit + 2  # initial, allowed rounds, final rejection
+    assert client.requests[-1]["tools"] == []
+    rejected = client.requests[-1]["input"][0]
+    assert rejected["is_error"] is True
+    assert rejected["call_id"] == f"call-{limit}"
+    assert json.loads(rejected["result"])["error"] == "tool_round_limit"
+
+
+@pytest.mark.parametrize("failure", ["validation", "not_found", "database", "unknown"])
+async def test_tool_errors_are_returned_to_model_and_batch_continues(
+    state: AppState, tool_app: tuple[FastAPI, Mock], failure: str
+) -> None:
+    import asyncpg
+
+    from tests.test_tools import ARGS
+
+    app, repo = tool_app
+    bad_call = {**task_call("bad-call"), "arguments": {}}
+    if failure in {"not_found", "database"}:
+        bad_call.update(name="reschedule_task", arguments=ARGS["reschedule_task"])
+        repo.reschedule_task_record.side_effect = (
+            ValueError("missing task") if failure == "not_found" else asyncpg.PostgresError("private details")
+        )
+    elif failure == "unknown":
+        bad_call["name"] = "unknown_tool"
+    good_call = task_call("good-call")
+    client = FakeLLMClient(
+        [
+            {"id": "batch", "status": "requires_action", "steps": [bad_call, good_call, good_call]},
+            completed("batch-done", "Проверьте параметры первой команды."),
+        ]
+    )
+    state.genai_client = client
+    response = await post_tool_turn(app)
+    assert response.status_code == 200
+    assert len(response.json()["executed_actions"]) == 1
+    assert response.json()["alarm_directive"] is None
+    repo.create_task_record.assert_awaited_once()
+    results = client.requests[1]["input"]
+    assert [result["call_id"] for result in results] == ["bad-call", "good-call"]
+    assert results[0]["is_error"] is True
+    assert results[1]["is_error"] is False
+
+
+async def test_dispatcher_background_job_is_scheduled_by_rest(
+    state: AppState, tool_app: tuple[FastAPI, Mock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import tools
+    from tests.test_tools import ARGS
+
+    app, _ = tool_app
+    worker = AsyncMock()
+    monkeypatch.setattr(tools, "run_background_homework_worker", worker)
+    client = FakeLLMClient(
+        [
+            {
+                "id": "worker-call",
+                "status": "requires_action",
+                "steps": [
+                    {
+                        "type": "function_call",
+                        "id": "worker",
+                        "name": "delegate_homework_worker",
+                        "arguments": ARGS["delegate_homework_worker"],
+                    }
+                ],
+            },
+            completed("worker-done"),
+        ]
+    )
+    state.genai_client = client
+    response = await post_tool_turn(app)
+    assert response.status_code == 200
+    worker.assert_awaited_once()
+    assert worker.await_args.args[0] == USER_ID
+    assert worker.await_args.kwargs == {"state": state}

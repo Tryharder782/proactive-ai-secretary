@@ -11,10 +11,10 @@ from app.schemas.tools import (
     RescheduleTaskArgs,
 )
 
-
 # =============================================================================
 # 3. DATABASE REPOSITORY LAYER (3-Layer Memory Operations)
 # =============================================================================
+
 
 class MemoryRepository:
     def __init__(self, pool: asyncpg.Pool):
@@ -158,6 +158,32 @@ class MemoryRepository:
                 f"Предмет: {topic}. Базовый конспект не загружен в реестр. "
                 "Проводи тестирование по стандартной университетской программе (ключевые протоколы, архитектура, траблшутинг)."
             )
+
+    async def search_episodic_memory(
+        self,
+        user_id: UUID,
+        embedding: List[float],
+        top_k: int,
+        category_filter: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Filter semantic matches before the final limit, without a schema migration."""
+        vec_str = f"[{','.join(map(str, embedding))}]"
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT * FROM search_episodic_memory($1, $2::vector, $5::integer, 0.60)
+                WHERE ($4::text IS NULL OR event_type = $4)
+                ORDER BY similarity DESC
+                LIMIT $3
+                """,
+                user_id,
+                vec_str,
+                top_k,
+                category_filter,
+                # NULL removes the function's inner LIMIT so filtering cannot lose valid matches.
+                top_k if category_filter is None else None,
+            )
+        return [dict(row) for row in rows]
 
     async def append_episodic_log(
         self,

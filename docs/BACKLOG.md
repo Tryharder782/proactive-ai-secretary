@@ -22,7 +22,7 @@
 | B-03 | Split `main.py` monolith into modules (no behaviour change) | done | B-02 |
 | B-04 | LLM gateway + migrate all Interactions calls to the real API | done | B-03 |
 | B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | done | B-03 |
-| B-06 | Shared tool dispatcher, bounded loop, tool errors as results | todo | B-04, B-05 |
+| B-06 | Shared tool dispatcher, bounded loop, tool errors as results | done | B-04, B-05 |
 | B-07 | TTS: WAV output, base64, latency | todo | B-04 |
 | B-08 | Verify model IDs with a real key (archivist, live, embeddings) | todo | B-02, O-03 |
 | B-09 | DB: migration runner, idempotent schema, persona default fix, pgvector codec | todo | B-01, O-02 |
@@ -171,14 +171,22 @@ descriptions, enum values, required fields and bounds are preserved. Recursive s
 Compact declarations measure 7204 UTF-8 bytes / 7056 characters, down from 8417 bytes; the size test
 prints the measurement and records it as a pytest property. Real Gemini acceptance remains unverified.
 
-### B-06 — Tool dispatcher & loop hardening · todo
+### B-06 — Tool dispatcher & loop hardening · done
 Problems (`main.py:616-712`): unbounded `while` loop; unknown tool name silently returns `{}`; any exception
 (e.g. `ValueError` from `reschedule_task_record`, Pydantic validation) becomes HTTP 500 mid-negotiation;
 `search_memory.category_filter` is ignored; dispatch logic is inline so the Live bridge can't reuse it.
-- [ ] `services/tools.py`: `async def dispatch(name, args, ctx) -> ToolOutcome` (payload + side effects like `alarm_directive`, `subagent_session`, background jobs)
-- [ ] Loop capped by `settings.max_tool_rounds`; on cap → graceful spoken fallback
-- [ ] Validation/DB errors returned to the model as `is_error=True` results
-- [ ] Unit tests per tool with fake repo; test for unknown tool and for the cap
+- [x] `services/tools.py`: `async def dispatch(name, args, ctx) -> ToolOutcome` (payload + side effects like `alarm_directive`, `subagent_session`, background jobs)
+- [x] Loop capped by `settings.max_tool_rounds`; on cap → graceful spoken fallback
+- [x] Validation/DB errors returned to the model as `is_error=True` results
+- [x] Unit tests per tool with fake repo; test for unknown tool and for the cap
+
+All six tools share a transport-independent dispatcher. Validation, unknown-tool, database and execution
+errors are structured results; failed calls produce no successful action/directive/session/job in the response.
+REST preserves successful actions and continues other calls in a batch. The cap limits executed rounds;
+one final no-tools request rejects excess calls, followed by a fixed Russian spoken fallback.
+Memory category filtering now precedes the final top-k limit via the existing SQL search function.
+Unit/API tests cover every tool, errors, missing embeddings, queued jobs, duplicate ids, filter parameters
+and round limits. Live integration remains B-10; real Postgres validation remains B-11.
 
 ### B-07 — TTS · todo
 Problems: `synthesize_tts_kick` (`main.py:323-347`) would return raw bytes into a `str` field; the format is PCM
@@ -352,4 +360,5 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-03 | Split backend into modules, introduced app-scoped runtime dependencies, updated imports/rules/skills and ADR-005. Exact OpenAPI baseline and two-app resource isolation verified; Ruff passed, pytest: 17 passed / 4 xfailed. |
 | 2026-11-04 | Codex | B-04 | Added injectable Interactions gateway, migrated all consumers to SDK-verified requests/results, guarded replayed call ids, added FakeLLMClient and API-flow tests, documented SDK output helpers and ADR-006. Ruff passed; pytest: 33 passed / 3 xfailed. |
 | 2026-11-04 | Codex | B-05 | Expanded local tool-schema references and removed schema titles without losing parameter names/defaults/constraints; declarations: 7204 UTF-8 bytes (was 8417). Added B-17 for full input-budget accounting and ADR-007. Ruff passed; pytest: 38 passed / 2 xfailed. |
+| 2026-11-04 | Codex | B-06 | Added shared dispatcher/outcomes/jobs, bounded REST tool rounds with explicit rejection/fallback, structured errors and memory category filtering. Added per-tool and API regression coverage; ADR-008 and SDK notes updated. Ruff passed; pytest: 63 passed / 2 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |

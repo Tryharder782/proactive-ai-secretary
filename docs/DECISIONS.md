@@ -65,3 +65,11 @@
 - **Status:** Accepted
 - **Context:** Pydantic emits local `$defs`/`$ref` links and schema titles that add payload size and may be rejected by Gemini function declarations.
 - **Decision:** Generate every tool's parameters through `schemas/function_parameters.py::to_function_parameters`. Expand local acyclic references and remove schema title metadata without changing property names, literal default data or validation constraints. Reject recursive and unsupported references explicitly. Leave Pydantic models and REST/OpenAPI schema generation intact. No additional dependencies. Tests report the full serialized declaration size; total token-budget accounting is tracked in B-17. Actual provider acceptance still requires API verification.
+
+---
+
+## ADR-008 — Transport-independent tool outcomes and bounded execution (B-06)
+- **Date:** 2026-11-04
+- **Status:** Accepted
+- **Context:** REST contained all tool logic, unknown tools looked successful, tool exceptions interrupted conversations, and memory search ignored its category filter.
+- **Decision:** Put validation/execution in `services/tools.py::dispatch(name, args, ctx)`. Return a `ToolOutcome` with payload, error flag, successful action, optional alarm/tutor session and background-job descriptors. REST schedules returned jobs and exposes only successful side effects. Live will reuse this dispatcher in B-10. Recoverable failures become structured tool results without raw database exception text. Cap executed rounds using `max_tool_rounds`; close excess pending calls with an error result and one final request with no tools, then speak a fixed fallback. Keep previously completed actions and suppress duplicate call ids. Repository memory search wraps the existing SQL function, removing its inner limit only for category-filtered searches, applying the filter before the final top-k limit. This avoids changing the applied schema before B-09; real database coverage remains B-11. No new dependencies.
