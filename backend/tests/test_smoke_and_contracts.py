@@ -139,10 +139,6 @@ def test_tool_schemas_have_no_refs() -> None:
         assert "$ref" not in serialized, f"{tool['name']} contains $ref"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Ticket B-08: MODEL_ARCHIVIST_LITE ('gemini-3.6-flash-lite') is not in google-genai==2.34.0 model enum",
-)
 def test_configured_interactions_models_exist_in_sdk_enum() -> None:
     ann = sdk_interactions.Interaction.model_fields["model"].annotation
     literals = [a for a in typing.get_args(ann) if typing.get_origin(a) is typing.Literal]

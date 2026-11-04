@@ -9,7 +9,7 @@ Key Features Implemented:
 2. Isolated Subagent Tutor (`gemini-4-argon`) with zero prior history (`previous_interaction_id=None`)
    and 95% Implicit Prefix Caching on study materials.
 3. Background Homework Worker ("Халтура" auto-drafter) via FastAPI BackgroundTasks / Celery-ready worker.
-4. Nightly Archivist (03:00 AM consolidation) on `gemini-3.6-flash-lite` updating Layer 1 `user_persona_state`.
+4. Nightly Archivist (03:00 AM consolidation) on the configured lightweight model updating Layer 1 `user_persona_state`.
 5. Bidirectional Low-Latency Voice WebSocket proxy for `gemini-3.8-live` + TTS generation via `gemini-3.8-flash-tts`.
 """
 

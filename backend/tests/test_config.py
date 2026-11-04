@@ -22,7 +22,8 @@ def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("key", [None, "", "   "])
 async def test_startup_rejects_missing_or_blank_key_before_network(
-    monkeypatch: pytest.MonkeyPatch, key: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str | None,
 ) -> None:
     if key is not None:
         monkeypatch.setenv("GEMINI_API_KEY", key)
@@ -40,7 +41,8 @@ async def test_startup_rejects_missing_or_blank_key_before_network(
 
 
 def test_dotenv_loading_is_independent_of_working_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert ENV_FILE.is_absolute()
     assert ENV_FILE == Path(__file__).resolve().parents[2] / ".env"
@@ -71,7 +73,8 @@ def test_dotenv_loading_is_independent_of_working_directory(
 
 @pytest.mark.parametrize("rounds", ["0", "-1", "invalid"])
 def test_invalid_tool_round_limit_is_rejected(
-    rounds: str, monkeypatch: pytest.MonkeyPatch,
+    rounds: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("GEMINI_API_KEY", "test-only-secret")
     monkeypatch.setenv("MAX_TOOL_ROUNDS", rounds)
@@ -88,11 +91,17 @@ async def test_startup_passes_loaded_settings_to_resources(
     monkeypatch.setenv("MODEL_EMBEDDING", "custom-embedding")
     pool = SimpleNamespace(close=AsyncMock())
     pool_factory = AsyncMock(return_value=pool)
-    client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(
-        embed_content=AsyncMock(return_value=SimpleNamespace(
-            embeddings=[SimpleNamespace(values=[0.5])],
-        )),
-    )))
+    client = SimpleNamespace(
+        aio=SimpleNamespace(
+            models=SimpleNamespace(
+                embed_content=AsyncMock(
+                    return_value=SimpleNamespace(
+                        embeddings=[SimpleNamespace(values=[0.5])],
+                    )
+                ),
+            )
+        )
+    )
     client_factory = Mock(return_value=client)
     monkeypatch.setattr(main.asyncpg, "create_pool", pool_factory)
     monkeypatch.setattr(main.genai, "Client", client_factory)
@@ -101,7 +110,9 @@ async def test_startup_passes_loaded_settings_to_resources(
         pool_factory.assert_awaited_once_with(dsn="postgresql://configured/db", min_size=5, max_size=20)
         client_factory.assert_called_once_with(api_key="test-only-secret")
         assert await compute_embedding("example", state=main.app.state.runtime) == [0.5]
-        client.aio.models.embed_content.assert_awaited_once_with(model="custom-embedding", contents="example")
+        client.aio.models.embed_content.assert_awaited_once_with(
+            model="custom-embedding", contents="example", config={"output_dimensionality": 768}
+        )
 
     pool.close.assert_awaited_once()
 

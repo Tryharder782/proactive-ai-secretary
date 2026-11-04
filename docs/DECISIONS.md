@@ -81,3 +81,12 @@
 - **Status:** Accepted
 - **Context:** Android saves synthesized speech as `.wav`, while the backend requested raw PCM. Ordinary replies always waited for speech synthesis, and archive work started only after the response.
 - **Decision:** Request WAV from Interactions and return the SDK's base64 audio unchanged. Apply `enable_reply_tts` only to ordinary replies, preserving alarm speech and the existing enabled default. Start archive embedding/logging as an owned task while reply TTS runs; attach its completion to response background work so slow logging does not delay delivery of the reply. Cancel and await it if the turn fails or is cancelled before delivery. With TTS disabled, keep archive logging in response background work. Archive errors are logged without losing the text reply; TTS errors retain the existing text-only fallback. Tests use valid WAV fixtures and event synchronization rather than timing estimates. No new dependencies.
+
+---
+
+## ADR-010 — Catalog-backed defaults and explicit real model probes (B-08, partial)
+- **Date:** 2026-11-04
+- **Status:** Accepted; runtime verification blocked by O-05
+- **Context:** The authenticated Gemini catalog contains the configured orchestrator, tutor, TTS and Live IDs but not the old archivist or embedding IDs. Successful listing does not establish generation access.
+- **Decision:** Select catalog-listed `gemini-3.5-flash-lite` for the archivist and `gemini-embedding-001` for embeddings, explicitly requesting 768 dimensions to match the database. Update only obsolete matching defaults in the ignored local `.env`. Remove the obsolete archivist identity from its prompt without altering Orchestrator prompts or persona serialization. Provide `python -m scripts.check_models` for catalog/capability checks and `--probe` for small real Interactions/TTS/Live/embedding probes. Keep tests offline and suppress credential-bearing exception text in CLI output. On this run generation/embedding probes returned HTTP 402 (depleted prepaid credits), and Live setup failed with 1011. Do not claim runtime compatibility until probes succeed after account credits are restored. No dependencies added.
+- **Billing clarification:** The owner has eligible GCP credits. Google's [Prepay documentation](https://aistudio.google.com/docs/billing#buy-credits) requires a positive Prepay balance to activate usage; eligible GCP credits are consumed first thereafter. HTTP 402 does not establish that the promotional credits are ineligible. No payment/account changes were made.

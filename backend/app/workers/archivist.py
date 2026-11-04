@@ -16,7 +16,7 @@ from app.services.llm import create_interaction
 
 async def run_nightly_archivist_consolidation(user_id: UUID, *, state: AppState) -> Dict[str, Any]:
     """
-    Nightly 03:00 AM cron job powered by `gemini-3.6-flash-lite` ($0.25/1M tokens).
+    Nightly 03:00 AM cron job powered by the configured lightweight model.
     Reads unconsolidated `episodic_logs` + `tasks_state_machine` stats from the last 24h,
     updates Layer 1 `user_persona_state`, and marks logs as consolidated.
     """
@@ -58,7 +58,7 @@ async def run_nightly_archivist_consolidation(user_id: UUID, *, state: AppState)
             ],
         }
 
-        # Invoke `gemini-3.6-flash-lite` via Interactions API with structured JSON output
+        # Invoke the configured lightweight model via Interactions API with structured JSON output
         interaction = await create_interaction(
             state.genai_client,
             model=state.settings.model_archivist_lite,

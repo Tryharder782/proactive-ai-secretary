@@ -15,6 +15,7 @@ async def compute_embedding(text: str, *, state: AppState) -> Optional[List[floa
         res = await state.genai_client.aio.models.embed_content(
             model=state.settings.model_embedding,
             contents=text,
+            config={"output_dimensionality": 768},
         )
         return res.embeddings[0].values
     except Exception as exc:

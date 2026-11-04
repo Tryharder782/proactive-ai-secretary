@@ -57,9 +57,9 @@
 | Study subagent (isolated, 95% prefix cache) | `gemini-4-argon` | ✅ in SDK enum |
 | Homework worker | `gemini-3.8-flash` (`thinking_level="medium"`) | ✅ |
 | TTS kick | `gemini-3.8-flash-tts` | ✅ in SDK enum |
-| Nightly archivist | ~~`gemini-3.6-flash-lite`~~ → see ticket B-07 | ❌ not in SDK |
-| Live voice | `gemini-3.8-live` | ⚠ unverified (Live API) |
-| Embeddings (768-d) | `text-embedding-004` | ⚠ unverified, possibly retired |
+| Nightly archivist | `gemini-3.5-flash-lite` | ✅ catalog + SDK; generation blocked by billing |
+| Live voice | `gemini-3.8-live` | ✅ catalog: `bidiGenerateContent`; connection unverified |
+| Embeddings (768-d) | `gemini-embedding-001` | ✅ catalog: `embedContent`; 768-d request configured, runtime blocked by billing |
 
 Model IDs live **only** in backend config constants — never hardcode them elsewhere.
 

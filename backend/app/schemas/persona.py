@@ -4,7 +4,7 @@ Stack: November 2026 | Python 3.12+ | google-genai SDK (Interactions API)
 Models:
   - Orchestrator: gemini-3.8-flash (thinking_level="low" | "medium" | "high")
   - Subagent Tutor: gemini-4-argon (with 95% Implicit Prefix Caching)
-  - Background Archivist: gemini-3.6-flash-lite
+  - Background Archivist: configured lightweight model
   - Real-time Audio / TTS: gemini-3.8-live / gemini-3.8-flash-tts
 """
 

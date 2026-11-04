@@ -7,13 +7,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
-# Model defaults remain unchanged until their API verification in B-08.
+# Model defaults verified against the Gemini catalog in B-08 (2026-11-04).
 MODEL_ORCHESTRATOR = "gemini-3.8-flash"
 MODEL_SUBAGENT_TUTOR = "gemini-4-argon"
-MODEL_ARCHIVIST_LITE = "gemini-3.6-flash-lite"
+MODEL_ARCHIVIST_LITE = "gemini-3.5-flash-lite"
 MODEL_VOICE_LIVE = "gemini-3.8-live"
 MODEL_VOICE_TTS = "gemini-3.8-flash-tts"
-MODEL_EMBEDDING = "text-embedding-004"
+MODEL_EMBEDDING = "gemini-embedding-001"
 
 
 class Settings(BaseSettings):

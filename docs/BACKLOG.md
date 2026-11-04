@@ -16,6 +16,7 @@
 | O-02 | Install Docker Desktop (Postgres + pgvector) | owner | — |
 | O-03 | Gemini API key in `.env` | done | — |
 | O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
+| O-05 | Replenish Gemini project prepaid credits | owner | O-03 |
 | **Phase 1 — backend foundation** ||||
 | B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | done | O-01 |
 | B-02 | Settings module, `.env`, no fake API key, model IDs centralized | done | B-01 |
@@ -24,7 +25,7 @@
 | B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | done | B-03 |
 | B-06 | Shared tool dispatcher, bounded loop, tool errors as results | done | B-04, B-05 |
 | B-07 | TTS: WAV output, base64, latency | done | B-04 |
-| B-08 | Verify model IDs with a real key (archivist, live, embeddings) | todo | B-02, O-03 |
+| B-08 | Verify model IDs with a real key (archivist, live, embeddings) | blocked | B-02, O-03, O-05 |
 | B-09 | DB: migration runner, idempotent schema, persona default fix, pgvector codec | todo | B-01, O-02 |
 | **Phase 2 — backend completeness** ||||
 | B-10 | Live WS bridge rewrite (real Live API, server-side tool execution) | todo | B-06, B-08 |
@@ -92,9 +93,19 @@ without displaying the key. Never commit `.env`; API access/model verification i
 Android Studio (latest), SDK Platform **37** (currently only `android-36.1` is installed), build-tools,
 an emulator image for API 37 or a real Android 17 device.
 
+### O-05 — Gemini prepaid credits · owner
+Discovered during B-08 real API probes on 2026-11-04. The key can list models, but Interactions and
+embedding requests return HTTP 402 / `RESOURCE_EXHAUSTED` with depleted prepaid-credit diagnostics.
+Owner must restore credits for the key's project in Google AI Studio; then rerun the model probes.
+Google's [Prepay rules](https://aistudio.google.com/docs/billing#buy-credits) require a positive purchased
+Prepay balance before eligible GCP promotional credits can be used; eligible GCP credits are then consumed
+first. The owner's screenshot shows eligible GCP credits, so this is an activation/balance requirement,
+not evidence that those promotional credits are unavailable. No account/billing changes are performed by the agent.
+
 ---
 
 ## Phase 1 — backend foundation
+
 
 ### B-01 — Dev environment green · done
 - [x] `cd backend; py -3.12 -m venv .venv` (or `uv venv -p 3.12`), `.venv\Scripts\python -m pip install -e ".[dev]"`
@@ -204,11 +215,19 @@ the text reply. Tests verify a real WAV fixture through the REST alarm directive
 calls, overlap without waiting for slow archive work, failure fallback and cancellation cleanup.
 Actual provider speech generation and Android playback remain unverified until environment/device setup.
 
-### B-08 — Verify model IDs · todo
-- [ ] `backend/scripts/check_models.py`: lists models via the API and checks every configured ID; prints a table
-- [ ] Archivist: `gemini-3.6-flash-lite` is **not** in the SDK enum → pick from `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `gemini-flash-lite-latest`
+### B-08 — Verify model IDs · blocked (O-05: prepaid credits depleted)
+- [x] `backend/scripts/check_models.py`: lists models via the API and checks every configured ID; prints a table
+- [x] Archivist: `gemini-3.6-flash-lite` is **not** in the SDK enum → pick from `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `gemini-flash-lite-latest`
 - [ ] Live model id (`gemini-3.8-live`?) and embeddings (`text-embedding-004` vs `gemini-embedding-001` with `output_dimensionality=768`) confirmed
-- [ ] Update `AGENTS.md` §3 table + `DECISIONS.md`
+- [x] Update `AGENTS.md` §3 table + `DECISIONS.md`
+
+**Blocked by O-05 (2026-11-04):** authenticated model listing succeeds, but real Interactions and embedding
+requests return HTTP 402 / `RESOURCE_EXHAUSTED`: prepaid project credits are depleted. Live setup returns
+APIError 1011, so a working session is not confirmed either. Do not mark runtime verification complete.
+Catalog confirms all selected model IDs/capabilities. Selected `gemini-3.5-flash-lite` and
+`gemini-embedding-001`; configured runtime embeddings to request 768 dimensions. Updated the ignored local
+`.env` entries only where they matched the obsolete defaults. `python -m scripts.check_models --probe`
+will retry small real probes after credits are restored; unit tests use fakes and never call the API.
 
 ### B-09 — Database hygiene · todo
 Problems in `001_init_schema.sql`: non-idempotent `CREATE INDEX` (lines 122, 138, 157, 161) and `CREATE TRIGGER` (244-250);
@@ -371,4 +390,5 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-05 | Expanded local tool-schema references and removed schema titles without losing parameter names/defaults/constraints; declarations: 7204 UTF-8 bytes (was 8417). Added B-17 for full input-budget accounting and ADR-007. Ruff passed; pytest: 38 passed / 2 xfailed. |
 | 2026-11-04 | Codex | B-06 | Added shared dispatcher/outcomes/jobs, bounded REST tool rounds with explicit rejection/fallback, structured errors and memory category filtering. Added per-tool and API regression coverage; ADR-008 and SDK notes updated. Ruff passed; pytest: 63 passed / 2 xfailed. |
 | 2026-11-04 | Codex | B-07 | Switched TTS to base64 WAV, gated ordinary reply speech, overlapped owned archive tasks with synthesis and added cancellation/error coverage. Valid WAV verified in REST alarm directive; ADR-009 and setup/SDK docs updated. Ruff passed; pytest: 70 passed / 2 xfailed. |
+| 2026-11-04 | Codex | B-08 (partial), O-05 | Authenticated catalog confirms selected model IDs; added catalog/probe CLI, selected available archivist/embedding defaults and requested 768-d embeddings. Real probes blocked by depleted prepaid credits (HTTP 402); Live setup returned 1011. B-08 remains blocked. Ruff passed; pytest: 76 passed / 1 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |

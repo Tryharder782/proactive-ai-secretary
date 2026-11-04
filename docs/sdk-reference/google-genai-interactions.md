@@ -172,5 +172,23 @@ res = await client.aio.models.embed_content(
 )
 vec = res.embeddings[0].values
 ```
-⚠ `text-embedding-004` may be retired; candidate: `gemini-embedding-001` with `output_dimensionality=768`
-(keeps the `vector(768)` column). Decide in ticket B-07.
+✅ Authenticated catalog check on 2026-11-04 lists `gemini-embedding-001` with `embedContent` and does not list
+the former `text-embedding-004` default. B-08 selects `gemini-embedding-001`; runtime calls explicitly set
+`config={"output_dimensionality": 768}` to match the database. Actual returned dimensionality remains ⚠:
+the real probe returned HTTP 402 (depleted prepaid credits).
+
+## 9. Model catalog and probe CLI (B-08, partial)
+
+✅ Installed SDK signatures rechecked on 2026-11-04 (`google-genai==2.34.0`):
+- `await client.aio.models.list()` returns an async pager; iterate with `async for model in pager`.
+- Catalog entries expose `name` (with `models/` prefix) and `supported_actions`.
+- Close the asynchronous client with `await client.aio.aclose()`.
+
+The authenticated catalog lists `gemini-3.8-flash`, `gemini-4-argon`, `gemini-3.8-flash-tts`,
+`gemini-3.5-flash-lite`, `gemini-3.8-live` (`bidiGenerateContent`) and `gemini-embedding-001` (`embedContent`).
+The catalog does not explicitly advertise Interactions support; it is checked separately by real probes.
+`python -m scripts.check_models` checks all six settings and their catalog capabilities. `--probe` additionally
+makes small Interactions, TTS, Live setup and 768-d embedding requests. No prompts or credentials are printed.
+On 2026-11-04 Interactions/embedding probes returned HTTP 402 with depleted prepaid-credit diagnostics;
+Live setup failed with APIError 1011. Listing is verified; generation, WAV output, Live session usability and
+returned vector dimensionality remain ⚠ pending O-05. Unit tests validate the checker with fakes only.
