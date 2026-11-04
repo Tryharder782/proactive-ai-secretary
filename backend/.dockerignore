@@ -1,7 +1,11 @@
 **
 !pyproject.toml
 !app/
-!app/**
+!app/**/
+!app/**/*.py
 !migrations/
 !migrations/*.sql
 !docker-entrypoint.sh
+**/__pycache__
+**/*.pyc
+**/*.pyo
