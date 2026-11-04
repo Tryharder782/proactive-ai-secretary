@@ -107,7 +107,7 @@ async def test_startup_passes_loaded_settings_to_resources(
     monkeypatch.setattr(main.genai, "Client", client_factory)
 
     async with main.lifespan(main.app):
-        pool_factory.assert_awaited_once_with(dsn="postgresql://configured/db", min_size=5, max_size=20)
+        pool_factory.assert_awaited_once_with(dsn="postgresql://configured/db", min_size=5, max_size=20, init=main.init_connection)
         client_factory.assert_called_once_with(api_key="test-only-secret")
         assert await compute_embedding("example", state=main.app.state.runtime) == [0.5]
         client.aio.models.embed_content.assert_awaited_once_with(

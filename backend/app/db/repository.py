@@ -167,7 +167,6 @@ class MemoryRepository:
         category_filter: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Filter semantic matches before the final limit, without a schema migration."""
-        vec_str = f"[{','.join(map(str, embedding))}]"
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(
                 """
@@ -177,7 +176,7 @@ class MemoryRepository:
                 LIMIT $3
                 """,
                 user_id,
-                vec_str,
+                embedding,
                 top_k,
                 category_filter,
                 # NULL removes the function's inner LIMIT so filtering cannot lose valid matches.
@@ -195,7 +194,6 @@ class MemoryRepository:
         task_id: Optional[str] = None,
     ) -> None:
         async with self.pool.acquire() as conn:
-            vec_str = f"[{','.join(map(str, embedding))}]" if embedding else None
             await conn.execute(
                 """
                 INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken, embedding)
@@ -206,5 +204,5 @@ class MemoryRepository:
                 event_type,
                 raw_transcript,
                 json.dumps(system_action, ensure_ascii=False),
-                vec_str,
+                embedding,
             )

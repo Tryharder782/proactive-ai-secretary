@@ -98,6 +98,8 @@ Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass onc
 - `backend/app/services/llm.py` — only Interactions SDK entry point; call extraction and function-result helpers
 - `backend/app/services/tools.py` — shared tool dispatcher, outcomes and transport-independent background jobs
 - `backend/migrations/001_init_schema.sql` — Postgres 16 + pgvector schema and SQL functions
+- `backend/app/db/migrate.py`, `db/pool.py` — checksummed migrations/legacy adoption and asyncpg vector codec
+- `backend/migrations/002_database_hygiene.sql` — idempotent schema repairs and persona defaults; applied SQL stays immutable
 - `backend/tests/` — pytest suite (`xfail` tests mark known bugs; flip them when fixing the ticket)
 - `android-app/.../voice/PowerButtonAndMcpService.kt` — Live audio client, power-button overlay, AppFunctions, REST client
 - `android-app/.../escalation/EscalationEngineAndFullScreenLock.kt` — alarms, receiver, FGS, `FullScreenLockActivity`

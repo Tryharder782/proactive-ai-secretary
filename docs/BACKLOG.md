@@ -27,7 +27,7 @@
 | B-06 | Shared tool dispatcher, bounded loop, tool errors as results | done | B-04, B-05 |
 | B-07 | TTS: WAV output, base64, latency | done | B-04 |
 | B-08 | Verify model IDs with a real key (archivist, live, embeddings) | done | B-02, O-03, O-05 |
-| B-09 | DB: migration runner, idempotent schema, persona default fix, pgvector codec | todo | B-01, O-02 |
+| B-09 | DB: migration runner, idempotent schema, persona default fix, pgvector codec | done | B-01, O-02 |
 | **Phase 2 — backend completeness** ||||
 | B-10 | Live WS bridge rewrite (real Live API, server-side tool execution) | todo | B-06, B-08 |
 | B-11 | Integration tests on real Postgres | todo | B-09 |
@@ -251,14 +251,22 @@ Catalog confirms all selected model IDs/capabilities. Selected `gemini-3.5-flash
 `gemini-embedding-001`; configured runtime embeddings to request 768 dimensions. Updated the ignored local
 `.env` entries only where they matched the obsolete defaults. Unit tests use fakes and never call the API.
 
-### B-09 — Database hygiene · todo
+### B-09 — Database hygiene · done
 Problems in `001_init_schema.sql`: non-idempotent `CREATE INDEX` (lines 122, 138, 157, 161) and `CREATE TRIGGER` (244-250);
 persona default JSON uses key `Study_style` (line 56) while the model expects `study_style`; typo "reviewsfor" (line 59);
 no migration tracking (compose only runs it on an empty volume). In `main.py:304-308, 681` vectors are passed as text strings without a pgvector codec.
-- [ ] Tiny migration runner (`python -m app.db.migrate`) with a `schema_migrations` table, applies `migrations/*.sql` in order
-- [ ] `001` is never edited again after this ticket; fixes go to `002_*.sql` (idempotent indexes/triggers, default persona fix)
-- [ ] `pgvector` Python package; `register_vector` in pool `init`; pass `numpy`/list vectors directly
-- [ ] Document DB reset/migrate commands in README
+- [x] Tiny migration runner (`python -m app.db.migrate`) with a `schema_migrations` table, applies `migrations/*.sql` in order
+- [x] `001` is never edited again after this ticket; fixes go to `002_*.sql` (idempotent indexes/triggers, default persona fix)
+- [x] `pgvector` Python package; `register_vector` in pool `init`; pass `numpy`/list vectors directly
+- [x] Document DB reset/migrate commands in README
+
+Added a transactional/advisory-locked migration runner with normalized checksums, append-only validation
+and explicit verified legacy adoption. `001` is unchanged; `002` repairs defaults, existing profiles,
+indexes and triggers idempotently. Applied it to the project DB without deleting data; the second run is a no-op.
+Pool connections register pgvector and repository vector parameters are lists. Real disposable-DB tests
+cover fresh/legacy/repeated application, failed-batch rollback, changed-migration rejection, incomplete
+baseline rejection and 768-d vector round trips/search. README covers migration/baseline/reset commands.
+The discovered local port collision was registered and fixed separately as O-06.
 
 ## Phase 2 — backend completeness
 
@@ -403,6 +411,7 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-04 | Codex | B-09 | Added immutable/checksummed migration runner, idempotent 002 repairs and asyncpg pgvector codec; adopted project legacy schema and verified repeat no-op. Real disposable-DB checks passed; Ruff passed, pytest with TEST_DATABASE_URL: 83 passed, no xfails. README and ADR-011 updated. |
 | 2026-11-04 | Codex | O-06 | Found existing native PostgreSQL on 5432; isolated project Docker DB on 127.0.0.1:55432 and verified asyncpg access without stopping native services or resetting volumes. |
 | 2026-11-04 | Codex | O-02 | After restart, verified Docker Engine and started PostgreSQL/pgvector via compose; pg_isready passed. Existing volumes were not reset. |
 | 2026-11-04 | Codex | O-02 (partial) | Installed Docker Desktop 4.98.0 / WSL 2.7.14, verified CLI/Compose and enabled WSL components. Windows restart required before engine verification; O-02 remains owner and B-09 remains todo. |

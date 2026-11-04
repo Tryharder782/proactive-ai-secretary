@@ -162,5 +162,5 @@ async def test_memory_search_filters_before_final_limit(state: AppState, categor
     sql, *args = conn.fetch.await_args.args
     assert "WHERE ($4::text IS NULL OR event_type = $4)" in sql
     assert sql.index("WHERE") < sql.index("LIMIT $3")
-    assert args == [USER_ID, "[0.1]", 3, category, 3 if category is None else None]
+    assert args == [USER_ID, [0.1], 3, category, 3 if category is None else None]
     assert result == [{"log_id": "match", "event_type": "task_snoozed"}]

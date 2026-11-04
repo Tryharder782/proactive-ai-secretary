@@ -15,7 +15,6 @@ import re
 import typing
 from pathlib import Path
 
-import pytest
 from google.genai import types
 from google.genai._gaos.types import interactions as sdk_interactions
 
@@ -149,13 +148,9 @@ def test_configured_interactions_models_exist_in_sdk_enum() -> None:
     assert Settings.model_fields["model_archivist_lite"].default in allowed_models
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Ticket B-09: 001_init_schema.sql default persona JSON uses 'Study_style' (capital S) instead of 'study_style'",
-)
 def test_sql_persona_default_matches_pydantic_fields() -> None:
-    sql = SQL_SCHEMA_PATH.read_text(encoding="utf-8")
-    match = re.search(r"persona_payload JSONB NOT NULL DEFAULT '(\{.*?\})'::jsonb", sql, re.DOTALL)
+    sql = (SQL_SCHEMA_PATH.parent / "002_database_hygiene.sql").read_text(encoding="utf-8")
+    match = re.search(r"ALTER COLUMN persona_payload SET DEFAULT '(\{.*?\})'::jsonb", sql, re.DOTALL)
     assert match is not None
     default_json = json.loads(match.group(1))
     assert "study_style" in default_json["identity_summary"]

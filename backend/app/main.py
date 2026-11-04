@@ -23,6 +23,7 @@ from pydantic import ValidationError
 
 from app.api import internal, live, orchestrator, subagent
 from app.config import Settings
+from app.db.pool import init_connection
 from app.runtime import AppState
 
 logger = logging.getLogger("proactive_ai_backend")
@@ -46,7 +47,7 @@ async def lifespan(app: FastAPI):
             "GEMINI_API_KEY обязателен и не должен быть пустым."
         ) from None
     logger.info("Initializing PostgreSQL pool and Google GenAI Client (Interactions API)...")
-    state.db_pool = await asyncpg.create_pool(dsn=state.settings.database_url, min_size=5, max_size=20)
+    state.db_pool = await asyncpg.create_pool(dsn=state.settings.database_url, min_size=5, max_size=20, init=init_connection)
     state.genai_client = genai.Client(api_key=state.settings.gemini_api_key.get_secret_value())
     yield
     await state.db_pool.close()
