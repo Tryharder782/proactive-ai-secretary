@@ -32,7 +32,11 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     baseline["paths"]["/internal/cron/nightly-archivist/{user_id}"]["post"]["description"] = (
         "Manually run the latest due local day; shares deduplication with the scheduler."
     )
-    assert main.create_app().openapi() == baseline
+    actual = main.create_app().openapi()
+    artifact = actual["paths"].pop("/api/v1/tasks/{task_id}/artifact")["get"]
+    assert artifact["security"] == [{"HTTPBearer": []}]
+    assert "text/markdown" in artifact["responses"]["200"]["content"]
+    assert actual == baseline
 
 
 async def test_two_apps_keep_independent_resources_and_dependencies(

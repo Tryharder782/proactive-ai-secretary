@@ -21,6 +21,7 @@ from tests.test_interactions import state as state
 @pytest.fixture
 def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
     repo = Mock(
+        queue_homework=AsyncMock(return_value=USER_ID),
         create_task_record=AsyncMock(return_value=TASK_ID),
         reschedule_task_record=AsyncMock(return_value={"snooze_count": 2}),
         search_episodic_memory=AsyncMock(return_value=[{"event_type": "task_snoozed"}]),
@@ -85,7 +86,8 @@ async def test_each_declared_tool_returns_result_and_side_effects(
         assert job.function is tools.run_background_homework_worker
         assert job.args[0] == USER_ID
         assert job.args[1].task_id == TASK_ID
-        assert job.kwargs == {"state": ctx.state}
+        assert job.kwargs == {"state": ctx.state, "generation": USER_ID}
+        ctx.repo.queue_homework.assert_awaited_once_with(USER_ID, job.args[1])
     elif name == "sync_android_alarm_state":
         assert result.alarm_directive.tts_audio_base64 == "base64-audio"
         assert result.alarm_directive.task_id == TASK_ID

@@ -109,6 +109,7 @@ def setup_live(state: AppState, persona: UserPersonaState, monkeypatch: pytest.M
     events = []
     phone = FakePhone(events)
     repo = Mock(
+        queue_homework=AsyncMock(return_value=USER_ID),
         get_persona_and_active_slice=AsyncMock(return_value=(persona, '[{"title":"Сети"}]')),
         reschedule_task_record=AsyncMock(return_value={"snooze_count": 1}),
         create_task_record=AsyncMock(return_value=TASK_ID),

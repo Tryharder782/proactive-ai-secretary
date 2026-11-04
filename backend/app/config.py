@@ -41,6 +41,15 @@ class Settings(BaseSettings):
     archivist_enabled: bool = True
     archivist_timezone: str = "Asia/Tokyo"
     archivist_timeout_seconds: float = Field(default=120, gt=0)
+    artifact_directory: Path = ENV_FILE.parent / "backend" / "artifacts"
+    homework_max_attempts: int = Field(default=3, ge=1, le=5)
+    homework_timeout_seconds: float = Field(default=120, gt=0)
+    homework_retry_delay_seconds: float = Field(default=1, ge=0, le=60)
+
+    @field_validator("artifact_directory")
+    @classmethod
+    def resolve_artifact_directory(cls, value: Path) -> Path:
+        return value if value.is_absolute() else ENV_FILE.parent / "backend" / value
 
     @field_validator("archivist_timezone")
     @classmethod

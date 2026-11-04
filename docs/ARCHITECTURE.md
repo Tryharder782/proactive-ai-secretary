@@ -131,6 +131,37 @@ TTS kick, then Live mic). Exit only via server-confirmed reschedule (with `fallb
 `{status, mastery_score, weak_spots, summary_for_orchestrator}` → stored in `subagent_result_summary`.
 Only the report flows back into the Orchestrator's world.
 
+### 6.3.1 Routine homework (B-14)
+
+The shared dispatcher authorizes the owner/active routine task before creating a homework generation.
+Migration `005` stores request arguments, queued/running/ready/failed status, attempts and opaque file key
+in `homework_jobs`. A task-row lock prevents concurrent queueing; a queued-to-running compare-and-set
+allows only one worker per generation. Failed jobs can be explicitly redelegated with a fresh generation;
+stale generations cannot publish or mark the replacement failed. No new model tool declaration is needed.
+
+The worker uses isolated Interactions calls through the existing gateway and static homework prompt.
+Incomplete/empty output is rejected. Default retries: 3 attempts, 120 seconds each, exponential delays
+starting at 1 second (configurable, at most 5 attempts). Valid generated text and a saved file are reused
+for storage/publication retries, avoiding additional model calls. Graceful cancellation marks failure
+and propagates. Failed status and homework_failed log commit together; only a still-delegated task is
+reset to pending, preserving user reschedules/completions. Persisted jobs do not yet resume after a hard
+process crash or a failure-recording outage (B-21).
+
+`ArtifactStore` separates file IO from the worker/API. `LocalArtifactStore` writes full UTF-8 Markdown
+via a temporary file plus atomic replacement in the same directory. Canonical owner/task/generation UUID
+keys and resolved-root checks prevent path traversal. Default storage is ignored `backend/artifacts`;
+relative configured paths are anchored to backend, independent of cwd. Files are not a static mount.
+Publish the ready status, authenticated API URL and homework_drafted event in one database transaction.
+Leave task descriptions unchanged; neither full drafts nor job/request metadata enter ordinary prompts.
+File/database atomicity is separate: unreferenced private files can remain after failed publication or
+deletion; collection is B-22. Multiple server instances need shared persistent storage (B-15/P-06).
+
+`GET /api/v1/tasks/{task_id}/artifact` derives the owner from a device bearer token. Only ready jobs can
+return a text/markdown attachment, with private/no-store and nosniff headers. Missing/foreign tasks are
+indistinguishable 404s; not-requested/queued/running/failed states return 409 with status/attempts/sanitized
+error code; unavailable stored files return 503. Paths/keys and provider exception text are never returned.
+Phone review UI remains P-05.
+
 ### 6.4 Nightly archivist (03:00)
 Reads unconsolidated `episodic_logs` + 24h task stats → Flash-Lite with JSON schema `UserPersonaState`
 → update Layer 1 → mark logs consolidated. B-13 runs an app-owned asyncio scheduler; no pg_cron or
@@ -229,5 +260,5 @@ Production credential provisioning/storage remains P-01/A-04. Android compilatio
 - Production identity, credential provisioning/rotation and secure on-device storage (minimal bearer auth is implemented).
 - Timezones (`get_active_tasks_slice` renders UTC; persona windows like `"18:30-21:30"` are local time).
 - Study materials ingestion (upload, chunking to fit cache limits).
-- Where homework artifacts are stored and how the user reviews them on the phone.
+- Production/shared artifact storage choice and the homework review UI on the phone (local backend storage/API is implemented).
 - Deployment target for the backend (needs a public HTTPS/WSS URL reachable from the phone).

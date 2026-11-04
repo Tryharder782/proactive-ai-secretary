@@ -1,6 +1,7 @@
 """B-04: real SDK shapes and isolated, scripted orchestration flows."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
@@ -18,6 +19,7 @@ from app.runtime import AppState
 from app.schemas.persona import UserPersonaState
 from app.schemas.tools import DelegateHomeworkWorkerArgs, SpawnStudySubagentArgs
 from app.services.llm import extract_function_calls, function_result
+from app.services.artifacts import LocalArtifactStore
 from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
 from app.workers.archivist import run_nightly_archivist_consolidation
@@ -34,7 +36,7 @@ def persona() -> UserPersonaState:
 
 
 @pytest.fixture
-def state() -> AppState:
+def state(tmp_path: Path) -> AppState:
     runtime = AppState()
     runtime.settings = Settings(
         _env_file=None,
@@ -51,6 +53,8 @@ def state() -> AppState:
     acquire.__aenter__ = AsyncMock(return_value=conn)
     acquire.__aexit__ = AsyncMock(return_value=False)
     runtime.db_pool = Mock(acquire=Mock(return_value=acquire))
+    runtime.artifact_store = LocalArtifactStore(tmp_path / "artifacts")
+    runtime.settings.homework_retry_delay_seconds = 0
     return runtime
 
 
@@ -211,7 +215,12 @@ async def test_homework_worker_uses_fresh_interaction(state: AppState, monkeypat
     from app.workers import homework
 
     state.genai_client = FakeLLMClient([completed("homework-1", "Draft markdown")])
-    repo = Mock(append_episodic_log=AsyncMock())
+    repo = Mock(
+        claim_homework=AsyncMock(return_value=True),
+        record_homework_attempt=AsyncMock(return_value=True),
+        complete_homework=AsyncMock(return_value=True),
+        fail_homework=AsyncMock(),
+    )
     monkeypatch.setattr(homework, "MemoryRepository", Mock(return_value=repo))
     await run_background_homework_worker(
         USER_ID,
@@ -222,11 +231,12 @@ async def test_homework_worker_uses_fresh_interaction(state: AppState, monkeypat
             target_ready_by_iso="2026-11-05T00:00:00Z",
         ),
         state=state,
+        generation=USER_ID,
     )
     request = state.genai_client.requests[0]
     assert request["previous_interaction_id"] is None
     assert request["generation_config"] == {"thinking_level": "medium", "temperature": 0.4}
-    repo.append_episodic_log.assert_awaited_once()
+    repo.complete_homework.assert_awaited_once()
 
 
 async def test_archivist_uses_persona_json_schema(state: AppState, persona: UserPersonaState) -> None:
@@ -281,6 +291,7 @@ def test_only_gateway_touches_interactions_create() -> None:
 @pytest.fixture
 def tool_app(state: AppState, persona: UserPersonaState, monkeypatch: pytest.MonkeyPatch) -> tuple[FastAPI, Mock]:
     repo = Mock(
+        queue_homework=AsyncMock(return_value=USER_ID),
         get_persona_and_active_slice=AsyncMock(return_value=(persona, "[]")),
         create_task_record=AsyncMock(return_value=TASK_ID),
         reschedule_task_record=AsyncMock(),
@@ -403,4 +414,4 @@ async def test_dispatcher_background_job_is_scheduled_by_rest(
     assert response.status_code == 200
     worker.assert_awaited_once()
     assert worker.await_args.args[0] == USER_ID
-    assert worker.await_args.kwargs == {"state": state}
+    assert worker.await_args.kwargs == {"state": state, "generation": USER_ID}

@@ -6,12 +6,14 @@ from google import genai
 from starlette.requests import HTTPConnection
 
 from app.config import Settings
+from app.services.artifacts import ArtifactStore
 
 
 class AppState:
     settings: Settings
     db_pool: asyncpg.Pool
     genai_client: genai.Client
+    artifact_store: ArtifactStore
 
 
 def get_runtime(connection: HTTPConnection) -> AppState:

@@ -33,13 +33,15 @@
 | B-11 | Integration tests on real Postgres | done | B-09 |
 | B-12 | Auth: per-device bearer token, protect `/internal/*` | done | B-03 |
 | B-13 | Archivist scheduler (all users, local 03:00) | done | B-04, B-09 |
-| B-14 | Homework worker: artifact storage, failure status, fetch endpoint | todo | B-06 |
+| B-14 | Homework worker: artifact storage, failure status, fetch endpoint | done | B-06 |
 | B-15 | Backend Dockerfile + compose service + `/healthz` | todo | B-02 |
 | B-16 | Token-budget telemetry (usage logging + budget test) | todo | B-04 |
 | B-17 | Include tool declarations in total input-token budget | todo | B-05, B-16 |
 | B-18 | Handle provider Live tool-call cancellation notifications | todo | B-10 |
 | B-19 | Purge expired orchestrator session ownership records | todo | B-12, B-13 |
 | B-20 | Handle concurrent study turns and state changes | todo | B-12 |
+| B-21 | Recover queued/running homework after process interruption | todo | B-14 |
+| B-22 | Collect unreferenced homework files | todo | B-14 |
 | **Phase 3 — Android builds** ||||
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | todo | O-04 |
 | A-02 | Manifest ↔ code consistency | todo | A-01 |
@@ -333,16 +335,30 @@ Documented startup catch-up, sequential processing, existing 100-event batch cap
 ADR-015 records the scheduler choice and tzdata dependency for Windows IANA support.
 Ruff passed; pytest: 169 passed, including 27 PostgreSQL tests; migration 004 applied locally.
 
-### B-14 — Homework worker · todo
+### B-14 — Homework worker · done
 Problems (`main.py:366-417`): no error handling (failure leaves task `delegated` forever); artifact URI is fake
 `local://...`; draft is truncated into `description`.
-- [ ] Store full markdown (file under `backend/artifacts/` for now, behind a storage interface)
-- [ ] On failure: status + episodic log `homework_failed`; retry policy
-- [ ] `GET /api/v1/tasks/{id}/artifact`
+- [x] Store full markdown (file under `backend/artifacts/` for now, behind a storage interface)
+- [x] On failure: status + episodic log `homework_failed`; retry policy
+- [x] `GET /api/v1/tasks/{id}/artifact`
+
+Migration 005 records queued/running/ready/failed jobs, generation IDs, attempts, sanitized errors and
+private artifact keys. Shared REST/Live dispatch verifies owner, routine category and active task before
+queueing; duplicate jobs/ready work are rejected, failed jobs can be explicitly redelegated.
+The worker claims one generation, uses fresh Interactions, retries at most 3 times by default (max 5),
+with per-attempt timeout and exponential delay. Valid generated text/files are reused for local retries.
+UTF-8 Markdown is atomically stored behind ArtifactStore in ignored backend/artifacts; task descriptions
+remain intact. Publication and success log commit together. Exhaustion/cancellation records homework_failed
+and resets only delegated tasks to pending, preserving concurrent reschedules/completions.
+Authenticated GET returns full Markdown with no-store/nosniff and attachment headers; foreign/missing tasks
+return 404, unfinished/failed jobs 409, missing files 503. No filesystem keys/paths are exposed.
+Ruff passed; pytest: 210 passed, including 41 PostgreSQL tests. Local migration 005 applied.
+ADR-016 documents storage/retry semantics; abrupt-restart recovery and orphan cleanup remain B-21/B-22.
 
 ### B-15 — Containerize backend · todo
 - [ ] `backend/Dockerfile` (python:3.12-slim, non-root), compose service `api` depending on `db` healthcheck
 - [ ] `GET /healthz` (DB ping)
+- [ ] Persist the configured artifact directory in a compose volume (B-14 Markdown must survive container recreation)
 
 ### B-16 — Token-budget telemetry · todo
 - [ ] Log `usage.total_input_tokens`, `total_cached_tokens`, `total_output_tokens` per Orchestrator turn
@@ -374,6 +390,19 @@ or reschedule the same task while that call is running. A stale reply can curren
 without advancing the session, or a finishing reply can overwrite the newer state.
 - [ ] Serialize/conditionally commit study turns with explicit conflict handling
 - [ ] Test overlapping answers, finish-vs-answer and reschedule-vs-finish without incorrect success
+
+### B-21 — Interrupted homework recovery · todo
+Discovered in B-14: jobs/requests are persisted, but execution still uses in-process REST/Live background
+tasks. A crash before launch or during generation, or an outage preventing failure recording, can leave
+queued/running jobs without a worker. Graceful cancellation is already recorded by B-14.
+- [ ] Claim persisted requests with leases/heartbeats and recover expired work after restart
+- [ ] Preserve bounded attempts/generation ownership; test crashes without duplicate publication
+
+### B-22 — Unreferenced homework file cleanup · todo
+Discovered in B-14: filesystem writes cannot share the PostgreSQL publication transaction. A failed
+publication, deleted task or cancelled thread-backed write can leave a private unreferenced file.
+- [ ] Collect old unreferenced generation/temporary files with a grace period, preserving active/ready work
+- [ ] Test cleanup racing publication, cancelled writes and task deletion
 
 ## Phase 3 — Android builds
 
@@ -495,3 +524,4 @@ annotation parameters may differ.
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |
 | 2026-11-04 | Codex | B-12 | Added device/internal bearer auth, removed client identity, authenticated Live upgrades, owner-bound expiring voice sessions and tutor session checks/rotation. Configured ignored local credentials, updated Android source and ADR-014; recorded B-19/B-20 follow-ups. Ruff passed; pytest: 139 passed (16 PostgreSQL); local migration 003 applied. Android build awaits O-04/A-01. |
 | 2026-11-04 | Codex | B-13 | Added app-owned 03:00 scheduler (configurable Tokyo timezone), durable daily receipts and cross-process advisory locks, atomic consolidation, timeout/retry isolation and shutdown cleanup. Verified cutoff/DST behavior, concurrent profile edits and rollback; ADR-015/tzdata documented. Ruff passed; pytest: 169 passed (27 PostgreSQL); migration 004 applied locally. |
+| 2026-11-04 | Codex | B-14 | Added owner-checked routine job queue/claims, bounded isolated generation retries, atomic full Markdown storage, failure/cancellation states and logs, transactional publication and authenticated artifact download. Added ADR-016 and B-21/B-22 recovery/cleanup follow-ups. Ruff passed; pytest: 210 passed (41 PostgreSQL); migration 005 applied locally. |

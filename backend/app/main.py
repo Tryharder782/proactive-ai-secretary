@@ -23,10 +23,11 @@ from fastapi import FastAPI
 from google import genai
 from pydantic import ValidationError
 
-from app.api import internal, live, orchestrator, subagent
+from app.api import artifacts, internal, live, orchestrator, subagent
 from app.config import Settings
 from app.db.pool import init_connection
 from app.runtime import AppState
+from app.services.artifacts import LocalArtifactStore
 from app.workers.scheduler import run_archivist_scheduler
 
 logger = logging.getLogger("proactive_ai_backend")
@@ -57,6 +58,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     scheduler = None
     try:
         state.genai_client = genai.Client(api_key=state.settings.gemini_api_key.get_secret_value())
+        state.artifact_store = LocalArtifactStore(state.settings.artifact_directory)
         if state.settings.archivist_enabled:
             scheduler = asyncio.create_task(run_archivist_scheduler(state), name="nightly-archivist")
         yield
@@ -73,7 +75,7 @@ def create_app() -> FastAPI:
         version="2026.11.1",
         lifespan=lifespan,
     )
-    for router in (orchestrator.router, subagent.router, live.router, internal.router):
+    for router in (orchestrator.router, subagent.router, live.router, internal.router, artifacts.router):
         app.include_router(router)
     return app
 

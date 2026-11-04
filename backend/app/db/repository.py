@@ -1,13 +1,14 @@
 import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 
 from app.schemas.persona import UserPersonaState
 from app.schemas.tools import (
     CreateTaskArgs,
+    DelegateHomeworkWorkerArgs,
     RescheduleTaskArgs,
 )
 
@@ -19,6 +20,157 @@ from app.schemas.tools import (
 class MemoryRepository:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
+
+    async def queue_homework(self, user_id: UUID, args: DelegateHomeworkWorkerArgs) -> UUID:
+        task_id, generation = UUID(args.task_id), uuid4()
+        async with self.pool.acquire() as conn, conn.transaction():
+            task = await conn.fetchrow(
+                "SELECT category::text,status::text FROM tasks_state_machine WHERE id=$1 AND user_id=$2 FOR UPDATE",
+                task_id,
+                user_id,
+            )
+            if (
+                not task
+                or task["category"] != "study_routine"
+                or task["status"] not in {"pending", "snoozed", "delegated"}
+            ):
+                raise ValueError("An active routine task owned by this user is required")
+            status = await conn.fetchval("SELECT status FROM homework_jobs WHERE task_id=$1", task_id)
+            if status in {"queued", "running", "ready"}:
+                raise ValueError("Homework is already queued or ready")
+            await conn.execute(
+                """
+                INSERT INTO homework_jobs(task_id,generation_id,status,request_payload)
+                VALUES($1,$2,'queued',$3::jsonb)
+                ON CONFLICT(task_id) DO UPDATE SET generation_id=EXCLUDED.generation_id,status='queued',
+                    attempts=0,error_code=NULL,artifact_key=NULL,request_payload=EXCLUDED.request_payload,updated_at=NOW()
+            """,
+                task_id,
+                generation,
+                args.model_dump_json(),
+            )
+            await conn.execute(
+                "UPDATE tasks_state_machine SET status='delegated',ai_worker_artifact_url=NULL WHERE id=$1", task_id
+            )
+        return generation
+
+    async def claim_homework(self, user_id: UUID, task_id: UUID, generation: UUID) -> bool:
+        async with self.pool.acquire() as conn:
+            return bool(
+                await conn.fetchval(
+                    """
+                UPDATE homework_jobs j SET status='running',updated_at=NOW() FROM tasks_state_machine t
+                WHERE j.task_id=t.id AND t.id=$1 AND t.user_id=$2 AND j.generation_id=$3 AND j.status='queued'
+                RETURNING j.task_id
+            """,
+                    task_id,
+                    user_id,
+                    generation,
+                )
+            )
+
+    async def record_homework_attempt(self, user_id: UUID, task_id: UUID, generation: UUID, attempt: int) -> bool:
+        async with self.pool.acquire() as conn:
+            return bool(
+                await conn.fetchval(
+                    """
+                UPDATE homework_jobs j SET attempts=$4,updated_at=NOW() FROM tasks_state_machine t
+                WHERE j.task_id=t.id AND t.id=$1 AND t.user_id=$2 AND j.generation_id=$3 AND j.status='running'
+                RETURNING j.task_id
+            """,
+                    task_id,
+                    user_id,
+                    generation,
+                    attempt,
+                )
+            )
+
+    async def complete_homework(
+        self,
+        user_id: UUID,
+        task_id: UUID,
+        generation: UUID,
+        artifact_key: str,
+        interaction_id: str,
+    ) -> bool:
+        url = f"/api/v1/tasks/{task_id}/artifact"
+        async with self.pool.acquire() as conn, conn.transaction():
+            status = await conn.fetchval(
+                "SELECT status::text FROM tasks_state_machine WHERE id=$1 AND user_id=$2 FOR UPDATE", task_id, user_id
+            )
+            if status is None:
+                return False
+            if status not in {"pending", "snoozed", "delegated"}:
+                raise ValueError("Task is no longer active")
+            updated = await conn.fetchval(
+                """
+                UPDATE homework_jobs SET status='ready',artifact_key=$3,error_code=NULL,updated_at=NOW()
+                WHERE task_id=$1 AND generation_id=$2 AND status='running' RETURNING task_id
+            """,
+                task_id,
+                generation,
+                artifact_key,
+            )
+            if not updated:
+                return False
+            await conn.execute("UPDATE tasks_state_machine SET ai_worker_artifact_url=$1 WHERE id=$2", url, task_id)
+            await conn.execute(
+                """
+                INSERT INTO episodic_logs(user_id,task_id,event_type,raw_transcript,system_action_taken)
+                VALUES($1,$2,'homework_drafted','Черновик готов.',$3::jsonb)
+            """,
+                user_id,
+                task_id,
+                json.dumps({"artifact_url": url, "interaction_id": interaction_id}),
+            )
+        return True
+
+    async def fail_homework(self, user_id: UUID, task_id: UUID, generation: UUID, error_code: str) -> None:
+        async with self.pool.acquire() as conn, conn.transaction():
+            exists = await conn.fetchval(
+                "SELECT id FROM tasks_state_machine WHERE id=$1 AND user_id=$2 FOR UPDATE", task_id, user_id
+            )
+            if not exists:
+                return
+            attempts = await conn.fetchval(
+                """
+                UPDATE homework_jobs SET status='failed',error_code=$3,updated_at=NOW()
+                WHERE task_id=$1 AND generation_id=$2 AND status IN ('queued','running') RETURNING attempts
+            """,
+                task_id,
+                generation,
+                error_code,
+            )
+            if attempts is None:
+                return
+            await conn.execute(
+                """
+                UPDATE tasks_state_machine SET status=CASE WHEN status='delegated' THEN 'pending'::task_status ELSE status END,
+                    ai_worker_artifact_url=NULL WHERE id=$1
+            """,
+                task_id,
+            )
+            await conn.execute(
+                """
+                INSERT INTO episodic_logs(user_id,task_id,event_type,raw_transcript,system_action_taken)
+                VALUES($1,$2,'homework_failed','Не удалось подготовить черновик.',$3::jsonb)
+            """,
+                user_id,
+                task_id,
+                json.dumps({"error_code": error_code, "attempts": attempts}),
+            )
+
+    async def get_homework_artifact(self, user_id: UUID, task_id: UUID) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT j.status,j.artifact_key,j.error_code,j.attempts FROM tasks_state_machine t
+                LEFT JOIN homework_jobs j ON j.task_id=t.id WHERE t.id=$1 AND t.user_id=$2
+            """,
+                task_id,
+                user_id,
+            )
+            return dict(row) if row else None
 
     async def owns_interaction(self, user_id: UUID, interaction_id: str) -> bool:
         async with self.pool.acquire() as conn:
