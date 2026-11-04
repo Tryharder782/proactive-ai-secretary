@@ -73,3 +73,11 @@
 - **Status:** Accepted
 - **Context:** REST contained all tool logic, unknown tools looked successful, tool exceptions interrupted conversations, and memory search ignored its category filter.
 - **Decision:** Put validation/execution in `services/tools.py::dispatch(name, args, ctx)`. Return a `ToolOutcome` with payload, error flag, successful action, optional alarm/tutor session and background-job descriptors. REST schedules returned jobs and exposes only successful side effects. Live will reuse this dispatcher in B-10. Recoverable failures become structured tool results without raw database exception text. Cap executed rounds using `max_tool_rounds`; close excess pending calls with an error result and one final request with no tools, then speak a fixed fallback. Keep previously completed actions and suppress duplicate call ids. Repository memory search wraps the existing SQL function, removing its inner limit only for category-filtered searches, applying the filter before the final top-k limit. This avoids changing the applied schema before B-09; real database coverage remains B-11. No new dependencies.
+
+---
+
+## ADR-009 — WAV speech and owned concurrent archive logging (B-07)
+- **Date:** 2026-11-04
+- **Status:** Accepted
+- **Context:** Android saves synthesized speech as `.wav`, while the backend requested raw PCM. Ordinary replies always waited for speech synthesis, and archive work started only after the response.
+- **Decision:** Request WAV from Interactions and return the SDK's base64 audio unchanged. Apply `enable_reply_tts` only to ordinary replies, preserving alarm speech and the existing enabled default. Start archive embedding/logging as an owned task while reply TTS runs; attach its completion to response background work so slow logging does not delay delivery of the reply. Cancel and await it if the turn fails or is cancelled before delivery. With TTS disabled, keep archive logging in response background work. Archive errors are logged without losing the text reply; TTS errors retain the existing text-only fallback. Tests use valid WAV fixtures and event synchronization rather than timing estimates. No new dependencies.

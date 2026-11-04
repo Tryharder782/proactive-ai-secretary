@@ -1,10 +1,24 @@
 """Scripted Interactions client with SDK validation and no network access."""
 
+import base64
+import io
+import wave
 from copy import deepcopy
 from types import SimpleNamespace
 from typing import Any
 
 from google.genai._gaos.types import interactions as sdk
+
+
+def wav_audio() -> dict[str, str]:
+    """A small, valid mono WAV payload for audio contract tests."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(24000)
+        output.writeframes(b"\x00\x00" * 24)
+    return {"data": base64.b64encode(buffer.getvalue()).decode("ascii"), "mime_type": "audio/wav"}
 
 
 class FakeLLMClient:

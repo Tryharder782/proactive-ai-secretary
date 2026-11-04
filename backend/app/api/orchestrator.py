@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -25,6 +27,7 @@ from app.services.tools import ToolContext, dispatch
 from app.services.tts import synthesize_tts_kick
 
 router = APIRouter()
+logger = logging.getLogger("proactive_ai_backend")
 
 
 # =============================================================================
@@ -135,26 +138,44 @@ async def handle_orchestrator_voice_turn(
         if limit_reached
         else interaction.output_text or "Принято."
     )
-    reply_tts_b64 = await synthesize_tts_kick(
-        text=spoken_reply,
-        state=state,
-        style_hint=persona.identity_summary.communication_style,
-    )
 
     # Asynchronously log episodic event + vector embedding to Layer 3 Cold Archive
-    async def _log_to_cold_archive():
-        emb = await compute_embedding(f"{req.voice_transcript} -> {spoken_reply}", state=state)
-        await repo.append_episodic_log(
-            user_id=req.user_id,
-            event_type="task_snoozed"
-            if any(a["tool"] == "reschedule_task" for a in executed_actions)
-            else "voice_command",
-            raw_transcript=req.voice_transcript,
-            system_action={"spoken_reply": spoken_reply, "actions": executed_actions},
-            embedding=emb,
-        )
+    async def _log_to_cold_archive() -> None:
+        try:
+            emb = await compute_embedding(f"{req.voice_transcript} -> {spoken_reply}", state=state)
+            await repo.append_episodic_log(
+                user_id=req.user_id,
+                event_type="task_snoozed"
+                if any(a["tool"] == "reschedule_task" for a in executed_actions)
+                else "voice_command",
+                raw_transcript=req.voice_transcript,
+                system_action={"spoken_reply": spoken_reply, "actions": executed_actions},
+                embedding=emb,
+            )
+        except Exception:
+            logger.warning("Cold archive logging failed for voice turn")
 
-    background_tasks.add_task(_log_to_cold_archive)
+    reply_tts_b64: Optional[str] = None
+    if state.settings.enable_reply_tts:
+        archive_task = asyncio.create_task(_log_to_cold_archive())
+        try:
+            reply_tts_b64 = await synthesize_tts_kick(
+                text=spoken_reply,
+                state=state,
+                style_hint=persona.identity_summary.communication_style,
+            )
+        except BaseException:
+            archive_task.cancel()
+            await asyncio.gather(archive_task, return_exceptions=True)
+            raise
+
+        async def _finish_archive_logging() -> None:
+            await archive_task
+
+        # Slow logging may continue after the reply, but its task remains owned and awaited.
+        background_tasks.add_task(_finish_archive_logging)
+    else:
+        background_tasks.add_task(_log_to_cold_archive)
 
     return VoiceTurnResponse(
         interaction_id=interaction.id,

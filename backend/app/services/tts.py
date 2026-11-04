@@ -16,7 +16,7 @@ async def synthesize_tts_kick(
     text: str, style_hint: str = "Sarcastic, energetic, brisk", *, state: AppState
 ) -> Optional[str]:
     """
-    Uses `gemini-3.8-flash-tts` via the Interactions API to generate low-latency voice audio (Base64 PCM/MP3).
+    Uses `gemini-3.8-flash-tts` via the Interactions API to generate Base64 WAV audio for Android playback.
     """
     try:
         interaction = await create_interaction(
@@ -24,7 +24,7 @@ async def synthesize_tts_kick(
             model=state.settings.model_voice_tts,
             input=f"[STYLE: {style_hint}] {text}",
             response_modalities=["audio"],
-            response_format={"type": "audio", "mime_type": "audio/l16"},
+            response_format={"type": "audio", "mime_type": "audio/wav"},
             generation_config={"speech_config": {"voice": "Fenrir"}},
         )
         # Extract base64 audio payload from interaction output

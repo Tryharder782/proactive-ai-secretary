@@ -140,8 +140,12 @@ audio_b64 = interaction.output_audio.data if interaction.output_audio else None 
 `AudioResponseFormat.mime_type` ∈ `audio/mp3 | audio/ogg_opus | audio/l16 | audio/wav | audio/alaw | audio/mulaw`;
 also `sample_rate`, `bit_rate`, `delivery` (`inline`/`uri`).
 
-B-04 routes TTS through the gateway and returns `output_audio.data` as base64. It explicitly requests
-`audio/l16` to retain the existing PCM behavior; switching to WAV and applying the reply-TTS setting remain B-07.
+B-07 requests `audio/wav` through the gateway and returns `output_audio.data` as base64. SDK-validated
+fixtures carry a real WAV header, verified through the REST alarm directive. Ordinary reply synthesis is
+skipped when `enable_reply_tts=false`; alarm-kick synthesis remains enabled. With reply speech enabled,
+archive logging starts concurrently and is awaited after the response by `BackgroundTasks` if still running.
+Cancellation before the response cancels and awaits the archive task. Logging/TTS failures do not discard
+the text reply. These behaviors are unit-tested; actual voice/model availability and device playback remain ⚠.
 
 ## 7. Live API (realtime voice) ✅ signatures
 

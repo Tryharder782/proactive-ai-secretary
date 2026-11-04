@@ -23,7 +23,7 @@
 | B-04 | LLM gateway + migrate all Interactions calls to the real API | done | B-03 |
 | B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | done | B-03 |
 | B-06 | Shared tool dispatcher, bounded loop, tool errors as results | done | B-04, B-05 |
-| B-07 | TTS: WAV output, base64, latency | todo | B-04 |
+| B-07 | TTS: WAV output, base64, latency | done | B-04 |
 | B-08 | Verify model IDs with a real key (archivist, live, embeddings) | todo | B-02, O-03 |
 | B-09 | DB: migration runner, idempotent schema, persona default fix, pgvector codec | todo | B-01, O-02 |
 | **Phase 2 — backend completeness** ||||
@@ -188,13 +188,20 @@ Memory category filtering now precedes the final top-k limit via the existing SQ
 Unit/API tests cover every tool, errors, missing embeddings, queued jobs, duplicate ids, filter parameters
 and round limits. Live integration remains B-10; real Postgres validation remains B-11.
 
-### B-07 — TTS · todo
+### B-07 — TTS · done
 Problems: `synthesize_tts_kick` (`main.py:323-347`) would return raw bytes into a `str` field; the format is PCM
 while Android saves it as `.wav` and plays it with `MediaPlayer` (`EscalationEngineAndFullScreenLock.kt:79`) — no WAV header, no sound.
 Reply TTS runs synchronously on every voice turn (`main.py:715`), adding latency.
-- [ ] Request `response_format={"type":"audio","mime_type":"audio/wav"}`; return `interaction.output_audio.data` (base64 str)
-- [ ] Reply TTS behind `settings.enable_reply_tts` and run concurrently with episodic logging
-- [ ] Test with fake client that the directive carries base64 WAV
+- [x] Request `response_format={"type":"audio","mime_type":"audio/wav"}`; return `interaction.output_audio.data` (base64 str)
+- [x] Reply TTS behind `settings.enable_reply_tts` and run concurrently with episodic logging
+- [x] Test with fake client that the directive carries base64 WAV
+
+TTS now requests WAV and returns the SDK base64 payload unchanged. Reply speech obeys its setting;
+alarm kicks remain enabled. Archive work overlaps reply synthesis and is joined after response delivery
+if still running; cancellation before delivery cancels and awaits the task. TTS/archive failures retain
+the text reply. Tests verify a real WAV fixture through the REST alarm directive, enabled/disabled SDK
+calls, overlap without waiting for slow archive work, failure fallback and cancellation cleanup.
+Actual provider speech generation and Android playback remain unverified until environment/device setup.
 
 ### B-08 — Verify model IDs · todo
 - [ ] `backend/scripts/check_models.py`: lists models via the API and checks every configured ID; prints a table
@@ -361,4 +368,5 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-04 | Added injectable Interactions gateway, migrated all consumers to SDK-verified requests/results, guarded replayed call ids, added FakeLLMClient and API-flow tests, documented SDK output helpers and ADR-006. Ruff passed; pytest: 33 passed / 3 xfailed. |
 | 2026-11-04 | Codex | B-05 | Expanded local tool-schema references and removed schema titles without losing parameter names/defaults/constraints; declarations: 7204 UTF-8 bytes (was 8417). Added B-17 for full input-budget accounting and ADR-007. Ruff passed; pytest: 38 passed / 2 xfailed. |
 | 2026-11-04 | Codex | B-06 | Added shared dispatcher/outcomes/jobs, bounded REST tool rounds with explicit rejection/fallback, structured errors and memory category filtering. Added per-tool and API regression coverage; ADR-008 and SDK notes updated. Ruff passed; pytest: 63 passed / 2 xfailed. |
+| 2026-11-04 | Codex | B-07 | Switched TTS to base64 WAV, gated ordinary reply speech, overlapped owned archive tasks with synthesis and added cancellation/error coverage. Valid WAV verified in REST alarm directive; ADR-009 and setup/SDK docs updated. Ruff passed; pytest: 70 passed / 2 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |

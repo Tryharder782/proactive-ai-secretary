@@ -22,7 +22,7 @@ from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
 from app.workers.archivist import run_nightly_archivist_consolidation
 from app.workers.homework import run_background_homework_worker
-from tests.fakes import FakeLLMClient
+from tests.fakes import FakeLLMClient, wav_audio
 
 USER_ID = UUID("00000000-0000-0000-0000-000000000001")
 TASK_ID = "00000000-0000-0000-0000-000000000002"
@@ -236,7 +236,7 @@ async def test_archivist_uses_persona_json_schema(state: AppState, persona: User
     conn.execute.assert_awaited_once()
 
 
-@pytest.mark.parametrize("audio", [None, {"data": "cGNt", "mime_type": "audio/l16"}])
+@pytest.mark.parametrize("audio", [None, wav_audio()])
 async def test_tts_uses_gateway_and_returns_base64(state: AppState, audio: dict | None) -> None:
     state.genai_client = FakeLLMClient(
         [
@@ -252,6 +252,7 @@ async def test_tts_uses_gateway_and_returns_base64(state: AppState, audio: dict 
     result = await synthesize_tts_kick("Пора заниматься", state=state)
     assert result == (audio["data"] if audio else None)
     assert state.genai_client.requests[0]["response_modalities"] == ["audio"]
+    assert state.genai_client.requests[0]["response_format"] == {"type": "audio", "mime_type": "audio/wav"}
 
 
 def test_only_gateway_touches_interactions_create() -> None:
