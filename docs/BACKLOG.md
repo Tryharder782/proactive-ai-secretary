@@ -13,7 +13,7 @@
 | F-01 | Minimal boot fixes (import path, pg_cron, unused imports) + smoke tests + CI | done | F-00 |
 | **Phase 0 — owner environment** ||||
 | O-01 | Install Python 3.12+ (or `uv`) | done | — |
-| O-02 | Install Docker Desktop (Postgres + pgvector) | owner | — |
+| O-02 | Install Docker Desktop (Postgres + pgvector) | done | — |
 | O-03 | Gemini API key in `.env` | done | — |
 | O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
 | O-05 | Replenish Gemini project prepaid credits | done | O-03 |
@@ -81,7 +81,7 @@ Installed Python 3.12.10 for the current user via `winget install --id Python.Py
 Verified `py -3.12 --version` and created `backend/.venv` with `py -3.12 -m venv .venv`.
 The stale Python 3.13 launcher registration still exists; use the explicit `py -3.12` command.
 
-### O-02 — Docker Desktop · owner
+### O-02 — Docker Desktop · done
 Needed for `docker compose up -d db` (Postgres 16 + pgvector). Alternative: a hosted Postgres with pgvector
 (Supabase/Neon) → put its URL in `DATABASE_URL`.
 
@@ -91,6 +91,8 @@ explicitly requires a Windows restart; the OS also reports a pending component r
 **Owner action:** save work and restart Windows. Then start Docker Desktop, verify `docker info` and
 `docker compose up -d db`. Keep O-02 open until the container engine/database can actually start.
 B-09 implementation has not started because this prerequisite is not yet done. No database volumes reset.
+After the owner's restart, Docker Engine 29.9.2 responded and `docker compose up -d db` started
+PostgreSQL 16 + pgvector. `pg_isready` confirms connections are accepted (2026-11-04). O-02 is complete.
 
 ### O-03 — Gemini API key · done
 Owner supplied `GEMINI_API_KEY` in the ignored repository-root `.env`. Settings loading verified
@@ -392,6 +394,7 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-04 | Codex | O-02 | After restart, verified Docker Engine and started PostgreSQL/pgvector via compose; pg_isready passed. Existing volumes were not reset. |
 | 2026-11-04 | Codex | O-02 (partial) | Installed Docker Desktop 4.98.0 / WSL 2.7.14, verified CLI/Compose and enabled WSL components. Windows restart required before engine verification; O-02 remains owner and B-09 remains todo. |
 | 2026-11-04 | Codex | O-05 | Owner replenished Prepay balance; successful real model requests confirm the billing blocker is resolved. |
 | 2026-11-04 | Codex | O-03 | Confirmed required key loads from ignored root `.env`; no secret value printed or committed. |
