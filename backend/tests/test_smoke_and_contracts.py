@@ -132,10 +132,6 @@ def test_no_nonexistent_sdk_symbols() -> None:
     assert ".outputs" not in src
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Ticket B-05: ORCHESTRATOR_TOOL_DECLARATIONS still emit $defs/$ref from Pydantic model_json_schema()",
-)
 def test_tool_schemas_have_no_refs() -> None:
     for tool in ORCHESTRATOR_TOOL_DECLARATIONS:
         serialized = json.dumps(tool["parameters"])

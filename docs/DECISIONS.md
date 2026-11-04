@@ -57,3 +57,11 @@
 - **Status:** Accepted
 - **Context:** Interactions consumers used nonexistent SDK config classes and tool-response fields. Tests need to validate real SDK contracts without credentials or network access.
 - **Decision:** Only `services/llm.py` calls `client.aio.interactions.create`. Pass the application client explicitly, use dictionary `generation_config` and `response_format`, and retain raw interaction responses behind small structural protocols. Extract pending calls from `steps` only for `requires_action`; serialize results as `function_result` with original call ids, names and `is_error`. The orchestrator deduplicates handled call ids within each turn. Tutors and homework workers start fresh interactions; subsequent tutor turns and orchestrator results chain via `previous_interaction_id`. Scripted tests validate requests/responses against installed SDK types. Live and embeddings retain their separate APIs. WAV output, bounded dispatch and API model verification remain in B-07/B-06/B-08.
+
+---
+
+## ADR-007 — Inline function parameter schemas at the declaration boundary (B-05)
+- **Date:** 2026-11-04
+- **Status:** Accepted
+- **Context:** Pydantic emits local `$defs`/`$ref` links and schema titles that add payload size and may be rejected by Gemini function declarations.
+- **Decision:** Generate every tool's parameters through `schemas/function_parameters.py::to_function_parameters`. Expand local acyclic references and remove schema title metadata without changing property names, literal default data or validation constraints. Reject recursive and unsupported references explicitly. Leave Pydantic models and REST/OpenAPI schema generation intact. No additional dependencies. Tests report the full serialized declaration size; total token-budget accounting is tracked in B-17. Actual provider acceptance still requires API verification.

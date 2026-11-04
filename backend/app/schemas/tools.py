@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from app.schemas.function_parameters import to_function_parameters
+
 # =============================================================================
 # 2. TOOL PARAMETER SCHEMAS FOR ORCHESTRATOR (`gemini-3.8-flash`)
 # Designed for `client.interactions.create(model="gemini-3.8-flash", tools=...)`
@@ -159,7 +161,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
             "Apply user_persona_state.priority_matrix: if routine homework ('халтура'), set category='study_routine' "
             "and delegatable_to_ai=True. If important exam/test, set category='study_exam' and schedule a 45-60 min live sprint."
         ),
-        "parameters": CreateTaskArgs.model_json_schema()
+        "parameters": to_function_parameters(CreateTaskArgs)
     },
     {
         "type": "function",
@@ -169,7 +171,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
             "Logs the excuse into excuse_history, increments snooze_count, raises next_escalation_level "
             "(up to 'fullscreen_lock'), and locks in a mandatory fallback_action if the user tries to bail again."
         ),
-        "parameters": RescheduleTaskArgs.model_json_schema()
+        "parameters": to_function_parameters(RescheduleTaskArgs)
     },
     {
         "type": "function",
@@ -178,7 +180,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
             "Spawns an asynchronous background worker (gemini-3.8-flash) to complete or draft routine homework "
             "so the user doesn't waste high-energy hours on low-priority academic chores."
         ),
-        "parameters": DelegateHomeworkWorkerArgs.model_json_schema()
+        "parameters": to_function_parameters(DelegateHomeworkWorkerArgs)
     },
     {
         "type": "function",
@@ -187,7 +189,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
             "Initializes an isolated, zero-history Interactions API session on 'gemini-4-argon' for live exam preparation. "
             "Passes ONLY the user's compact learning profile (~100 tokens) and cached study materials (95% Implicit Caching discount)."
         ),
-        "parameters": SpawnStudySubagentArgs.model_json_schema()
+        "parameters": to_function_parameters(SpawnStudySubagentArgs)
     },
     {
         "type": "function",
@@ -196,7 +198,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
             "Pushes exact alarm payload to the Android 17 client (AlarmManager + FullScreenIntent) with a pre-baked "
             "sarcastic/direct TTS kick script (gemini-3.8-flash-tts) and live microphone takeover flag."
         ),
-        "parameters": SyncAndroidAlarmStateArgs.model_json_schema()
+        "parameters": to_function_parameters(SyncAndroidAlarmStateArgs)
     },
     {
         "type": "function",
@@ -205,6 +207,6 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
             "Queries Layer 3 Cold Archive (pgvector episodic_logs) ONLY when historical context not present in "
             "today's active task slice is explicitly needed (0 tokens consumed at rest)."
         ),
-        "parameters": SearchMemoryArgs.model_json_schema()
+        "parameters": to_function_parameters(SearchMemoryArgs)
     }
 ]

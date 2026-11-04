@@ -21,7 +21,7 @@
 | B-02 | Settings module, `.env`, no fake API key, model IDs centralized | done | B-01 |
 | B-03 | Split `main.py` monolith into modules (no behaviour change) | done | B-02 |
 | B-04 | LLM gateway + migrate all Interactions calls to the real API | done | B-03 |
-| B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | todo | B-03 |
+| B-05 | Gemini-compatible tool schemas (inline `$defs`/`$ref`) | done | B-03 |
 | B-06 | Shared tool dispatcher, bounded loop, tool errors as results | todo | B-04, B-05 |
 | B-07 | TTS: WAV output, base64, latency | todo | B-04 |
 | B-08 | Verify model IDs with a real key (archivist, live, embeddings) | todo | B-02, O-03 |
@@ -34,6 +34,7 @@
 | B-14 | Homework worker: artifact storage, failure status, fetch endpoint | todo | B-06 |
 | B-15 | Backend Dockerfile + compose service + `/healthz` | todo | B-02 |
 | B-16 | Token-budget telemetry (usage logging + budget test) | todo | B-04 |
+| B-17 | Include tool declarations in total input-token budget | todo | B-05, B-16 |
 | **Phase 3 — Android builds** ||||
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | todo | O-04 |
 | A-02 | Manifest ↔ code consistency | todo | A-01 |
@@ -157,12 +158,18 @@ are deduplicated. Tests cover REST orchestration, chaining, isolated tutor/homew
 reports, archivist schema and base64 audio using SDK-validated scripted responses. Real API behavior and
 model availability remain unverified (B-08); WAV output/reply gating remain B-07, dispatch hardening B-06.
 
-### B-05 — Gemini-compatible tool schemas · todo
+### B-05 — Gemini-compatible tool schemas · done
 Problem: `stage1_persona_and_tools.py:270-316` uses `Model.model_json_schema()` which emits `$defs` + `$ref`
 (enums `TaskCategoryEnum`, `EscalationLevelEnum`) and `title` noise. Function declarations may reject `$ref`, and titles waste tokens.
-- [ ] Helper `to_function_parameters(model)` that inlines refs and strips `title`; used for all tools
-- [ ] xfail test `test_tool_schemas_have_no_refs` flips to pass
-- [ ] Unit test: total serialized size of all tool declarations reported (keep an eye on prompt tokens)
+- [x] Helper `to_function_parameters(model)` that inlines refs and strips `title`; used for all tools
+- [x] xfail test `test_tool_schemas_have_no_refs` flips to pass
+- [x] Unit test: total serialized size of all tool declarations reported (keep an eye on prompt tokens)
+
+All six declarations use `schemas/function_parameters.py`. Local acyclic references are expanded;
+schema titles are removed while property names (including the `title` argument), default data,
+descriptions, enum values, required fields and bounds are preserved. Recursive schemas fail clearly.
+Compact declarations measure 7204 UTF-8 bytes / 7056 characters, down from 8417 bytes; the size test
+prints the measurement and records it as a pytest property. Real Gemini acceptance remains unverified.
 
 ### B-06 — Tool dispatcher & loop hardening · todo
 Problems (`main.py:616-712`): unbounded `while` loop; unknown tool name silently returns `{}`; any exception
@@ -235,6 +242,14 @@ Problems (`main.py:366-417`): no error handling (failure leaves task `delegated`
 ### B-16 — Token-budget telemetry · todo
 - [ ] Log `usage.total_input_tokens`, `total_cached_tokens`, `total_output_tokens` per Orchestrator turn
 - [ ] Test that a built orchestrator prompt (persona + 10-task slice) stays under a conservative char/token estimate
+
+### B-17 — Full input budget including tool declarations · todo
+Discovered in B-05: declarations alone contain 7056 characters after compaction. B-16's proposed
+prompt-only test omits these schemas, so it cannot establish the 300–600 total input-token invariant.
+Character counts are not a verified tokenizer measurement; confirm actual accounting before changing the design.
+- [ ] Include tool declarations alongside system/input text in budget measurements and regression checks
+- [ ] Compare total/cached input usage for real calls once credentials are available (O-03)
+- [ ] Document whether the 300–600 ceiling includes cached declarations; record any required budget or routing decision in `DECISIONS.md`
 
 ## Phase 3 — Android builds
 
@@ -336,4 +351,5 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-02 | Centralized typed settings and model defaults, loaded root `.env`, removed fake key, validated credentials before network startup; added ADR-004 and configuration tests. Ruff passed; pytest: 15 passed / 4 xfailed. |
 | 2026-11-04 | Codex | B-03 | Split backend into modules, introduced app-scoped runtime dependencies, updated imports/rules/skills and ADR-005. Exact OpenAPI baseline and two-app resource isolation verified; Ruff passed, pytest: 17 passed / 4 xfailed. |
 | 2026-11-04 | Codex | B-04 | Added injectable Interactions gateway, migrated all consumers to SDK-verified requests/results, guarded replayed call ids, added FakeLLMClient and API-flow tests, documented SDK output helpers and ADR-006. Ruff passed; pytest: 33 passed / 3 xfailed. |
+| 2026-11-04 | Codex | B-05 | Expanded local tool-schema references and removed schema titles without losing parameter names/defaults/constraints; declarations: 7204 UTF-8 bytes (was 8417). Added B-17 for full input-budget accounting and ADR-007. Ruff passed; pytest: 38 passed / 2 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |
