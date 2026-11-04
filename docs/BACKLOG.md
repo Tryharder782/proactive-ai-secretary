@@ -85,6 +85,13 @@ The stale Python 3.13 launcher registration still exists; use the explicit `py -
 Needed for `docker compose up -d db` (Postgres 16 + pgvector). Alternative: a hosted Postgres with pgvector
 (Supabase/Neon) → put its URL in `DATABASE_URL`.
 
+2026-11-04: installed Docker Desktop 4.98.0 and Microsoft WSL 2.7.14 via winget (installer hashes verified).
+Verified Docker CLI 29.9.2 and Compose v5.6.1. WSL optional-component setup completed successfully and
+explicitly requires a Windows restart; the OS also reports a pending component restart.
+**Owner action:** save work and restart Windows. Then start Docker Desktop, verify `docker info` and
+`docker compose up -d db`. Keep O-02 open until the container engine/database can actually start.
+B-09 implementation has not started because this prerequisite is not yet done. No database volumes reset.
+
 ### O-03 — Gemini API key · done
 Owner supplied `GEMINI_API_KEY` in the ignored repository-root `.env`. Settings loading verified
 without displaying the key. Never commit `.env`; API access/model verification is tracked in B-08.
@@ -385,6 +392,7 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-04 | Codex | O-02 (partial) | Installed Docker Desktop 4.98.0 / WSL 2.7.14, verified CLI/Compose and enabled WSL components. Windows restart required before engine verification; O-02 remains owner and B-09 remains todo. |
 | 2026-11-04 | Codex | O-05 | Owner replenished Prepay balance; successful real model requests confirm the billing blocker is resolved. |
 | 2026-11-04 | Codex | O-03 | Confirmed required key loads from ignored root `.env`; no secret value printed or committed. |
 | 2026-11-04 | Codex | O-01 | Installed user-scoped Python 3.12.10 with winget (installer hash verified); confirmed launcher selection and venv creation. |
