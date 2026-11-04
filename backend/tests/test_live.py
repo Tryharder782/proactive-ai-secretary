@@ -1,0 +1,357 @@
+"""B-10: full-duplex Live transport and server-confirmed commands without API calls."""
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from google.genai import types
+
+from app.api import live
+from app.api.contracts import ActiveSubagentSession, AndroidAlarmDirective
+from app.runtime import AppState
+from app.schemas.persona import UserPersonaState
+from app.services import tools
+from tests.test_interactions import TASK_ID, USER_ID
+from tests.test_interactions import persona as persona
+from tests.test_interactions import state as state
+from tests.test_tools import ARGS
+
+
+class FakePhone:
+    def __init__(self, events: list) -> None:
+        self.incoming: asyncio.Queue = asyncio.Queue()
+        self.json: list[dict] = []
+        self.audio: list[bytes] = []
+        self.events = events
+        self.close_code = None
+        self.input_cancelled = False
+
+    async def accept(self) -> None:
+        pass
+
+    async def receive(self) -> dict:
+        try:
+            return await self.incoming.get()
+        except asyncio.CancelledError:
+            self.input_cancelled = True
+            raise
+
+    async def send_json(self, value: dict) -> None:
+        json.dumps(value)  # Match the real WebSocket's JSON serialization boundary.
+        self.json.append(value)
+        if value["type"] == "tool_result":
+            self.events.append(("device_result", value["call_id"]))
+
+    async def send_bytes(self, value: bytes) -> None:
+        self.audio.append(value)
+
+    async def close(self, code: int) -> None:
+        self.close_code = code
+
+
+class FakeLiveSession:
+    def __init__(self, batches: list[list[dict]], events: list) -> None:
+        self.batches = [[types.LiveServerMessage.model_validate(value) for value in batch] for batch in batches]
+        self.events = events
+        self.responses: list[list[types.FunctionResponse]] = []
+        self.send_client_content = AsyncMock()
+        self.send_realtime_input = AsyncMock()
+        self.receive_calls = 0
+        self.waiting = asyncio.Event()
+        self.receive_cancelled = False
+
+    async def send_tool_response(self, *, function_responses: list[types.FunctionResponse]) -> None:
+        self.responses.append(function_responses)
+        self.events.extend(("model_result", result.id) for result in function_responses)
+
+    async def receive(self) -> AsyncIterator[types.LiveServerMessage]:
+        self.receive_calls += 1
+        if self.batches:
+            for message in self.batches.pop(0):
+                yield message
+        else:
+            self.waiting.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.receive_cancelled = True
+                raise
+
+
+class FakeLiveClient:
+    def __init__(self, session: FakeLiveSession) -> None:
+        self.session = session
+        self.aio = SimpleNamespace(live=self)
+        self.config = None
+        self.closed = False
+
+    @asynccontextmanager
+    async def connect(self, *, model: str, config: types.LiveConnectConfig) -> AsyncIterator[FakeLiveSession]:
+        self.config = config
+        try:
+            yield self.session
+        finally:
+            self.closed = True
+
+
+def tool_message(name: str, call_id: str, args: dict) -> dict:
+    return {"tool_call": {"function_calls": [{"id": call_id, "name": name, "args": args}]}}
+
+
+@pytest.fixture
+def setup_live(state: AppState, persona: UserPersonaState, monkeypatch: pytest.MonkeyPatch) -> tuple:
+    events = []
+    phone = FakePhone(events)
+    repo = Mock(
+        get_persona_and_active_slice=AsyncMock(return_value=(persona, '[{"title":"Сети"}]')),
+        reschedule_task_record=AsyncMock(return_value={"snooze_count": 1}),
+        create_task_record=AsyncMock(return_value=TASK_ID),
+    )
+    monkeypatch.setattr(live, "MemoryRepository", Mock(return_value=repo))
+    return state, phone, repo, events
+
+
+async def run_bridge(setup: tuple, batches: list[list[dict]]) -> FakeLiveSession:
+    state, phone, _, events = setup
+    session = FakeLiveSession(batches, events)
+    state.genai_client = FakeLiveClient(session)
+    await asyncio.wait_for(live.live_voice_negotiation_ws(phone, USER_ID, state), timeout=2)
+    assert state.genai_client.closed
+    return session
+
+
+async def test_audio_transcripts_and_multiple_turns_keep_dynamic_state_out_of_system(setup_live: tuple) -> None:
+    state, phone, _, _ = setup_live
+    phone.incoming.put_nowait({"type": "websocket.receive", "bytes": b"\x00\x00"})
+    phone.incoming.put_nowait({"type": "websocket.receive", "text": '{"type":"audio_stream_end"}'})
+    session = await run_bridge(
+        setup_live,
+        [
+            [
+                {
+                    "server_content": {
+                        "model_turn": {
+                            "parts": [
+                                {
+                                    "inline_data": {"data": b"audio", "mime_type": "audio/pcm;rate=24000"},
+                                    "text": "Ответ",
+                                }
+                            ]
+                        },
+                        "input_transcription": {"text": "Вопрос", "finished": True},
+                        "turn_complete": True,
+                    }
+                }
+            ],
+            [
+                {
+                    "server_content": {
+                        "output_transcription": {"text": "Второй ответ", "finished": True},
+                        "turn_complete": True,
+                    }
+                }
+            ],
+            [],
+        ],
+    )
+    config = state.genai_client.config
+    assert "ACTIVE_TASKS_36H" not in config.system_instruction.parts[0].text
+    assert "RUNTIME_STATE" not in config.system_instruction.parts[0].text
+    dynamic = session.send_client_content.await_args.kwargs
+    assert dynamic["turn_complete"] is False
+    assert "ACTIVE_TASKS_36H" in dynamic["turns"].parts[0].text
+    assert "Сети" in dynamic["turns"].parts[0].text
+    assert len(config.tools[0].function_declarations) == 6
+    assert config.tools[0].function_declarations[0].parameters_json_schema["properties"]["title"]["type"] == "string"
+    assert phone.audio == [b"audio"]
+    assert {msg.get("text") for msg in phone.json if msg["type"] == "transcript"} == {"Ответ", "Вопрос", "Второй ответ"}
+    assert session.receive_calls == 3
+    assert session.send_realtime_input.await_args_list[0].kwargs["audio"].mime_type == "audio/pcm;rate=16000"
+    assert session.send_realtime_input.await_args_list[1].kwargs == {"audio_stream_end": True}
+    assert phone.input_cancelled and phone.close_code == 1000
+    assert phone.json[-1] == {"type": "session_end", "reason": "server_closed"}
+
+
+async def test_reschedule_is_confirmed_only_after_execution_and_model_response_and_not_replayed(
+    setup_live: tuple,
+) -> None:
+    _, phone, repo, events = setup_live
+
+    async def committed(*args: Any) -> dict:
+        events.append(("db_committed", "call-1"))
+        return {"snooze_count": 1}
+
+    repo.reschedule_task_record.side_effect = committed
+    message = tool_message("reschedule_task", "call-1", ARGS["reschedule_task"])
+    session = await run_bridge(setup_live, [[message, message], []])
+    repo.reschedule_task_record.assert_awaited_once()
+    assert events[:3] == [("db_committed", "call-1"), ("model_result", "call-1"), ("device_result", "call-1")]
+    confirmed = [msg for msg in phone.json if msg["type"] == "tool_result"]
+    assert all(msg["ok"] and msg["result"]["fallback_action"] == "15 минут учёбы" for msg in confirmed)
+    assert session.responses[0][0].response["status"] == "rescheduled"
+
+
+@pytest.mark.parametrize("kind", ["unknown", "invalid", "database"])
+async def test_live_tool_errors_are_sent_to_model_and_phone_without_success(setup_live: tuple, kind: str) -> None:
+    import asyncpg
+
+    _, phone, repo, _ = setup_live
+    name, args = "reschedule_task", ARGS["reschedule_task"]
+    if kind == "unknown":
+        name = "unknown"
+    elif kind == "invalid":
+        args = {}
+    else:
+        repo.reschedule_task_record.side_effect = asyncpg.PostgresError("internal detail")
+    session = await run_bridge(setup_live, [[tool_message(name, "failed", args)], []])
+    result = next(msg for msg in phone.json if msg["type"] == "tool_result")
+    assert result["ok"] is False and "error" in result["result"]
+    assert "alarm_directive" not in result["result"]
+    assert "subagent_session" not in result["result"]
+    assert "error" in session.responses[0][0].response
+
+
+async def test_live_round_cap_rejects_without_executing_more_commands(setup_live: tuple) -> None:
+    state, phone, repo, _ = setup_live
+    state.settings.max_tool_rounds = 1
+    session = await run_bridge(
+        setup_live,
+        [
+            [
+                tool_message("create_task", "first", ARGS["create_task"]),
+                tool_message("create_task", "second", ARGS["create_task"]),
+            ]
+        ],
+    )
+    repo.create_task_record.assert_awaited_once()
+    assert session.responses[-1][0].response["error"] == "tool_round_limit"
+    assert phone.json[-1] == {"type": "session_end", "reason": "tool_round_limit"}
+
+
+async def test_disconnect_cancels_receiver_and_closes_live_session(setup_live: tuple) -> None:
+    state, phone, _, events = setup_live
+    session = FakeLiveSession([], events)
+    state.genai_client = FakeLiveClient(session)
+    turn = asyncio.create_task(live.live_voice_negotiation_ws(phone, USER_ID, state))
+    await asyncio.wait_for(session.waiting.wait(), timeout=1)
+    phone.incoming.put_nowait({"type": "websocket.disconnect"})
+    await asyncio.wait_for(turn, timeout=1)
+    assert session.receive_cancelled
+    assert state.genai_client.closed
+
+
+async def test_invalid_control_closes_both_pumps_without_leaking_details(setup_live: tuple) -> None:
+    _, phone, _, _ = setup_live
+    phone.incoming.put_nowait({"type": "websocket.receive", "text": "not json"})
+    await run_bridge(setup_live, [])
+    assert phone.close_code == 1011
+    assert phone.json[-2]["type"] == "error"
+    assert phone.json[-1] == {"type": "session_end", "reason": "error"}
+
+
+async def test_live_jobs_start_once_and_are_awaited_on_disconnect(
+    setup_live: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, _, _ = setup_live
+    worker = AsyncMock()
+    monkeypatch.setattr(tools, "run_background_homework_worker", worker)
+    message = tool_message("delegate_homework_worker", "job", ARGS["delegate_homework_worker"])
+    await run_bridge(setup_live, [[message, message], []])
+    worker.assert_awaited_once()
+
+
+async def test_memory_result_encodes_database_uuid_and_timestamp(
+    setup_live: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.tools import ToolOutcome
+
+    _, phone, _, _ = setup_live
+    monkeypatch.setattr(
+        live,
+        "dispatch",
+        AsyncMock(
+            return_value=ToolOutcome(
+                {
+                    "matches": [
+                        {
+                            "log_id": USER_ID,
+                            "created_at": datetime(2026, 11, 4, tzinfo=timezone.utc),
+                        }
+                    ]
+                }
+            )
+        ),
+    )
+    session = await run_bridge(setup_live, [[tool_message("search_memory", "memory", ARGS["search_memory"])], []])
+    result = next(msg for msg in phone.json if msg["type"] == "tool_result")
+    assert result["ok"] is True
+    assert result["result"]["matches"][0]["log_id"] == str(USER_ID)
+    assert session.responses[0][0].response["matches"][0]["log_id"] == str(USER_ID)
+
+
+async def test_round_budget_resets_after_completed_turn(setup_live: tuple) -> None:
+    state, phone, repo, _ = setup_live
+    state.settings.max_tool_rounds = 1
+    await run_bridge(
+        setup_live,
+        [
+            [tool_message("create_task", "first", ARGS["create_task"]), {"server_content": {"turn_complete": True}}],
+            [tool_message("create_task", "second", ARGS["create_task"])],
+            [],
+        ],
+    )
+    assert repo.create_task_record.await_count == 2
+    assert all(msg.get("ok", True) for msg in phone.json)
+
+
+def test_device_results_include_side_effects_only_on_success() -> None:
+    from app.services.tools import ToolOutcome
+
+    alarm = AndroidAlarmDirective(**ARGS["sync_android_alarm_state"], tts_audio_base64="audio")
+    tutor = ActiveSubagentSession(
+        subagent_interaction_id="tutor", task_id=TASK_ID, opening_question="BGP?", time_limit_min=45
+    )
+    outcome = ToolOutcome({"status": "ok"}, alarm_directive=alarm, subagent_session=tutor)
+    frame = live.device_tool_result("test", "id", outcome)
+    assert frame["result"]["alarm_directive"]["escalation_level"] == "fullscreen_lock"
+    assert frame["result"]["subagent_session"]["opening_question"] == "BGP?"
+    outcome.is_error = True
+    frame = live.device_tool_result("test", "id", outcome)
+    assert frame["ok"] is False
+    assert "alarm_directive" not in frame["result"] and "subagent_session" not in frame["result"]
+
+
+async def test_cancellation_cleans_up_pumps_session_and_live_job(
+    setup_live: tuple, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state, phone, _, events = setup_live
+    started, finished = asyncio.Event(), asyncio.Event()
+
+    async def worker(*args: Any, **kwargs: Any) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(tools, "run_background_homework_worker", worker)
+    session = FakeLiveSession(
+        [[tool_message("delegate_homework_worker", "job", ARGS["delegate_homework_worker"])]], events
+    )
+    state.genai_client = FakeLiveClient(session)
+    task = asyncio.create_task(live.live_voice_negotiation_ws(phone, USER_ID, state))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=1)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=1)
+    assert state.genai_client.closed
+    assert phone.input_cancelled and session.receive_cancelled
+    assert finished.is_set()

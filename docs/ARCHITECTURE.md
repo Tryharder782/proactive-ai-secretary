@@ -136,6 +136,47 @@ Reads unconsolidated `episodic_logs` + 24h task stats → Flash-Lite with JSON s
 → overwrite Layer 1 → mark logs consolidated. Scheduler: not implemented yet (pg_cron is not in the
 `pgvector/pgvector` image) — see backlog.
 
+### 6.5 Live WebSocket contract (B-10)
+
+Endpoint: `/ws/v1/live-voice/{user_id}`. The server loads persona/task state and opens a Live session.
+Only the deterministic header + persona enter `system_instruction`; the timestamp and compact task slice
+are sent separately with `send_client_content(..., turn_complete=False)` before incoming audio.
+Live tools are `types.Tool(function_declarations=[types.FunctionDeclaration(parameters_json_schema=...)])`.
+
+Client → server:
+
+| Frame | Meaning |
+|---|---|
+| Binary | Raw signed 16-bit little-endian mono PCM at 16 kHz, no WAV header |
+| `{"type":"audio_stream_end"}` | Flush/end the current audio input stream via `send_realtime_input(audio_stream_end=True)` |
+| `{"type":"session_end"}` or disconnect | End the session; the server closes Live and cancels the other transport pump |
+
+Server → client:
+
+| Frame | Meaning |
+|---|---|
+| Binary | Raw PCM audio at 24 kHz for playback, no WAV header |
+| `{"type":"transcript","source":"user|assistant","text":"...","finished":true}` | Speech transcription; `finished` is optional for model text parts |
+| `{"type":"transcript","source":"assistant","text":"","interrupted":true}` | Stop queued assistant playback because the model turn was interrupted |
+| `{"type":"tool_result","call_id":"...","name":"...","ok":true,"result":{...}}` | Command executed by the shared backend dispatcher, with a response sent back to Live before device confirmation |
+| `{"type":"error","code":"...","message":"..."}` | Session/round-limit error; message is safe for display and contains no raw SDK exception details |
+| `{"type":"session_end","reason":"..."}` | Terminal notification; best effort if the peer has already disconnected |
+
+`tool_result.ok=false` means failure and cannot authorize lock release. The `result` contains the tool payload;
+successful alarm synchronization additionally includes `alarm_directive`, and tutor creation includes
+`subagent_session`. Reschedule payloads retain the server-confirmed `fallback_action`. Audio is sent only to
+the device, not echoed into the model's tool response. UUIDs/timestamps are JSON-encoded explicitly.
+Android consumes this contract in A-09; raw model arguments are never a success signal.
+
+The SDK `receive()` iterator ends after a model turn, so the server creates subsequent iterators for later
+turns. Tool batches are limited by `max_tool_rounds` per model turn, reset on `turn_complete`; excess calls
+receive error responses and the session ends with `tool_round_limit`. Replayed call ids in the same session
+reuse their cached outcome without repeating writes or background jobs. Jobs start immediately and are
+awaited after ordinary disconnect; handler cancellation cancels/awaits jobs and both pumps. This is not
+durable job storage (B-14). `session_end.reason` is one of `client_disconnected`, `client_finished`,
+`server_closed`, `server_closing`, `tool_round_limit`, `error`; terminal session errors close with 1011.
+Dedicated handling of provider `tool_call_cancellation` notifications remains B-18.
+
 ## 7. Android entry points
 
 - **Path A — power button:** app must hold the Assistant role. `ProactiveVoiceInteractionService` →

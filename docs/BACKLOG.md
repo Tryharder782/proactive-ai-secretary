@@ -29,7 +29,7 @@
 | B-08 | Verify model IDs with a real key (archivist, live, embeddings) | done | B-02, O-03, O-05 |
 | B-09 | DB: migration runner, idempotent schema, persona default fix, pgvector codec | done | B-01, O-02 |
 | **Phase 2 — backend completeness** ||||
-| B-10 | Live WS bridge rewrite (real Live API, server-side tool execution) | todo | B-06, B-08 |
+| B-10 | Live WS bridge rewrite (real Live API, server-side tool execution) | done | B-06, B-08 |
 | B-11 | Integration tests on real Postgres | todo | B-09 |
 | B-12 | Auth: per-device bearer token, protect `/internal/*` | todo | B-03 |
 | B-13 | Archivist scheduler (all users, local 03:00) | todo | B-04, B-09 |
@@ -37,6 +37,7 @@
 | B-15 | Backend Dockerfile + compose service + `/healthz` | todo | B-02 |
 | B-16 | Token-budget telemetry (usage logging + budget test) | todo | B-04 |
 | B-17 | Include tool declarations in total input-token budget | todo | B-05, B-16 |
+| B-18 | Handle provider Live tool-call cancellation notifications | todo | B-10 |
 | **Phase 3 — Android builds** ||||
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | todo | O-04 |
 | A-02 | Manifest ↔ code consistency | todo | A-01 |
@@ -270,15 +271,22 @@ The discovered local port collision was registered and fixed separately as O-06.
 
 ## Phase 2 — backend completeness
 
-### B-10 — Live voice bridge · todo
+### B-10 — Live voice bridge · done
 Problems (`main.py:810-870`): tool calls are only forwarded to the phone, never executed nor answered with
 `send_tool_response` → the model stalls; uses legacy `session.send(input=LiveClientRealtimeInput(...))`;
 passes Interactions-style tool dicts to `LiveConnectConfig.tools` (wrong format); puts the dynamic task slice into `system_instruction`;
 Android then treats raw tool *args* as success and releases the lock (see A-09).
-- [ ] Use `send_realtime_input(audio=...)`, convert tools to `types.Tool(function_declarations=...)`
-- [ ] Execute via B-06 dispatcher, reply with `send_tool_response`, then push `{"type":"tool_result","name","ok","result"}` to the phone
-- [ ] Write the WS message contract into `docs/ARCHITECTURE.md` (server→client: binary PCM 24k, `transcript`, `tool_result`, `error`, `session_end`)
-- [ ] Test with a fake live session
+- [x] Use `send_realtime_input(audio=...)`, convert tools to `types.Tool(function_declarations=...)`
+- [x] Execute via B-06 dispatcher, reply with `send_tool_response`, then push `{"type":"tool_result","name","ok","result"}` to the phone
+- [x] Write the WS message contract into `docs/ARCHITECTURE.md` (server→client: binary PCM 24k, `transcript`, `tool_result`, `error`, `session_end`)
+- [x] Test with a fake live session
+
+Live now executes shared tools server-side, returns model responses before device acknowledgments,
+supports audio/transcriptions across multiple model turns, keeps dynamic state out of the cached system
+instruction, rejects excessive tool rounds and suppresses replayed writes/jobs. Session teardown owns
+and awaits both pumps and jobs. Fake-session coverage includes errors, serialization, side effects,
+disconnect/cancellation and round resets. Real setup with all six tools returned PCM 24 kHz audio.
+Android lock-release changes remain A-09; provider tool-call cancellation handling is newly tracked in B-18.
 
 ### B-11 — Integration tests · todo
 - [ ] `pytest -m integration` against a disposable Postgres (compose service or testcontainers) — migrations, `get_active_tasks_slice`, `search_episodic_memory`, reschedule transaction
@@ -316,7 +324,15 @@ Character counts are not a verified tokenizer measurement; confirm actual accoun
 - [ ] Compare total/cached input usage for real calls once credentials are available (O-03)
 - [ ] Document whether the 300–600 ceiling includes cached declarations; record any required budget or routing decision in `DECISIONS.md`
 
+### B-18 — Provider Live tool-call cancellation · todo
+Discovered while introspecting Live for B-10: the SDK exposes `tool_call_cancellation` notifications.
+The bridge currently reports audio interruption but does not consume this separate cancellation event.
+- [ ] Track cancelled call ids and prevent pending, unexecuted work from starting
+- [ ] Define behavior for cancellation arriving during dispatch versus after a committed action
+- [ ] Test interruption/cancellation races without falsely reporting an action as undone
+
 ## Phase 3 — Android builds
+
 
 > The Android code was never compiled. Expect many compile errors; fix them inside these tickets.
 
@@ -411,6 +427,7 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-04 | Codex | B-10 | Rewrote Live bridge with separate runtime input, Live declarations, shared dispatch/model responses and confirmed device results. Added full-duplex lifecycle/replay/error tests and wire contract; real setup with tools returned PCM 24k audio. B-18 records provider cancellation gap. Ruff passed; pytest with PostgreSQL: 96 passed. |
 | 2026-11-04 | Codex | B-09 | Added immutable/checksummed migration runner, idempotent 002 repairs and asyncpg pgvector codec; adopted project legacy schema and verified repeat no-op. Real disposable-DB checks passed; Ruff passed, pytest with TEST_DATABASE_URL: 83 passed, no xfails. README and ADR-011 updated. |
 | 2026-11-04 | Codex | O-06 | Found existing native PostgreSQL on 5432; isolated project Docker DB on 127.0.0.1:55432 and verified asyncpg access without stopping native services or resetting volumes. |
 | 2026-11-04 | Codex | O-02 | After restart, verified Docker Engine and started PostgreSQL/pgvector via compose; pg_isready passed. Existing volumes were not reset. |

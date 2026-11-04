@@ -156,14 +156,29 @@ Realtime audio is **not** Interactions — it uses `client.aio.live.connect(mode
   `thinking_config`, `input_audio_transcription`, `output_audio_transcription`, `realtime_input_config`,
   `session_resumption`, `context_window_compression`, `proactivity`.
 - **Tools format differs from Interactions:** use `types.Tool(function_declarations=[types.FunctionDeclaration(...)])`.
-  The flat `{"type": "function", ...}` dicts in `ORCHESTRATOR_TOOL_DECLARATIONS` must be converted (ticket B-10).
+  B-10 converts the declarations using `parameters_json_schema=tool["parameters"]` (verified installed field).
 - Session methods: `send_realtime_input(audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000"), audio_stream_end=..., text=..., activity_start/end=...)`,
   `send_tool_response(function_responses=[types.FunctionResponse(id=..., name=..., response={...})])`,
   `send_client_content(...)`, `receive()`, `close()`.
 - The old `session.send(input=LiveClientRealtimeInput(media_chunks=...))` used in `main.py` is legacy — replace.
 - Every `tool_call` received **must** be answered with `send_tool_response`, otherwise the model stalls.
 - ✅ `gemini-3.8-live` accepted a real Live setup handshake on 2026-11-04 after Prepay activation.
-  Audio streaming and tool execution are still unverified and remain B-10.
+  B-10 additionally verified an audio chunk with the application tool configuration; full Android streaming remains unverified.
+
+✅ B-10 rechecked installed `AsyncSession` signatures/source on 2026-11-04:
+- `send_client_content(*, turns=..., turn_complete=True)` accepts a user `types.Content`; runtime context is
+  sent with `turn_complete=False`, independently of cached system instructions.
+- `send_realtime_input(audio=types.Blob(...))` handles microphone frames, replacing legacy `send(input=...)`.
+- `send_tool_response(function_responses=[types.FunctionResponse(id=..., name=..., response=dict)])` accepts
+  shared dispatcher payloads; the backend sends a separate `tool_result` to the device after this succeeds.
+- `receive()` yields one model turn and then stops; the bridge must loop over new iterators for later turns.
+- `LiveServerContent` exposes input/output transcriptions, interrupted/turn_complete; `LiveServerMessage`
+  exposes `go_away` and `tool_call_cancellation` (the latter is tracked separately in B-18).
+
+✅ Real B-10 smoke check accepted the application configuration with all six converted tools and returned
+an `audio/pcm;rate=24000` chunk after a short text request. No commands were executed during that smoke check.
+Server execution/acknowledgments, replay suppression, errors and task cleanup are covered with fake Live
+sessions; Android playback and the complete device/backend path remain unverified until Android tickets.
 
 ## 8. Embeddings ✅ signature / ⚠ model
 

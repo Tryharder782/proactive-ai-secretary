@@ -1,9 +1,18 @@
-"""Single entry point for Gemini Interactions; callers supply the application client."""
+"""Injectable Gemini Interactions and Live session entry points."""
 
 import json
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol
 
 from google import genai
+from google.genai import types
+
+
+def connect_live(
+    client: genai.Client, *, model: str, config: types.LiveConnectConfig
+) -> AbstractAsyncContextManager[Any]:
+    """Keep Live session creation injectable alongside Interactions calls."""
+    return client.aio.live.connect(model=model, config=config)
 
 
 class FunctionCall(Protocol):
