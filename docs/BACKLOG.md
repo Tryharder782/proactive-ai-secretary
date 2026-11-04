@@ -14,7 +14,7 @@
 | **Phase 0 — owner environment** ||||
 | O-01 | Install Python 3.12+ (or `uv`) | done | — |
 | O-02 | Install Docker Desktop (Postgres + pgvector) | owner | — |
-| O-03 | Gemini API key in `.env` | owner | — |
+| O-03 | Gemini API key in `.env` | done | — |
 | O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
 | **Phase 1 — backend foundation** ||||
 | B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | done | O-01 |
@@ -84,8 +84,9 @@ The stale Python 3.13 launcher registration still exists; use the explicit `py -
 Needed for `docker compose up -d db` (Postgres 16 + pgvector). Alternative: a hosted Postgres with pgvector
 (Supabase/Neon) → put its URL in `DATABASE_URL`.
 
-### O-03 — Gemini API key · owner
-`copy .env.example .env`, set `GEMINI_API_KEY`. Never commit `.env`.
+### O-03 — Gemini API key · done
+Owner supplied `GEMINI_API_KEY` in the ignored repository-root `.env`. Settings loading verified
+without displaying the key. Never commit `.env`; API access/model verification is tracked in B-08.
 
 ### O-04 — Android toolchain · owner
 Android Studio (latest), SDK Platform **37** (currently only `android-36.1` is installed), build-tools,
@@ -361,6 +362,7 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-04 | Codex | O-03 | Confirmed required key loads from ignored root `.env`; no secret value printed or committed. |
 | 2026-11-04 | Codex | O-01 | Installed user-scoped Python 3.12.10 with winget (installer hash verified); confirmed launcher selection and venv creation. |
 | 2026-11-04 | Codex | B-01 | Installed editable backend with dev dependencies in `.venv`; Ruff passed, pytest: 6 passed / 4 xfailed; documented verified Windows setup. |
 | 2026-11-04 | Codex | B-02 | Centralized typed settings and model defaults, loaded root `.env`, removed fake key, validated credentials before network startup; added ADR-004 and configuration tests. Ruff passed; pytest: 15 passed / 4 xfailed. |
