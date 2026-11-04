@@ -30,7 +30,7 @@
 | B-09 | DB: migration runner, idempotent schema, persona default fix, pgvector codec | done | B-01, O-02 |
 | **Phase 2 — backend completeness** ||||
 | B-10 | Live WS bridge rewrite (real Live API, server-side tool execution) | done | B-06, B-08 |
-| B-11 | Integration tests on real Postgres | todo | B-09 |
+| B-11 | Integration tests on real Postgres | done | B-09 |
 | B-12 | Auth: per-device bearer token, protect `/internal/*` | todo | B-03 |
 | B-13 | Archivist scheduler (all users, local 03:00) | todo | B-04, B-09 |
 | B-14 | Homework worker: artifact storage, failure status, fetch endpoint | todo | B-06 |
@@ -288,9 +288,16 @@ and awaits both pumps and jobs. Fake-session coverage includes errors, serializa
 disconnect/cancellation and round resets. Real setup with all six tools returned PCM 24 kHz audio.
 Android lock-release changes remain A-09; provider tool-call cancellation handling is newly tracked in B-18.
 
-### B-11 — Integration tests · todo
-- [ ] `pytest -m integration` against a disposable Postgres (compose service or testcontainers) — migrations, `get_active_tasks_slice`, `search_episodic_memory`, reschedule transaction
-- [ ] CI job runs them with a `services: postgres` container (`pgvector/pgvector:pg16`)
+### B-11 — Integration tests · done
+- [x] `pytest -m integration` against a disposable Postgres (compose service or testcontainers) — migrations, `get_active_tasks_slice`, `search_episodic_memory`, reschedule transaction
+- [x] CI job runs them with a `services: postgres` container (`pgvector/pgvector:pg16`)
+
+Shared fixtures create/drop only uniquely named `as_test_*` databases and initialize migrations/vector codecs.
+14 real-Postgres tests cover migration replay/adoption/rollback/checksum protection/concurrent runners,
+task slice owner/status/36-hour boundaries, compact output, persona provisioning, semantic/category/top-k
+memory filtering, reschedule commit/rollback/ownership and concurrent history/counter preservation.
+CI separates unit tests from a PostgreSQL service-backed integration job with health checks and an explicit
+test DSN. Workflow YAML was parsed locally; hosted GitHub Actions execution was not triggered in this session.
 
 ### B-12 — Auth · todo (needs P-01 for the full design; do the minimal version now)
 - [ ] `Authorization: Bearer <device token>` → `user_id` on every endpoint; client no longer sends `user_id`
@@ -427,6 +434,7 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-04 | Codex | B-11 | Added shared disposable DB fixtures and repository/transaction/concurrency coverage; CI now has a separate pgvector service-backed job. Workflow YAML validated locally. Ruff passed; pytest with PostgreSQL: 105 passed (14 integration). No API calls or hosted CI run. |
 | 2026-11-04 | Codex | B-10 | Rewrote Live bridge with separate runtime input, Live declarations, shared dispatch/model responses and confirmed device results. Added full-duplex lifecycle/replay/error tests and wire contract; real setup with tools returned PCM 24k audio. B-18 records provider cancellation gap. Ruff passed; pytest with PostgreSQL: 96 passed. |
 | 2026-11-04 | Codex | B-09 | Added immutable/checksummed migration runner, idempotent 002 repairs and asyncpg pgvector codec; adopted project legacy schema and verified repeat no-op. Real disposable-DB checks passed; Ruff passed, pytest with TEST_DATABASE_URL: 83 passed, no xfails. README and ADR-011 updated. |
 | 2026-11-04 | Codex | O-06 | Found existing native PostgreSQL on 5432; isolated project Docker DB on 127.0.0.1:55432 and verified asyncpg access without stopping native services or resetting volumes. |

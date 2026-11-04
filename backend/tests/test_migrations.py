@@ -1,14 +1,12 @@
 """B-09 migration/codec checks; real DB cases use disposable databases, never Gemini."""
 
+import asyncio
 import json
 import os
-from collections.abc import AsyncIterator
 from pathlib import Path
-from uuid import uuid4
 
 import asyncpg
 import pytest
-import pytest_asyncio
 
 from app.db.migrate import MIGRATIONS_DIR, apply_migrations, checksum, migration_files
 from app.db.pool import init_connection
@@ -26,24 +24,6 @@ def test_migration_filenames_and_line_endings(tmp_path: Path) -> None:
     (tmp_path / "001_duplicate.sql").write_text("SELECT 2;", encoding="utf-8")
     with pytest.raises(ValueError, match="duplicate"):
         migration_files(tmp_path)
-
-
-@pytest_asyncio.fixture
-async def database() -> AsyncIterator[tuple[asyncpg.Connection, str]]:
-    dsn = os.environ.get("TEST_DATABASE_URL")
-    if not dsn:
-        pytest.skip("Set TEST_DATABASE_URL to a disposable-capable PostgreSQL + pgvector server")
-    admin = await asyncpg.connect(dsn)
-    name = "b09_" + uuid4().hex
-    await admin.execute(f'CREATE DATABASE "{name}"')
-    conn = await asyncpg.connect(dsn, database=name)
-    try:
-        yield conn, name
-    finally:
-        await conn.close()
-        # Only the uniquely named database created above is removed.
-        await admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
-        await admin.close()
 
 
 @pytest.mark.integration
@@ -130,3 +110,15 @@ async def test_partial_legacy_schema_is_not_adopted(database: tuple[asyncpg.Conn
     with pytest.raises(ValueError, match="incomplete"):
         await apply_migrations(conn, baseline=True)
     assert await conn.fetchval("SELECT to_regclass('schema_migrations')") is None
+
+
+@pytest.mark.integration
+async def test_concurrent_migration_runners_apply_each_file_once(database: tuple[asyncpg.Connection, str]) -> None:
+    conn, name = database
+    other = await asyncpg.connect(os.environ["TEST_DATABASE_URL"], database=name)
+    try:
+        changes = await asyncio.wait_for(asyncio.gather(apply_migrations(conn), apply_migrations(other)), timeout=10)
+        assert sorted(len(result) for result in changes) == [0, 2]
+        assert await conn.fetchval("SELECT count(*) FROM schema_migrations") == 2
+    finally:
+        await other.close()

@@ -107,3 +107,11 @@
 - **Status:** Accepted
 - **Context:** Live forwarded raw tool arguments to Android, never executed/responded to them, mixed task state into cached instructions, and did not distinguish a completed turn from the end of the session.
 - **Decision:** Convert declarations to Live `FunctionDeclaration.parameters_json_schema`, open sessions through an injectable gateway, and send dynamic context separately as user content. Execute shared dispatcher outcomes before sending `FunctionResponse`, then deliver device `tool_result` frames with explicit success and optional alarm/tutor data. Keep audio out of model tool results and JSON-encode database values. Reuse outcomes for repeated call ids; limit tool batches per model turn. Run input/output pumps until either ends, cancel/await the other and close the Live context. Start returned background jobs immediately, retain/await them on ordinary disconnect and cancel them on handler cancellation. Document the wire protocol in ARCHITECTURE §6.5. Real SDK setup/audio is smoke-tested; full behavior is tested with fake sessions and no real API in tests. Provider tool-call cancellation semantics are separately tracked in B-18; Android consumption remains A-09. No dependencies added.
+
+---
+
+## ADR-013 — Disposable PostgreSQL integration databases and a separate CI job (B-11)
+- **Date:** 2026-11-04
+- **Status:** Accepted
+- **Context:** Database behavior had only narrow migration/codec coverage, and unit-only CI could not detect SQL or transaction regressions.
+- **Decision:** Share per-test PostgreSQL fixtures in `tests/conftest.py`. Create a uniquely named `as_test_*` database on the configured test server and remove only that database in cleanup, including setup failures; migrated repository fixtures register the real vector codec. Keep real-DB tests under `integration`, selected through `TEST_DATABASE_URL`, with no Gemini calls. GitHub Actions runs a separate Python 3.12 integration job against the same `pgvector/pgvector:pg16` image with a readiness health check; the unit job excludes integration tests explicitly. No testcontainers or other dependencies added. Validate committed SQL/repository behavior, including forced transaction failures and concurrent updates, without changing production code or resetting the user's project database.
