@@ -24,7 +24,7 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    database_url: str = "postgresql://postgres:postgres@localhost:5432/life_manager"
+    database_url: str = "postgresql://postgres:postgres@127.0.0.1:55432/life_manager"
     gemini_api_key: SecretStr
     model_orchestrator: str = MODEL_ORCHESTRATOR
     model_subagent_tutor: str = MODEL_SUBAGENT_TUTOR

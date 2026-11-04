@@ -17,6 +17,7 @@
 | O-03 | Gemini API key in `.env` | done | — |
 | O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
 | O-05 | Replenish Gemini project prepaid credits | done | O-03 |
+| O-06 | Isolate local database port from native Windows PostgreSQL | done | O-02 |
 | **Phase 1 — backend foundation** ||||
 | B-01 | Dev environment green (`pip install -e .[dev]`, ruff, pytest) | done | O-01 |
 | B-02 | Settings module, `.env`, no fake API key, model IDs centralized | done | B-01 |
@@ -97,6 +98,14 @@ PostgreSQL 16 + pgvector. `pg_isready` confirms connections are accepted (2026-1
 ### O-03 — Gemini API key · done
 Owner supplied `GEMINI_API_KEY` in the ignored repository-root `.env`. Settings loading verified
 without displaying the key. Never commit `.env`; API access/model verification is tracked in B-08.
+
+### O-06 — Local PostgreSQL port isolation · done
+Discovered during B-09: Windows already runs a native `postgres` process on port 5432. Docker's published
+port collided with it, so Windows clients reached the wrong server and connections failed. Bind only
+the project container to `127.0.0.1:55432`, align default/example/local configuration, and verify access.
+Preserve the native PostgreSQL process and all existing volumes.
+Verified an asyncpg connection from Windows to the project database `life_manager`, PostgreSQL 16.15,
+through port 55432. The ignored local `.env` was updated only for the old default DATABASE_URL.
 
 ### O-04 — Android toolchain · owner
 Android Studio (latest), SDK Platform **37** (currently only `android-36.1` is installed), build-tools,
@@ -394,6 +403,7 @@ annotation parameters may differ.
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-04 | Codex | O-06 | Found existing native PostgreSQL on 5432; isolated project Docker DB on 127.0.0.1:55432 and verified asyncpg access without stopping native services or resetting volumes. |
 | 2026-11-04 | Codex | O-02 | After restart, verified Docker Engine and started PostgreSQL/pgvector via compose; pg_isready passed. Existing volumes were not reset. |
 | 2026-11-04 | Codex | O-02 (partial) | Installed Docker Desktop 4.98.0 / WSL 2.7.14, verified CLI/Compose and enabled WSL components. Windows restart required before engine verification; O-02 remains owner and B-09 remains todo. |
 | 2026-11-04 | Codex | O-05 | Owner replenished Prepay balance; successful real model requests confirm the billing blocker is resolved. |
