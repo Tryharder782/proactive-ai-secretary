@@ -33,6 +33,8 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "Manually run the latest due local day; shares deduplication with the scheduler."
     )
     actual = main.create_app().openapi()
+    health = actual["paths"].pop("/healthz")["get"]
+    assert "security" not in health
     artifact = actual["paths"].pop("/api/v1/tasks/{task_id}/artifact")["get"]
     assert artifact["security"] == [{"HTTPBearer": []}]
     assert "text/markdown" in artifact["responses"]["200"]["content"]

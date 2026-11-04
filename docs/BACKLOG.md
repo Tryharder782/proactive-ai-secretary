@@ -34,7 +34,7 @@
 | B-12 | Auth: per-device bearer token, protect `/internal/*` | done | B-03 |
 | B-13 | Archivist scheduler (all users, local 03:00) | done | B-04, B-09 |
 | B-14 | Homework worker: artifact storage, failure status, fetch endpoint | done | B-06 |
-| B-15 | Backend Dockerfile + compose service + `/healthz` | todo | B-02 |
+| B-15 | Backend Dockerfile + compose service + `/healthz` | done | B-02 |
 | B-16 | Token-budget telemetry (usage logging + budget test) | todo | B-04 |
 | B-17 | Include tool declarations in total input-token budget | todo | B-05, B-16 |
 | B-18 | Handle provider Live tool-call cancellation notifications | todo | B-10 |
@@ -355,10 +355,17 @@ return 404, unfinished/failed jobs 409, missing files 503. No filesystem keys/pa
 Ruff passed; pytest: 210 passed, including 41 PostgreSQL tests. Local migration 005 applied.
 ADR-016 documents storage/retry semantics; abrupt-restart recovery and orphan cleanup remain B-21/B-22.
 
-### B-15 — Containerize backend · todo
-- [ ] `backend/Dockerfile` (python:3.12-slim, non-root), compose service `api` depending on `db` healthcheck
-- [ ] `GET /healthz` (DB ping)
-- [ ] Persist the configured artifact directory in a compose volume (B-14 Markdown must survive container recreation)
+### B-15 — Containerize backend · done
+- [x] `backend/Dockerfile` (python:3.12-slim, non-root), compose service `api` depending on `db` healthcheck
+- [x] `GET /healthz` (DB ping)
+- [x] Persist the configured artifact directory in a compose volume (B-14 Markdown must survive container recreation)
+
+Built and started the real image on Docker Desktop. API runs as UID/GID 10001, applies checksummed
+migrations before exec-ing uvicorn, waits for PostgreSQL readiness and binds host loopback port 8000.
+Whitelist build context excludes dotenv/keys, development environments/tests and runtime files.
+Named artifact volume is writable by the app user and survived forced API recreation; test probe removed.
+Public healthz performs a bounded SELECT 1, returns 200/503 without private diagnostics or Gemini calls.
+Ruff passed; pytest: 214 passed (41 PostgreSQL). Real compose reports healthy db/api; HTTP healthz is 200.
 
 ### B-16 — Token-budget telemetry · todo
 - [ ] Log `usage.total_input_tokens`, `total_cached_tokens`, `total_output_tokens` per Orchestrator turn
@@ -525,3 +532,4 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-12 | Added device/internal bearer auth, removed client identity, authenticated Live upgrades, owner-bound expiring voice sessions and tutor session checks/rotation. Configured ignored local credentials, updated Android source and ADR-014; recorded B-19/B-20 follow-ups. Ruff passed; pytest: 139 passed (16 PostgreSQL); local migration 003 applied. Android build awaits O-04/A-01. |
 | 2026-11-04 | Codex | B-13 | Added app-owned 03:00 scheduler (configurable Tokyo timezone), durable daily receipts and cross-process advisory locks, atomic consolidation, timeout/retry isolation and shutdown cleanup. Verified cutoff/DST behavior, concurrent profile edits and rollback; ADR-015/tzdata documented. Ruff passed; pytest: 169 passed (27 PostgreSQL); migration 004 applied locally. |
 | 2026-11-04 | Codex | B-14 | Added owner-checked routine job queue/claims, bounded isolated generation retries, atomic full Markdown storage, failure/cancellation states and logs, transactional publication and authenticated artifact download. Added ADR-016 and B-21/B-22 recovery/cleanup follow-ups. Ruff passed; pytest: 210 passed (41 PostgreSQL); migration 005 applied locally. |
+| 2026-11-05 | Codex | B-15 | Built/started non-root API Docker image with migration entrypoint, db health dependency, private persistent artifact volume and public bounded healthz. Verified healthy services, UID 10001, HTTP 200, no dotenv in image and volume persistence after recreation. Ruff passed; pytest: 214 passed (41 PostgreSQL). |
