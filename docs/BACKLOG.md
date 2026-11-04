@@ -32,7 +32,7 @@
 | B-10 | Live WS bridge rewrite (real Live API, server-side tool execution) | done | B-06, B-08 |
 | B-11 | Integration tests on real Postgres | done | B-09 |
 | B-12 | Auth: per-device bearer token, protect `/internal/*` | done | B-03 |
-| B-13 | Archivist scheduler (all users, local 03:00) | todo | B-04, B-09 |
+| B-13 | Archivist scheduler (all users, local 03:00) | done | B-04, B-09 |
 | B-14 | Homework worker: artifact storage, failure status, fetch endpoint | todo | B-06 |
 | B-15 | Backend Dockerfile + compose service + `/healthz` | todo | B-02 |
 | B-16 | Token-budget telemetry (usage logging + budget test) | todo | B-04 |
@@ -317,10 +317,21 @@ Ruff passed; pytest: 139 passed, including 16 real PostgreSQL tests. Local migra
 No real Gemini API calls in tests. OpenAPI regression permits only the intentional identity/security changes.
 Follow-ups discovered: expired registry cleanup (B-19) and concurrent tutor updates (B-20).
 
-### B-13 — Archivist scheduler · todo
-pg_cron is unavailable. Options: APScheduler inside the app, or an external cron calling `/internal/...`. Decide in `DECISIONS.md`.
-- [ ] Runs for **all** users at their local 03:00 (depends on P-02 for tz; default to one configured tz)
-- [ ] Idempotent; failures logged, don't block other users
+### B-13 — Archivist scheduler · done
+- [x] Runs for **all** users at their local 03:00 (depends on P-02 for tz; default to one configured tz)
+- [x] Idempotent; failures logged, don't block other users
+
+Application-owned asyncio polling scans database users after 03:00 in ARCHIVIST_TIMEZONE (Asia/Tokyo
+default until P-02); startup catches up today's run and each cycle is followed by a 60-second wait.
+Migration 004 adds durable per-user/day completion receipts. Per-user nonblocking advisory transaction
+locks coordinate API instances/manual calls; persona, selected logs and receipt commit together.
+No-activity receipts avoid model calls. A concurrent persona edit is preserved and retried.
+Each user's work has a configurable 120-second timeout; failures are sanitized in logs, remain retryable
+and do not abort processing of other users. Shutdown cancels/awaits the scheduler before closing the pool.
+Task windows follow local calendar 03:00 boundaries (DST tested); events after cutoff remain untouched.
+Documented startup catch-up, sequential processing, existing 100-event batch cap and provider billing limits.
+ADR-015 records the scheduler choice and tzdata dependency for Windows IANA support.
+Ruff passed; pytest: 169 passed, including 27 PostgreSQL tests; migration 004 applied locally.
 
 ### B-14 — Homework worker · todo
 Problems (`main.py:366-417`): no error handling (failure leaves task `delegated` forever); artifact URI is fake
@@ -483,3 +494,4 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-08 | After owner restored Prepay, all six real model probes passed: Interactions, WAV TTS, Live setup and 768-d embeddings. Raised diagnostic text budget to avoid incomplete probe replies; updated verified model statuses. Ruff passed; pytest: 76 passed / 1 xfailed. |
 | 2026-11-03 | Claude / Gemini 4 Argon (Antigravity) | F-00, F-01 | Imported Gemini monorepo, audited code, verified SDK `google-genai==2.34.0`, wrote backlog/ADRs, fixed boot blockers (`app.main` relative imports, `pg_cron` removal), added smoke + strict `xfail` contract tests and GitHub Actions CI. |
 | 2026-11-04 | Codex | B-12 | Added device/internal bearer auth, removed client identity, authenticated Live upgrades, owner-bound expiring voice sessions and tutor session checks/rotation. Configured ignored local credentials, updated Android source and ADR-014; recorded B-19/B-20 follow-ups. Ruff passed; pytest: 139 passed (16 PostgreSQL); local migration 003 applied. Android build awaits O-04/A-01. |
+| 2026-11-04 | Codex | B-13 | Added app-owned 03:00 scheduler (configurable Tokyo timezone), durable daily receipts and cross-process advisory locks, atomic consolidation, timeout/retry isolation and shutdown cleanup. Verified cutoff/DST behavior, concurrent profile edits and rollback; ADR-015/tzdata documented. Ruff passed; pytest: 169 passed (27 PostgreSQL); migration 004 applied locally. |

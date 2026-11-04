@@ -231,7 +231,8 @@ async def test_homework_worker_uses_fresh_interaction(state: AppState, monkeypat
 
 async def test_archivist_uses_persona_json_schema(state: AppState, persona: UserPersonaState) -> None:
     conn = state.db_pool.acquire.return_value.__aenter__.return_value
-    conn.fetchval.return_value = persona.model_dump_json()
+    conn.fetchval.side_effect = [True, False, persona.model_dump_json()]
+    conn.execute.return_value = "UPDATE 1"
     conn.fetch.side_effect = [[], [{"title": "Сети", "status": "completed"}]]
     state.genai_client = FakeLLMClient([completed("archive-1", persona.model_dump_json())])
     result = await run_nightly_archivist_consolidation(USER_ID, state=state)
@@ -243,7 +244,7 @@ async def test_archivist_uses_persona_json_schema(state: AppState, persona: User
         "schema": UserPersonaState.model_json_schema(),
     }
     assert result["status"] == "consolidated"
-    conn.execute.assert_awaited_once()
+    assert conn.execute.await_count == 2  # Persona and durable daily completion commit together.
 
 
 @pytest.mark.parametrize("audio", [None, wav_audio()])

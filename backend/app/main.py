@@ -13,7 +13,9 @@ Key Features Implemented:
 5. Bidirectional Low-Latency Voice WebSocket proxy for `gemini-3.8-live` + TTS generation via `gemini-3.8-flash-tts`.
 """
 
+import asyncio
 import logging
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import asyncpg
@@ -25,6 +27,7 @@ from app.api import internal, live, orchestrator, subagent
 from app.config import Settings
 from app.db.pool import init_connection
 from app.runtime import AppState
+from app.workers.scheduler import run_archivist_scheduler
 
 logger = logging.getLogger("proactive_ai_backend")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -34,8 +37,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 # 1. CONFIGURATION & LIFESPAN (Database Pool + GenAI Client)
 # =============================================================================
 
+
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     state = AppState()
     app.state.runtime = state
     try:
@@ -47,10 +51,20 @@ async def lifespan(app: FastAPI):
             "GEMINI_API_KEY обязателен и не должен быть пустым."
         ) from None
     logger.info("Initializing PostgreSQL pool and Google GenAI Client (Interactions API)...")
-    state.db_pool = await asyncpg.create_pool(dsn=state.settings.database_url, min_size=5, max_size=20, init=init_connection)
-    state.genai_client = genai.Client(api_key=state.settings.gemini_api_key.get_secret_value())
-    yield
-    await state.db_pool.close()
+    state.db_pool = await asyncpg.create_pool(
+        dsn=state.settings.database_url, min_size=5, max_size=20, init=init_connection
+    )
+    scheduler = None
+    try:
+        state.genai_client = genai.Client(api_key=state.settings.gemini_api_key.get_secret_value())
+        if state.settings.archivist_enabled:
+            scheduler = asyncio.create_task(run_archivist_scheduler(state), name="nightly-archivist")
+        yield
+    finally:
+        if scheduler is not None:
+            scheduler.cancel()
+            await asyncio.gather(scheduler, return_exceptions=True)
+        await state.db_pool.close()
 
 
 def create_app() -> FastAPI:

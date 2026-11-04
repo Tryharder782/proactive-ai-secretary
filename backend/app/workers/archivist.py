@@ -1,6 +1,9 @@
+import asyncio
 import json
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from app.prompts import (
     NIGHTLY_ARCHIVIST_SYSTEM_PROMPT,
@@ -14,35 +17,83 @@ from app.services.llm import create_interaction
 # =============================================================================
 
 
-async def run_nightly_archivist_consolidation(user_id: UUID, *, state: AppState) -> Dict[str, Any]:
+def latest_run_date(now: datetime, zone: ZoneInfo) -> date:
+    local = now.astimezone(zone)
+    return local.date() if local.hour >= 3 else local.date() - timedelta(days=1)
+
+
+def daily_window(run_date: date, zone: ZoneInfo) -> tuple[datetime, datetime]:
+    """Use local calendar boundaries so DST days can contain 23 or 25 hours."""
+    return (
+        datetime.combine(run_date - timedelta(days=1), time(3), zone).astimezone(timezone.utc),
+        datetime.combine(run_date, time(3), zone).astimezone(timezone.utc),
+    )
+
+
+async def run_nightly_archivist_consolidation(
+    user_id: UUID,
+    *,
+    state: AppState,
+    run_date: date | None = None,
+) -> Dict[str, Any]:
     """
     Nightly 03:00 AM cron job powered by the configured lightweight model.
-    Reads unconsolidated `episodic_logs` + `tasks_state_machine` stats from the last 24h,
+    Reads unconsolidated `episodic_logs` + task stats for the preceding local 03:00-to-03:00 window,
     updates Layer 1 `user_persona_state`, and marks logs as consolidated.
     """
-    async with state.db_pool.acquire() as conn:
+    zone = ZoneInfo(state.settings.archivist_timezone)
+    day = run_date or latest_run_date(datetime.now(timezone.utc), zone)
+    async with asyncio.timeout(state.settings.archivist_timeout_seconds):
+        return await _consolidate_day(user_id, state=state, run_date=day, zone=zone)
+
+
+async def _consolidate_day(user_id: UUID, *, state: AppState, run_date: date, zone: ZoneInfo) -> Dict[str, Any]:
+    start, cutoff = daily_window(run_date, zone)
+    async with state.db_pool.acquire() as conn, conn.transaction():
+        locked = await conn.fetchval(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended('nightly-archivist:' || $1::text, 0))",
+            str(user_id),
+        )
+        if not locked:
+            return {"status": "skipped_running"}
+        if await conn.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM archivist_runs WHERE user_id=$1 AND run_date=$2)", user_id, run_date
+        ):
+            return {"status": "skipped_already_processed"}
         persona_row = await conn.fetchval("SELECT persona_payload FROM user_persona_state WHERE user_id = $1", user_id)
+        if persona_row is None:
+            return {"status": "skipped_missing_user"}
         logs_rows = await conn.fetch(
             """
             SELECT id, event_type, raw_transcript, system_action_taken, created_at
             FROM episodic_logs
-            WHERE user_id = $1 AND consolidated_by_archivist = FALSE
-            ORDER BY created_at ASC
+            WHERE user_id = $1 AND consolidated_by_archivist = FALSE AND created_at < $2
+            ORDER BY created_at ASC, id ASC
             LIMIT 100
             """,
             user_id,
+            cutoff,
         )
         task_stats = await conn.fetch(
             """
             SELECT title, category, status, snooze_count, excuse_history
             FROM tasks_state_machine
-            WHERE user_id = $1 AND updated_at >= (NOW() - INTERVAL '24 hours')
+            WHERE user_id = $1 AND updated_at >= $2 AND updated_at < $3
             """,
             user_id,
+            start,
+            cutoff,
         )
 
         if not logs_rows and not task_stats:
-            return {"status": "skipped_no_activity"}
+            result = {"status": "skipped_no_activity"}
+            await conn.execute(
+                "INSERT INTO archivist_runs(user_id,run_date,result) VALUES($1,$2,$3::jsonb)",
+                user_id,
+                run_date,
+                json.dumps(result),
+            )
+            return result
 
         daily_digest = {
             "current_persona": json.loads(persona_row) if isinstance(persona_row, str) else persona_row,
@@ -74,25 +125,34 @@ async def run_nightly_archivist_consolidation(user_id: UUID, *, state: AppState)
 
         updated_persona = UserPersonaState.model_validate_json(interaction.output_text)
 
-        async with conn.transaction():
-            await conn.execute(
-                """
+        updated = await conn.execute(
+            """
                 UPDATE user_persona_state
                 SET persona_payload = $1::jsonb
-                WHERE user_id = $2
+                WHERE user_id = $2 AND persona_payload = $3::jsonb
                 """,
-                updated_persona.model_dump_json(),
-                user_id,
+            updated_persona.model_dump_json(),
+            user_id,
+            json.dumps(daily_digest["current_persona"], ensure_ascii=False),
+        )
+        if updated != "UPDATE 1":
+            return {"status": "skipped_persona_changed"}
+        log_ids = [r["id"] for r in logs_rows]
+        if log_ids:
+            await conn.execute(
+                "UPDATE episodic_logs SET consolidated_by_archivist = TRUE WHERE id = ANY($1::uuid[])",
+                log_ids,
             )
-            log_ids = [r["id"] for r in logs_rows]
-            if log_ids:
-                await conn.execute(
-                    "UPDATE episodic_logs SET consolidated_by_archivist = TRUE WHERE id = ANY($1::uuid[])",
-                    log_ids,
-                )
 
-        return {
+        result = {
             "status": "consolidated",
             "logs_processed": len(logs_rows),
             "new_resistance_level": updated_persona.current_resistance_level,
         }
+        await conn.execute(
+            "INSERT INTO archivist_runs(user_id,run_date,result) VALUES($1,$2,$3::jsonb)",
+            user_id,
+            run_date,
+            json.dumps(result),
+        )
+        return result

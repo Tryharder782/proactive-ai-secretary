@@ -17,7 +17,7 @@ from app.config import Settings
 from app.runtime import get_db, get_runtime
 
 
-def test_openapi_preserves_baseline_except_explicit_auth_contract_changes() -> None:
+def test_openapi_preserves_baseline_except_documented_contract_changes() -> None:
     baseline = json.loads((Path(__file__).parent / "fixtures" / "openapi_b03.json").read_text(encoding="utf-8"))
     # B-12 deliberately removes client identity and adds bearer security on each REST operation.
     for name in ("VoiceTurnRequest", "SubagentTurnRequest"):
@@ -29,6 +29,9 @@ def test_openapi_preserves_baseline_except_explicit_auth_contract_changes() -> N
     for path in baseline["paths"].values():
         for operation in path.values():
             operation["security"] = [{"HTTPBearer": []}]
+    baseline["paths"]["/internal/cron/nightly-archivist/{user_id}"]["post"]["description"] = (
+        "Manually run the latest due local day; shares deduplication with the scheduler."
+    )
     assert main.create_app().openapi() == baseline
 
 
@@ -44,12 +47,14 @@ async def test_two_apps_keep_independent_resources_and_dependencies(
             gemini_api_key="test-first",
             database_url="postgresql://first/db",
             internal_api_token="test-internal-token",
+            archivist_enabled=False,
         ),
         Settings(
             _env_file=None,
             gemini_api_key="test-second",
             database_url="postgresql://second/db",
             internal_api_token="test-internal-token",
+            archivist_enabled=False,
         ),
     ]
     pool_factory = AsyncMock(side_effect=pools)

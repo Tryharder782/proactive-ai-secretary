@@ -16,5 +16,5 @@ router = APIRouter(dependencies=[Depends(require_internal_token)])
 
 @router.post("/internal/cron/nightly-archivist/{user_id}")
 async def trigger_nightly_archivist(user_id: UUID, state: AppState = Depends(get_runtime)):
-    """Triggered by pg_cron / Celery Beat at 03:00 AM local time."""
+    """Manually run the latest due local day; shares deduplication with the scheduler."""
     return await run_nightly_archivist_consolidation(user_id, state=state)

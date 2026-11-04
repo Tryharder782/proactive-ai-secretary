@@ -133,8 +133,27 @@ Only the report flows back into the Orchestrator's world.
 
 ### 6.4 Nightly archivist (03:00)
 Reads unconsolidated `episodic_logs` + 24h task stats → Flash-Lite with JSON schema `UserPersonaState`
-→ overwrite Layer 1 → mark logs consolidated. Scheduler: not implemented yet (pg_cron is not in the
-`pgvector/pgvector` image) — see backlog.
+→ update Layer 1 → mark logs consolidated. B-13 runs an app-owned asyncio scheduler; no pg_cron or
+external cron is required. `ARCHIVIST_TIMEZONE` defaults to `Asia/Tokyo` for all users until P-02.
+Each cycle scans database users without a completion receipt for the current local date, only after
+03:00. It runs immediately at startup (catching up today's due run) and waits 60 seconds between cycles.
+Downtime spanning whole days does not replay each missed day; old unconsolidated logs remain eligible.
+
+Migration `004` stores one `archivist_runs` receipt per user/local date. A nonblocking, transaction-scoped
+PostgreSQL advisory lock serializes all dates for that user across API processes and manual calls.
+The persona, selected log flags and receipt commit atomically. No-activity runs also receive a receipt
+without calling Gemini. Failure/cancellation rolls back, releases the lock and leaves the date retryable;
+the next poll retries failed users while skipping completed ones. Errors log only their type, not provider text.
+`ARCHIVIST_TIMEOUT_SECONDS` (120 by default) bounds each user's work; users are processed sequentially.
+The scheduler is cancelled and awaited before the application closes its database pool.
+
+Data is cut off at the scheduled local 03:00, not delayed execution time. Task statistics span the
+previous local 03:00-to-03:00 window (23/25 hours on DST transitions); up to 100 oldest unconsolidated
+events before the cutoff are selected, preserving the existing batch cap. A concurrent persona edit is
+preserved by a conditional write; the day is retried from the new profile rather than overwriting it.
+The protected manual endpoint processes the latest due local date through the same lock/receipt path.
+`ARCHIVIST_ENABLED=false` disables automatic polling, retaining the manual endpoint. Exactly-once database
+completion does not guarantee exactly-once provider billing if a process dies after a model response.
 
 ### 6.5 Live WebSocket contract (B-10)
 

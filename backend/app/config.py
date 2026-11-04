@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -37,6 +38,18 @@ class Settings(BaseSettings):
     enable_reply_tts: bool = True
     device_tokens: dict[UUID, list[SecretStr]] = Field(default_factory=dict)
     internal_api_token: SecretStr = SecretStr("")
+    archivist_enabled: bool = True
+    archivist_timezone: str = "Asia/Tokyo"
+    archivist_timeout_seconds: float = Field(default=120, gt=0)
+
+    @field_validator("archivist_timezone")
+    @classmethod
+    def require_known_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("ARCHIVIST_TIMEZONE must be a valid IANA timezone") from exc
+        return value
 
     @model_validator(mode="after")
     def validate_auth_credentials(self) -> "Settings":
