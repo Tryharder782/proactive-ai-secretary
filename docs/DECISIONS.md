@@ -152,3 +152,12 @@
 - **Date:** 2026-11-05
 - **Status:** Accepted
 - **Decision:** Build from python:3.12-slim with runtime dependencies only, a whitelist Docker context and UID/GID 10001. Inject dotenv settings at runtime, override the database host to the compose db service and artifact root to /app/artifacts. Mount a named artifact volume, preserving pgdata and the existing host database port. Wait for PostgreSQL health, apply the existing locked/checksummed migration runner and exec uvicorn so shutdown signals reach the application. Healthz is a public bounded SELECT 1 readiness probe (200/503), with no model calls or private errors. Bind only host loopback port 8000; public TLS/deployment remains P-06. Verified real image startup, UID, absence of dotenv files from the image, HTTP readiness and artifact-volume persistence across forced API recreation. No new dependencies.
+
+
+---
+
+## ADR-018 — Measured Orchestrator budget and owner-approved current prompts (B-16)
+- **Date:** 2026-11-05
+- **Status:** Accepted by owner: "4435 норм. Оставляй как есть"
+- **Context:** A real synthetic ten-task probe returned 2404 input tokens without declarations and 4435 with all six declarations; an identical repeat also returned 4435 with 0 cached. The original 300-600 ceiling is not met by existing prompts, and char/4 materially underestimates provider usage.
+- **Decision:** Follow the owner's explicit instruction to keep current prompts/tools. Treat 300-600 as an optimization target rather than a beta release gate; update AGENTS.md and B-16 acceptance to an honest size-regression baseline. Do not silently claim prefix-cache savings or impose a new invented hard cap. Add per-logical-turn numeric-only usage aggregation at the gateway, including tool rounds and partial error paths; preserve unavailable/failed-request counters as unknown, not zero. Other worker/TTS/tutor calls are outside the Orchestrator meter. Bound synthetic fixture growth separately using clearly labeled character heuristics; retain a reproducible real probe for provider accounting. Multi-call turns can exceed one-request baseline. Full-tool/cache findings are recorded in B-17. No dependencies added.

@@ -1,0 +1,42 @@
+"""Numeric-only per-turn Interactions accounting; unavailable counters stay unknown."""
+
+import json
+import logging
+from types import TracebackType
+from typing import Any
+
+logger = logging.getLogger("proactive_ai_backend")
+COUNTERS = ("total_input_tokens", "total_cached_tokens", "total_output_tokens")
+
+
+class UsageMeter:
+    def __init__(self) -> None:
+        self.requests = 0
+        self.totals = dict.fromkeys(COUNTERS, 0)
+        self.unknown: set[str] = set()
+
+    def record(self, usage: Any) -> None:
+        self.requests += 1
+        for name in COUNTERS:
+            value = getattr(usage, name, None)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                self.totals[name] += value
+            else:
+                self.unknown.add(name)
+
+    def snapshot(self) -> dict[str, int | None]:
+        return {
+            "requests": self.requests,
+            **{key: None if key in self.unknown else value for key, value in self.totals.items()},
+        }
+
+    def __enter__(self) -> "UsageMeter":
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        logger.info(
+            "orchestrator_usage %s",
+            json.dumps({**self.snapshot(), "outcome": "error" if exc_type else "completed"}, separators=(",", ":")),
+        )

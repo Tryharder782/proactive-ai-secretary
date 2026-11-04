@@ -28,6 +28,7 @@ from app.services.embeddings import compute_embedding
 from app.services.llm import create_interaction, extract_function_calls, function_result
 from app.services.tools import ToolContext, dispatch
 from app.services.tts import synthesize_tts_kick
+from app.services.usage import UsageMeter
 
 router = APIRouter()
 logger = logging.getLogger("proactive_ai_backend")
@@ -70,126 +71,130 @@ async def handle_orchestrator_voice_turn(
     # Dynamic thinking_level selection: "low" for fast command routing, "high" for complex schedule conflicts
     thinking_level = "high" if req.force_deep_planning else "low"
 
-    interaction = await create_interaction(
-        state.genai_client,
-        model=state.settings.model_orchestrator,
-        system_instruction=system_prompt,
-        input=turn_input,
-        previous_interaction_id=req.previous_interaction_id,
-        tools=ORCHESTRATOR_TOOL_DECLARATIONS,
-        generation_config={"thinking_level": thinking_level, "temperature": 0.3},
-    )
-
-    executed_actions: List[Dict[str, Any]] = []
-    alarm_directive: Optional[AndroidAlarmDirective] = None
-    subagent_session: Optional[ActiveSubagentSession] = None
-    tool_outputs_for_model: List[Dict[str, Any]] = []
-    handled_call_ids: set[str] = set()
-
-    ctx = ToolContext(user_id, persona, repo, state)
-    rounds = 0
-    limit_reached = False
-
-    # Process function calls emitted by `gemini-3.8-flash`
-    while calls := [call for call in extract_function_calls(interaction) if call.id not in handled_call_ids]:
-        if rounds >= state.settings.max_tool_rounds:
-            limit_reached = True
-            # Reject pending commands and close this tool exchange without executing more actions.
-            interaction = await create_interaction(
-                state.genai_client,
-                model=state.settings.model_orchestrator,
-                previous_interaction_id=interaction.id,
-                input=[
-                    function_result(
-                        call, {"error": "tool_round_limit", "message": "Лимит команд исчерпан."}, is_error=True
-                    )
-                    for call in calls
-                ],
-                tools=[],
-                generation_config={"thinking_level": "low", "temperature": 0.3},
-            )
-            break
-        rounds += 1
-        tool_outputs_for_model = []
-
-        for call in calls:
-            if call.id in handled_call_ids:
-                continue
-            outcome = await dispatch(call.name, call.arguments, ctx)
-            tool_outputs_for_model.append(function_result(call, outcome.payload, is_error=outcome.is_error))
-            handled_call_ids.add(call.id)
-            if outcome.is_error:
-                continue
-            if outcome.action is not None:
-                executed_actions.append(outcome.action)
-            if outcome.alarm_directive is not None:
-                alarm_directive = outcome.alarm_directive
-            if outcome.subagent_session is not None:
-                subagent_session = outcome.subagent_session
-            for job in outcome.background_jobs:
-                background_tasks.add_task(job.function, *job.args, **job.kwargs)
-
-        # Return tool outputs to the SAME server-side interaction via `previous_interaction_id`
+    with UsageMeter() as usage_meter:
         interaction = await create_interaction(
             state.genai_client,
+            usage_meter=usage_meter,
             model=state.settings.model_orchestrator,
-            previous_interaction_id=interaction.id,
-            input=tool_outputs_for_model,
+            system_instruction=system_prompt,
+            input=turn_input,
+            previous_interaction_id=req.previous_interaction_id,
             tools=ORCHESTRATOR_TOOL_DECLARATIONS,
-            generation_config={"thinking_level": "low", "temperature": 0.3},
+            generation_config={"thinking_level": thinking_level, "temperature": 0.3},
         )
 
-    spoken_reply = (
-        "Достигнут лимит команд за один запрос. Уже выполненные действия сохранены; остальные не выполнены. Уточните следующую команду."
-        if limit_reached
-        else interaction.output_text or "Принято."
-    )
+        executed_actions: List[Dict[str, Any]] = []
+        alarm_directive: Optional[AndroidAlarmDirective] = None
+        subagent_session: Optional[ActiveSubagentSession] = None
+        tool_outputs_for_model: List[Dict[str, Any]] = []
+        handled_call_ids: set[str] = set()
 
-    await repo.record_interaction(user_id, interaction.id)
+        ctx = ToolContext(user_id, persona, repo, state)
+        rounds = 0
+        limit_reached = False
 
-    # Asynchronously log episodic event + vector embedding to Layer 3 Cold Archive
-    async def _log_to_cold_archive() -> None:
-        try:
-            emb = await compute_embedding(f"{req.voice_transcript} -> {spoken_reply}", state=state)
-            await repo.append_episodic_log(
-                user_id=user_id,
-                event_type="task_snoozed"
-                if any(a["tool"] == "reschedule_task" for a in executed_actions)
-                else "voice_command",
-                raw_transcript=req.voice_transcript,
-                system_action={"spoken_reply": spoken_reply, "actions": executed_actions},
-                embedding=emb,
+        # Process function calls emitted by `gemini-3.8-flash`
+        while calls := [call for call in extract_function_calls(interaction) if call.id not in handled_call_ids]:
+            if rounds >= state.settings.max_tool_rounds:
+                limit_reached = True
+                # Reject pending commands and close this tool exchange without executing more actions.
+                interaction = await create_interaction(
+                    state.genai_client,
+                    usage_meter=usage_meter,
+                    model=state.settings.model_orchestrator,
+                    previous_interaction_id=interaction.id,
+                    input=[
+                        function_result(
+                            call, {"error": "tool_round_limit", "message": "Лимит команд исчерпан."}, is_error=True
+                        )
+                        for call in calls
+                    ],
+                    tools=[],
+                    generation_config={"thinking_level": "low", "temperature": 0.3},
+                )
+                break
+            rounds += 1
+            tool_outputs_for_model = []
+
+            for call in calls:
+                if call.id in handled_call_ids:
+                    continue
+                outcome = await dispatch(call.name, call.arguments, ctx)
+                tool_outputs_for_model.append(function_result(call, outcome.payload, is_error=outcome.is_error))
+                handled_call_ids.add(call.id)
+                if outcome.is_error:
+                    continue
+                if outcome.action is not None:
+                    executed_actions.append(outcome.action)
+                if outcome.alarm_directive is not None:
+                    alarm_directive = outcome.alarm_directive
+                if outcome.subagent_session is not None:
+                    subagent_session = outcome.subagent_session
+                for job in outcome.background_jobs:
+                    background_tasks.add_task(job.function, *job.args, **job.kwargs)
+
+            # Return tool outputs to the SAME server-side interaction via `previous_interaction_id`
+            interaction = await create_interaction(
+                state.genai_client,
+                usage_meter=usage_meter,
+                model=state.settings.model_orchestrator,
+                previous_interaction_id=interaction.id,
+                input=tool_outputs_for_model,
+                tools=ORCHESTRATOR_TOOL_DECLARATIONS,
+                generation_config={"thinking_level": "low", "temperature": 0.3},
             )
-        except Exception:
-            logger.warning("Cold archive logging failed for voice turn")
 
-    reply_tts_b64: Optional[str] = None
-    if state.settings.enable_reply_tts:
-        archive_task = asyncio.create_task(_log_to_cold_archive())
-        try:
-            reply_tts_b64 = await synthesize_tts_kick(
-                text=spoken_reply,
-                state=state,
-                style_hint=persona.identity_summary.communication_style,
-            )
-        except BaseException:
-            archive_task.cancel()
-            await asyncio.gather(archive_task, return_exceptions=True)
-            raise
+        spoken_reply = (
+            "Достигнут лимит команд за один запрос. Уже выполненные действия сохранены; остальные не выполнены. Уточните следующую команду."
+            if limit_reached
+            else interaction.output_text or "Принято."
+        )
 
-        async def _finish_archive_logging() -> None:
-            await archive_task
+        await repo.record_interaction(user_id, interaction.id)
 
-        # Slow logging may continue after the reply, but its task remains owned and awaited.
-        background_tasks.add_task(_finish_archive_logging)
-    else:
-        background_tasks.add_task(_log_to_cold_archive)
+        # Asynchronously log episodic event + vector embedding to Layer 3 Cold Archive
+        async def _log_to_cold_archive() -> None:
+            try:
+                emb = await compute_embedding(f"{req.voice_transcript} -> {spoken_reply}", state=state)
+                await repo.append_episodic_log(
+                    user_id=user_id,
+                    event_type="task_snoozed"
+                    if any(a["tool"] == "reschedule_task" for a in executed_actions)
+                    else "voice_command",
+                    raw_transcript=req.voice_transcript,
+                    system_action={"spoken_reply": spoken_reply, "actions": executed_actions},
+                    embedding=emb,
+                )
+            except Exception:
+                logger.warning("Cold archive logging failed for voice turn")
 
-    return VoiceTurnResponse(
-        interaction_id=interaction.id,
-        spoken_reply=spoken_reply,
-        tts_audio_base64=reply_tts_b64,
-        executed_actions=executed_actions,
-        alarm_directive=alarm_directive,
-        subagent_session=subagent_session,
-    )
+        reply_tts_b64: Optional[str] = None
+        if state.settings.enable_reply_tts:
+            archive_task = asyncio.create_task(_log_to_cold_archive())
+            try:
+                reply_tts_b64 = await synthesize_tts_kick(
+                    text=spoken_reply,
+                    state=state,
+                    style_hint=persona.identity_summary.communication_style,
+                )
+            except BaseException:
+                archive_task.cancel()
+                await asyncio.gather(archive_task, return_exceptions=True)
+                raise
+
+            async def _finish_archive_logging() -> None:
+                await archive_task
+
+            # Slow logging may continue after the reply, but its task remains owned and awaited.
+            background_tasks.add_task(_finish_archive_logging)
+        else:
+            background_tasks.add_task(_log_to_cold_archive)
+
+        return VoiceTurnResponse(
+            interaction_id=interaction.id,
+            spoken_reply=spoken_reply,
+            tts_audio_base64=reply_tts_b64,
+            executed_actions=executed_actions,
+            alarm_directive=alarm_directive,
+            subagent_session=subagent_session,
+        )

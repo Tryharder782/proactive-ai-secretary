@@ -35,7 +35,7 @@
 | B-13 | Archivist scheduler (all users, local 03:00) | done | B-04, B-09 |
 | B-14 | Homework worker: artifact storage, failure status, fetch endpoint | done | B-06 |
 | B-15 | Backend Dockerfile + compose service + `/healthz` | done | B-02 |
-| B-16 | Token-budget telemetry (usage logging + budget test) | todo | B-04 |
+| B-16 | Token-budget telemetry (usage logging + budget test) | done | B-04 |
 | B-17 | Include tool declarations in total input-token budget | todo | B-05, B-16 |
 | B-18 | Handle provider Live tool-call cancellation notifications | todo | B-10 |
 | B-19 | Purge expired orchestrator session ownership records | todo | B-12, B-13 |
@@ -367,9 +367,18 @@ Named artifact volume is writable by the app user and survived forced API recrea
 Public healthz performs a bounded SELECT 1, returns 200/503 without private diagnostics or Gemini calls.
 Ruff passed; pytest: 214 passed (41 PostgreSQL). Real compose reports healthy db/api; HTTP healthz is 200.
 
-### B-16 — Token-budget telemetry · todo
-- [ ] Log `usage.total_input_tokens`, `total_cached_tokens`, `total_output_tokens` per Orchestrator turn
-- [ ] Test that a built orchestrator prompt (persona + 10-task slice) stays under a conservative char/token estimate
+### B-16 — Token-budget telemetry · done
+- [x] Log `usage.total_input_tokens`, `total_cached_tokens`, `total_output_tokens` per Orchestrator turn
+- [x] Test a built prompt (persona + 10 tasks) against an explicit size regression baseline
+
+Owner decision 2026-11-05: accepts the measured 4435-token request and asks to keep current prompts/tools.
+The former 300–600 ceiling is an optimization target, not a beta blocker; AGENTS.md reflects this override.
+UsageMeter sums all Orchestrator gateway calls in a logical REST turn and logs numeric-only totals on
+success/error/cancellation. Missing/failed-call usage stays null, not zero. TTS/subagents remain separate.
+The synthetic 10-task fixture has bounded prompt/full serialized-size regression guards; char/4 is a
+heuristic, not a tokenizer or a cost guarantee. check_token_budget prints the report; optional --probe
+makes three short fresh-session requests without executing tools. Full measured accounting is B-17.
+Ruff passed; pytest: 219 passed (41 PostgreSQL), including aggregate/unknown/error-path telemetry tests.
 
 ### B-17 — Full input budget including tool declarations · todo
 Discovered in B-05: declarations alone contain 7056 characters after compaction. B-16's proposed
@@ -533,3 +542,4 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-13 | Added app-owned 03:00 scheduler (configurable Tokyo timezone), durable daily receipts and cross-process advisory locks, atomic consolidation, timeout/retry isolation and shutdown cleanup. Verified cutoff/DST behavior, concurrent profile edits and rollback; ADR-015/tzdata documented. Ruff passed; pytest: 169 passed (27 PostgreSQL); migration 004 applied locally. |
 | 2026-11-04 | Codex | B-14 | Added owner-checked routine job queue/claims, bounded isolated generation retries, atomic full Markdown storage, failure/cancellation states and logs, transactional publication and authenticated artifact download. Added ADR-016 and B-21/B-22 recovery/cleanup follow-ups. Ruff passed; pytest: 210 passed (41 PostgreSQL); migration 005 applied locally. |
 | 2026-11-05 | Codex | B-15 | Built/started non-root API Docker image with migration entrypoint, db health dependency, private persistent artifact volume and public bounded healthz. Verified healthy services, UID 10001, HTTP 200, no dotenv in image and volume persistence after recreation. Ruff passed; pytest: 214 passed (41 PostgreSQL). |
+| 2026-11-05 | Codex | B-16 | Added per-turn numeric usage aggregation across tool rounds and unknown/error-path handling; synthetic prompt/full-size guards and reproducible real budget probe. Owner explicitly accepts 4435 input/request and keeps prompts/tools; updated AGENTS.md/ADR-018. Ruff passed; pytest: 219 passed (41 PostgreSQL). |

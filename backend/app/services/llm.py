@@ -7,6 +7,8 @@ from typing import Any, Protocol
 from google import genai
 from google.genai import types
 
+from app.services.usage import UsageMeter
+
 
 def connect_live(
     client: genai.Client, *, model: str, config: types.LiveConnectConfig
@@ -30,9 +32,17 @@ class Interaction(Protocol):
     output_audio: Any
 
 
-async def create_interaction(client: genai.Client, **kwargs: Any) -> Interaction:
+async def create_interaction(client: genai.Client, *, usage_meter: UsageMeter | None = None, **kwargs: Any) -> Interaction:
     """Forward verified Interactions arguments without constructing SDK config objects."""
-    return await client.aio.interactions.create(**kwargs)
+    try:
+        interaction = await client.aio.interactions.create(**kwargs)
+    except BaseException:
+        if usage_meter is not None:
+            usage_meter.record(None)
+        raise
+    if usage_meter is not None:
+        usage_meter.record(getattr(interaction, "usage", None))
+    return interaction
 
 
 def extract_function_calls(interaction: Interaction) -> list[FunctionCall]:

@@ -22,7 +22,10 @@
 1. **No chat-history bloat.** Clients never send `messages=[...]`. State lives in PostgreSQL
    (Layer 1 `user_persona_state`, Layer 2 `tasks_state_machine`, Layer 3 `episodic_logs`) plus short-lived
    server-side Interactions sessions via `previous_interaction_id`.
-2. **Token budget: 300–600 input tokens per Orchestrator turn.**
+2. **Token budget: measure actual input/cached/output usage per Orchestrator turn.**
+   - Owner decision (2026-11-05): keep current prompts/tools; 300–600 is an optimization target,
+     not a beta release gate. Verified 10-task baseline: 4435 input tokens/request, 0 cached on repeat.
+     Multi-round turns may cost more; do not silently treat caching or character estimates as measured savings.
    - `system_instruction` = static header + `UserPersonaState.to_compact_prompt_block()` — byte-deterministic,
      NO timestamps / UUIDs / task lists (implicit prefix caching).
    - Dynamic state (`now`, `<ACTIVE_TASKS_36H>` from SQL `get_active_tasks_slice()`) goes into `input` only.

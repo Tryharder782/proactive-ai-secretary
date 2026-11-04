@@ -33,6 +33,13 @@ From `CreateModelInteraction`:
 
 Extra call options: `timeout`, `automatic_continuation` (default `True`), `extra_body`, `extra_headers`.
 
+B-16/B-17 recheck (2026-11-05, installed 2.34.0): `GenerationConfig.tool_choice` accepts
+`auto`, `any`, `none`, `validated` or ToolChoiceConfig. `tool_choice="none"` was accepted by the real
+API with all six declarations, allowing a side-effect-free usage probe. `usage` and its individual
+`total_input_tokens`, `total_cached_tokens`, `total_output_tokens` counters are optional; preserve missing
+values as unknown rather than zero. `initial_input_tokens` is also available but does not include all
+declaration overhead in the observed full-tool probe; use `total_input_tokens` for total accounting.
+
 ## 2. `generation_config` ✅
 
 ```python
