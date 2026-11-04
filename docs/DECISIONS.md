@@ -161,3 +161,11 @@
 - **Status:** Accepted by owner: "4435 норм. Оставляй как есть"
 - **Context:** A real synthetic ten-task probe returned 2404 input tokens without declarations and 4435 with all six declarations; an identical repeat also returned 4435 with 0 cached. The original 300-600 ceiling is not met by existing prompts, and char/4 materially underestimates provider usage.
 - **Decision:** Follow the owner's explicit instruction to keep current prompts/tools. Treat 300-600 as an optimization target rather than a beta release gate; update AGENTS.md and B-16 acceptance to an honest size-regression baseline. Do not silently claim prefix-cache savings or impose a new invented hard cap. Add per-logical-turn numeric-only usage aggregation at the gateway, including tool rounds and partial error paths; preserve unavailable/failed-request counters as unknown, not zero. Other worker/TTS/tutor calls are outside the Orchestrator meter. Bound synthetic fixture growth separately using clearly labeled character heuristics; retain a reproducible real probe for provider accounting. Multi-call turns can exceed one-request baseline. Full-tool/cache findings are recorded in B-17. No dependencies added.
+
+
+---
+
+## ADR-019 — Full declaration accounting and observed cache behavior (B-17)
+- **Date:** 2026-11-05
+- **Status:** Accepted; owner keeps current prompts/tools per ADR-018
+- **Decision:** Include all six declarations in size reports and real request comparisons. Record the measured ten-task prompt-only/full/repeat inputs as 2404/4435/4435 and cached counts as 0/0/0. The 2031-token declaration overhead is part of total_input_tokens; initial_input_tokens=2402 does not account for it in this sample. Character/4 underestimates actual usage and is only a size guard. Keep static prefix structure but claim caching only when provider counters demonstrate it. The owner-approved current baseline supersedes enforcing 300-600 as a beta ceiling; the optimization target concerns the complete request, including any cached declarations. No tool/router/prompt changes and no extra dependencies. TOKEN_BUDGET.md preserves the fixture, measured limits and reproduction command; logical multi-call turns are aggregated separately from this single-request baseline.

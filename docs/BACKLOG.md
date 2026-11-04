@@ -36,7 +36,7 @@
 | B-14 | Homework worker: artifact storage, failure status, fetch endpoint | done | B-06 |
 | B-15 | Backend Dockerfile + compose service + `/healthz` | done | B-02 |
 | B-16 | Token-budget telemetry (usage logging + budget test) | done | B-04 |
-| B-17 | Include tool declarations in total input-token budget | todo | B-05, B-16 |
+| B-17 | Include tool declarations in total input-token budget | done | B-05, B-16 |
 | B-18 | Handle provider Live tool-call cancellation notifications | todo | B-10 |
 | B-19 | Purge expired orchestrator session ownership records | todo | B-12, B-13 |
 | B-20 | Handle concurrent study turns and state changes | todo | B-12 |
@@ -380,13 +380,21 @@ heuristic, not a tokenizer or a cost guarantee. check_token_budget prints the re
 makes three short fresh-session requests without executing tools. Full measured accounting is B-17.
 Ruff passed; pytest: 219 passed (41 PostgreSQL), including aggregate/unknown/error-path telemetry tests.
 
-### B-17 — Full input budget including tool declarations · todo
+### B-17 — Full input budget including tool declarations · done
 Discovered in B-05: declarations alone contain 7056 characters after compaction. B-16's proposed
 prompt-only test omits these schemas, so it cannot establish the 300–600 total input-token invariant.
 Character counts are not a verified tokenizer measurement; confirm actual accounting before changing the design.
-- [ ] Include tool declarations alongside system/input text in budget measurements and regression checks
-- [ ] Compare total/cached input usage for real calls once credentials are available (O-03)
-- [ ] Document whether the 300–600 ceiling includes cached declarations; record any required budget or routing decision in `DECISIONS.md`
+- [x] Include tool declarations alongside system/input text in budget measurements and regression checks
+- [x] Compare total/cached input usage for real calls once credentials are available (O-03)
+- [x] Document whether the 300–600 ceiling includes cached declarations; record any required budget or routing decision in `DECISIONS.md`
+
+TOKEN_BUDGET.md records real prompt-only/full/repeat comparisons: 2404/4435/4435 input tokens and
+0 cached in all three. Declaration overhead in this sample is 2031 tokens; initial_input_tokens=2402
+omits that overhead and must not replace total_input_tokens. Character/4 underestimates real tokens.
+Owner explicitly retains current prompts/tools and accepts the baseline (ADR-018/019); 300–600 is an
+optimization target covering the full request, not a beta gate or a count with cached declarations excluded.
+The reproducible probe and full serialized-size regression guards are tested with fakes; no extra real
+calls were made after the three recorded diagnostics. Ruff/pytest remain green (219 passed, 41 PostgreSQL).
 
 ### B-18 — Provider Live tool-call cancellation · todo
 Discovered while introspecting Live for B-10: the SDK exposes `tool_call_cancellation` notifications.
@@ -543,3 +551,4 @@ annotation parameters may differ.
 | 2026-11-04 | Codex | B-14 | Added owner-checked routine job queue/claims, bounded isolated generation retries, atomic full Markdown storage, failure/cancellation states and logs, transactional publication and authenticated artifact download. Added ADR-016 and B-21/B-22 recovery/cleanup follow-ups. Ruff passed; pytest: 210 passed (41 PostgreSQL); migration 005 applied locally. |
 | 2026-11-05 | Codex | B-15 | Built/started non-root API Docker image with migration entrypoint, db health dependency, private persistent artifact volume and public bounded healthz. Verified healthy services, UID 10001, HTTP 200, no dotenv in image and volume persistence after recreation. Ruff passed; pytest: 214 passed (41 PostgreSQL). |
 | 2026-11-05 | Codex | B-16 | Added per-turn numeric usage aggregation across tool rounds and unknown/error-path handling; synthetic prompt/full-size guards and reproducible real budget probe. Owner explicitly accepts 4435 input/request and keeps prompts/tools; updated AGENTS.md/ADR-018. Ruff passed; pytest: 219 passed (41 PostgreSQL). |
+| 2026-11-05 | Codex | B-17 | Recorded full-tool/prompt-only/repeat API comparison (4435/2404/4435 input; cached 0), declaration overhead and char-estimate limitations in TOKEN_BUDGET.md/ADR-019. Owner retains current prompts/tools; full request remains the optimization target. Existing tested diagnostic and size guards cover all declarations; 219 tests remain green. |

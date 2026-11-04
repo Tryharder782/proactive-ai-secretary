@@ -87,6 +87,12 @@ input (dynamic):
 Tutor: `SUBAGENT_TUTOR_STATIC_HEADER` → `<CACHED_STUDY_MATERIAL>` → `<USER_LEARNING_PROFILE>` → `<SESSION_CONFIG>`.
 Persona changes at most once a day (03:00) + on resistance bumps, so the prefix stays hot during the day.
 
+B-17 measurement qualifies that caching expectation: the ten-task Orchestrator baseline consumed
+4435 input tokens including all six declarations, with 0 cached on the identical repeat. The owner
+approved retaining these prompts/tools; 300–600 is an optimization target, not a beta gate (ADR-018).
+Never assume cached savings or omit declaration overhead. Per-turn usage aggregation and the exact
+probe/size-regression baseline are documented in [TOKEN_BUDGET.md](TOKEN_BUDGET.md).
+
 ## 5. Orchestrator tools
 
 | Tool | Effect |
