@@ -1,10 +1,12 @@
+import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
 }
 
-val deviceProperties = java.util.Properties().apply {
+val deviceProperties = Properties().apply {
     val source = rootProject.file("local.properties")
     if (source.exists()) source.inputStream().use { load(it) }
 }
@@ -14,6 +16,7 @@ require(deviceApiToken.matches(Regex("[A-Za-z0-9_-]*"))) { "DEVICE_API_TOKEN mus
 android {
     namespace = "ai.lifemanager.escalator"
     compileSdk = 37
+    buildToolsVersion = libs.versions.android.build.tools.get()
 
     defaultConfig {
         applicationId = "ai.lifemanager.escalator"
@@ -35,13 +38,20 @@ android {
     }
 }
 
+kotlin {
+    jvmToolchain(21)
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_21)
+    }
+}
+
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.05.00")
-    implementation(composeBom)
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.activity:activity-compose:1.10.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("androidx.appfunctions:appfunctions:1.0.0-alpha01")
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.material3)
+    implementation(libs.activity.compose)
+    implementation(libs.coroutines.android)
+    implementation(libs.okhttp)
+    implementation(libs.appfunctions)
+    implementation(libs.appfunctions.service)
 }

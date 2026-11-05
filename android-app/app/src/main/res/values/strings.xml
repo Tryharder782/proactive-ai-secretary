@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ассистент-секретарь</string>
+    <string name="assistant_service_name">Ассистент</string>
+</resources>

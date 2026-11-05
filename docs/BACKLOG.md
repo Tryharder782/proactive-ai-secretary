@@ -44,7 +44,7 @@
 | B-22 | Collect unreferenced homework files | done | B-14 |
 | B-23 | Validate study start success and completion reports | done | B-20 |
 | **Phase 3 — Android builds** ||||
-| A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | todo | O-04 |
+| A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | done | O-04 |
 | A-02 | Manifest ↔ code consistency | todo | A-01 |
 | A-03 | Split Kotlin files, one class per file | todo | A-02 |
 | A-04 | `BuildConfig` for backend URLs / token; debug network config | todo | A-01 |
@@ -520,16 +520,28 @@ ADR-025 documents the design; no migration, dependency or prompt/tool changes. R
 ## Phase 3 — Android builds
 
 
-> The Android code was never compiled. Expect many compile errors; fix them inside these tickets.
+> A-01 produced the first debug APK. Component wiring and runtime correctness remain in the following tickets.
 
-### A-01 — Gradle bootstrap · todo
+### A-01 — Gradle bootstrap · done
 Missing: Gradle wrapper (`gradlew`, `gradle/wrapper/*`), `gradle.properties` (`android.useAndroidX=true` is mandatory),
 `res/values` (strings, theme), launcher icon. AGP `8.9.0` likely doesn't support `compileSdk = 37` — use the AGP version that does.
 Kotlin `jvmToolchain`/`jvmTarget` not set (Java 21 vs Kotlin default mismatch). Manifest `package=` attribute (line 9) conflicts with `namespace`.
 Theme `@style/Theme.Material3.Dark.NoActionBar` (line 43) needs the Material Components library — use a platform theme + Compose `MaterialTheme`.
-- [ ] Open `android-app/` in Android Studio once to generate the wrapper, or `gradle wrapper`; commit wrapper files
-- [ ] `.\gradlew.bat assembleDebug` succeeds (temporarily stub missing classes from A-02 if needed)
-- [ ] Versions recorded in `gradle/libs.versions.toml` (version catalog)
+- [x] Open `android-app/` in Android Studio once to generate the wrapper, or `gradle wrapper`; commit wrapper files
+- [x] `.\gradlew.bat assembleDebug` succeeds (temporarily stub missing classes from A-02 if needed)
+- [x] Versions recorded in `gradle/libs.versions.toml` (version catalog)
+
+Added the Gradle 9.4.1 wrapper with distribution SHA-256 and a verified official wrapper JAR,
+AGP 9.2.1 / built-in Kotlin 2.2.10 / matching Compose plugin, JVM 21, AndroidX properties and
+Build Tools 37.0.0. Centralized dependency versions, added Russian app/service labels, a platform
+theme and vector icon, and removed the manifest package attribute. Kept local SDK/token properties ignored.
+
+The first build also required the real alpha01 AppFunctions service-side annotation artifact and
+plain provider class with @AppFunction(isEnabled=true), plus OkHttp 4 extension/property syntax.
+These are compilation prerequisites; KSP/discovery and current AppFunctions migration remain A-11.
+No fake SDK classes or source exclusions were added. Manifest component wiring remains A-02.
+Verified assembleDebug, refreshed wrapper launch, APK v2 signature and package/SDK 37/Russian label.
+ADR-026 records the toolchain/dependency choices. Ruff passed; 381 backend tests passed (117 PostgreSQL).
 
 ### A-02 — Manifest ↔ code · todo
 - [ ] `.LifeManagerApp` (manifest line 39) does not exist → create `Application` class or remove attribute
@@ -537,6 +549,10 @@ Theme `@style/Theme.Material3.Dark.NoActionBar` (line 43) needs the Material Com
 - [ ] Manifest registers `.mcp.ProactiveMcpAppFunctionService` (line 86) but the class is in package `...voice` → move class to `mcp/`
 - [ ] `res/xml/voice_interaction_service.xml`: `recognitionService` must point to a `RecognitionService` (not the VoiceInteractionService) — implement a stub or follow current Android docs; add `settingsActivity` if required
 - [ ] Remove the commented duplicate XML block at the end of the manifest
+
+A-01 confirmed that the alpha01 provider is a plain annotated class, not an Android Service.
+Align the explicit manifest declaration with the library's real service/provider model; moving the
+provider alone must not register a plain class as a Service. Generated metadata/discovery remain A-11.
 
 ### A-03 — File structure · todo
 Split the two mega-files into one class per file: `live/GeminiLiveAudioClient.kt`, `net/BackendOrchestratorRestClient.kt`,
@@ -555,8 +571,8 @@ B-12 already enables BuildConfig and reads the development device token from loc
 Keep that credential wiring while adding build-specific URLs and the eventual provisioning/storage design.
 
 ### A-05 — Networking layer · todo
-`BackendOrchestratorRestClient` (`PowerButtonAndMcpService.kt:461-472`) uses OkHttp 3 Java APIs
-(`RequestBody.create(MediaType.parse())`, `resp.body()`) that don't compile against OkHttp 4 in Kotlin.
+`BackendOrchestratorRestClient` originally used OkHttp 3 Java APIs
+(`RequestBody.create(MediaType.parse())`, `resp.body()`). A-01 fixed the syntax required for compilation.
 Coroutines calling it (`EscalationEngineAndFullScreenLock.kt:400-413`) have no error handling → crash on network failure.
 - [ ] OkHttp 4 idioms (`toRequestBody`, `toMediaType`, `body?.string()`), HTTP error → typed result
 - [ ] DTOs (kotlinx.serialization) mirroring backend contracts (`VoiceTurnResponse`, `AndroidAlarmDirective`, `SubagentTurn*`)
@@ -595,9 +611,10 @@ The lock screen shows the tutor's opening question but there is no way to answer
 - [ ] Voice/text answer → `POST /api/v1/subagent/study-turn`; timer; finish → report → `releaseLockAndFinish()`
 
 ### A-11 — AppFunctions · todo
-`ProactiveMcpAppFunctionService` extends `AppFunctionService` and uses `@AppFunction(isEnabledByDefault=..., description=...)`
-with `androidx.appfunctions:appfunctions:1.0.0-alpha01` and no KSP compiler. The real Jetpack API is code-generated and its
-annotation parameters may differ.
+The original `ProactiveMcpAppFunctionService` extended a nonexistent `AppFunctionService` and used
+unsupported annotation arguments. A-01 retained alpha01 and made the plain provider compile with
+`appfunctions-service` / `@AppFunction(isEnabled=true)` after inspecting the published sources.
+KSP is still absent; the real Jetpack API/discovery must be checked against current releases.
 - [ ] Check current `androidx.appfunctions` docs/version, add `appfunctions-service` + KSP compiler as required
 - [ ] Functions compile and are discoverable (verify with `adb shell cmd app_function list-app-functions` or current equivalent)
 
@@ -649,3 +666,4 @@ annotation parameters may differ.
 | 2026-11-05 | Codex | B-22 | Added independent grace-based artifact collection with row-locked reference/live-lease checks, file identity rechecks and cancellation-drained unlink. Preserved all checkpoints, legacy ready files and active writes; tested publication/deletion races, late cancelled writes, concurrent collectors, contention, links and lifecycle. ADR-024 documented. Ruff passed; pytest: 296 passed (87 PostgreSQL). Rebuilt/restarted API; healthz returned 200 with cleanup enabled. |
 | 2026-11-05 | Codex | B-23 | Authorized pending/snoozed exam starts before model access, serialized and version-fenced publication, reused the transaction connection for materials and required commit before success. Added strict complete mastery reports and rejected invalid/incomplete tutor replies without invented scores or session advancement. Verified concurrent changes, single-connection operation, retries and deferred commit failures; ADR-025 documented. Ruff passed; pytest: 381 passed (117 PostgreSQL). Rebuilt/restarted API; healthz returned 200. |
 | 2026-11-05 | Codex | O-04 | Installed checksum-verified Android Studio Rabbit 2 2026.2.2.8 side by side, command-line tools 23/Android CLI 1.1.16717390, Platform 37.0 r2, Build Tools 37.0.0, Emulator 37.2.13 and Google APIs x86_64 image r8. Preserved existing IDE/SDK/AVD; added versioned Start Menu shortcut. Created AssistantSecretary_API_37 and verified WHPX, ADB device readiness, completed boot, SDK 37/release 17. Ruff passed; pytest: 381 passed (117 PostgreSQL). A-01 is now unblocked. |
+| 2026-11-05 | Codex | A-01 | Added verified Gradle 9.4.1 wrapper, AGP 9.2.1/built-in Kotlin 2.2.10 catalog, JVM 21, AndroidX/build settings and native theme/Russian labels/vector icon. Fixed AppFunctions alpha01 annotation/provider and OkHttp 4 syntax needed to compile without fake SDK classes. assembleDebug passed with refreshed wrapper; verified APK v2 signature, package/API 37 and label. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-026 documents the compatibility baseline; component wiring and function discovery remain A-02/A-11. |

@@ -41,7 +41,24 @@ $androidSdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 ```
 
 Для API 37 нужен AGP не ниже 9.1.1 по [официальной таблице совместимости](https://developer.android.com/build/releases/about-agp).
-Gradle wrapper и первая сборка приложения остаются задачей A-01.
+
+Первая debug-сборка проверена в A-01. Для сборки из корня проекта:
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+cd android-app
+.\gradlew.bat assembleDebug
+```
+
+В игнорируемом `android-app/local.properties` задаётся `sdk.dir=C:/Users/User/AppData/Local/Android/Sdk`
+(путь к вашему SDK) и сохраняется настроенный `DEVICE_API_TOKEN`. Не публикуйте этот файл или APK
+с личным токеном. Зависимости закреплены в `gradle/libs.versions.toml`: AGP 9.2.1, Kotlin 2.2.10,
+Build Tools 37.0.0; Gradle 9.4.1 закреплён в wrapper с контрольной суммой. Используется встроенный
+Kotlin AGP, поэтому отдельный `org.jetbrains.kotlin.android` не применяется. Java и Kotlin целятся в JVM 21.
+
+Результат: `android-app/app/build/outputs/apk/debug/app-debug.apk`. Подпись и параметры API 37 проверены.
+Настройка компонентов приложения и запуск на устройстве продолжаются в A-02; UI запуска — в A-07.
+AppFunctions пока компилируются с API alpha01; актуальная версия, KSP и обнаружение функций — A-11.
 
 ### 2. Переменные окружения и база данных PostgreSQL + `pgvector`
 ```powershell

@@ -35,13 +35,14 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.appfunctions.AppFunction
+import androidx.appfunctions.service.AppFunction
 import androidx.appfunctions.AppFunctionContext
-import androidx.appfunctions.AppFunctionService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
@@ -351,17 +352,15 @@ fun PowerButtonVoiceOverlaySheet(
 //    Exposes on-device MCP tools to the Android 17 OS System Agent
 // =============================================================================
 
-class ProactiveMcpAppFunctionService : AppFunctionService() {
+class ProactiveMcpAppFunctionService {
 
     private val backendRestClient = BackendOrchestratorRestClient(
         baseUrl = "https://api.lifemanager.ai",
         deviceToken = BuildConfig.DEVICE_API_TOKEN
     )
 
-    @AppFunction(
-        isEnabledByDefault = true,
-        description = "Schedules a smart task or exam sprint with Pareto 20/80 filtering and Escalation Engine."
-    )
+    /** Schedules a smart task or exam sprint with Pareto 20/80 filtering and Escalation Engine. */
+    @AppFunction(isEnabled = true)
     suspend fun schedule_smart_task(
         appFunctionContext: AppFunctionContext,
         title: String,
@@ -378,10 +377,8 @@ class ProactiveMcpAppFunctionService : AppFunctionService() {
         return response.optString("spoken_reply", "Задача поставлена.")
     }
 
-    @AppFunction(
-        isEnabledByDefault = true,
-        description = "Reschedules an active task via freeform excuse, raising escalation level and locking in a fallback action."
-    )
+    /** Reschedules an active task via freeform excuse, raising escalation level and locking in a fallback action. */
+    @AppFunction(isEnabled = true)
     suspend fun reschedule_freeform(
         appFunctionContext: AppFunctionContext,
         freeformVoiceExcuse: String
@@ -394,10 +391,8 @@ class ProactiveMcpAppFunctionService : AppFunctionService() {
         return response.optString("spoken_reply", "Перенос зафиксирован под жесткий контроль.")
     }
 
-    @AppFunction(
-        isEnabledByDefault = true,
-        description = "Delegates routine homework ('халтура') to the background AI worker so user only spends 5 minutes reviewing."
-    )
+    /** Delegates routine homework to the background AI worker so the user only spends 5 minutes reviewing. */
+    @AppFunction(isEnabled = true)
     suspend fun delegate_homework(
         appFunctionContext: AppFunctionContext,
         subject: String,
@@ -413,10 +408,8 @@ class ProactiveMcpAppFunctionService : AppFunctionService() {
         return response.optString("spoken_reply", "Фоновый воркер запущен.")
     }
 
-    @AppFunction(
-        isEnabledByDefault = true,
-        description = "Spawns an isolated zero-context gemini-4-argon study subagent for live exam preparation."
-    )
+    /** Spawns an isolated zero-context study subagent for live exam preparation. */
+    @AppFunction(isEnabled = true)
     suspend fun start_exam_prep(
         appFunctionContext: AppFunctionContext,
         taskId: String,
@@ -463,16 +456,11 @@ class BackendOrchestratorRestClient(
         val req = Request.Builder()
             .url("$baseUrl/api/v1/orchestrator/voice-turn")
             .header("Authorization", "Bearer $deviceToken")
-            .post(
-                okhttp3.RequestBody.create(
-                    okhttp3.MediaType.parse("application/json; charset=utf-8"),
-                    payload.toString()
-                )
-            )
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
         httpClient.newCall(req).execute().use { resp ->
-            val bodyStr = resp.body()?.string() ?: "{}"
+            val bodyStr = resp.body?.string() ?: "{}"
             val json = JSONObject(bodyStr)
             // Automatically arm Android AlarmManager if backend returned an `alarm_directive`
             json.optJSONObject("alarm_directive")?.let { directive ->
