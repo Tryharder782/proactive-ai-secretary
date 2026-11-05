@@ -216,8 +216,26 @@ async def test_homework_worker_uses_fresh_interaction(state: AppState, monkeypat
 
     state.genai_client = FakeLLMClient([completed("homework-1", "Draft markdown")])
     repo = Mock(
-        claim_homework=AsyncMock(return_value=True),
-        record_homework_attempt=AsyncMock(return_value=True),
+        claim_homework=AsyncMock(
+            return_value={
+                "lease_token": USER_ID,
+                "attempts": 0,
+                "attempt_limit": 3,
+                "request_payload": DelegateHomeworkWorkerArgs(
+                    task_id=TASK_ID,
+                    subject="История",
+                    assignment_prompt="Краткий конспект",
+                    target_ready_by_iso="2026-11-05T00:00:00Z",
+                ).model_dump_json(),
+                "artifact_key": None,
+                "model_interaction_id": None,
+                "task_status": "delegated",
+                "category": "study_routine",
+            }
+        ),
+        record_homework_attempt=AsyncMock(return_value=1),
+        checkpoint_homework=AsyncMock(return_value=True),
+        renew_homework=AsyncMock(return_value=True),
         complete_homework=AsyncMock(return_value=True),
         fail_homework=AsyncMock(),
     )

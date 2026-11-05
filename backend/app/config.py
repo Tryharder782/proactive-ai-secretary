@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     homework_timeout_seconds: float = Field(default=120, gt=0)
     homework_retry_delay_seconds: float = Field(default=1, ge=0, le=60)
     study_timeout_seconds: float = Field(default=120, gt=0)
+    homework_lease_seconds: float = Field(default=60, gt=0, le=3600)
+    homework_recovery_enabled: bool = True
+    homework_recovery_poll_seconds: float = Field(default=5, gt=0, le=60)
+    homework_recovery_concurrency: int = Field(default=2, ge=1, le=16)
 
     @field_validator("artifact_directory")
     @classmethod

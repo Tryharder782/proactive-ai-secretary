@@ -19,6 +19,7 @@ def isolated_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     monkeypatch.setenv("ARCHIVIST_ENABLED", "false")
+    monkeypatch.setenv("HOMEWORK_RECOVERY_ENABLED", "false")
 
 
 @pytest.mark.parametrize("key", [None, "", "   "])

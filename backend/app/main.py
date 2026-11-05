@@ -29,6 +29,7 @@ from app.db.pool import init_connection
 from app.runtime import AppState
 from app.services.artifacts import LocalArtifactStore
 from app.workers.scheduler import run_archivist_scheduler
+from app.workers.homework_recovery import run_homework_recovery
 
 logger = logging.getLogger("proactive_ai_backend")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -56,16 +57,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         dsn=state.settings.database_url, min_size=5, max_size=20, init=init_connection
     )
     scheduler = None
+    homework_recovery = None
     try:
         state.genai_client = genai.Client(api_key=state.settings.gemini_api_key.get_secret_value())
         state.artifact_store = LocalArtifactStore(state.settings.artifact_directory)
         if state.settings.archivist_enabled:
             scheduler = asyncio.create_task(run_archivist_scheduler(state), name="nightly-archivist")
+        if state.settings.homework_recovery_enabled:
+            homework_recovery = asyncio.create_task(run_homework_recovery(state), name="homework-recovery")
         yield
     finally:
-        if scheduler is not None:
-            scheduler.cancel()
-            await asyncio.gather(scheduler, return_exceptions=True)
+        tasks = [task for task in (scheduler, homework_recovery) if task is not None]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         await state.db_pool.close()
 
 

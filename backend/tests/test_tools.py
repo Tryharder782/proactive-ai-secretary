@@ -87,7 +87,7 @@ async def test_each_declared_tool_returns_result_and_side_effects(
         assert job.args[0] == USER_ID
         assert job.args[1].task_id == TASK_ID
         assert job.kwargs == {"state": ctx.state, "generation": USER_ID}
-        ctx.repo.queue_homework.assert_awaited_once_with(USER_ID, job.args[1])
+        ctx.repo.queue_homework.assert_awaited_once_with(USER_ID, job.args[1], attempt_limit=3)
     elif name == "sync_android_alarm_state":
         assert result.alarm_directive.tts_audio_base64 == "base64-audio"
         assert result.alarm_directive.task_id == TASK_ID

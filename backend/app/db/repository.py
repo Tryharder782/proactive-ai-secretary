@@ -21,7 +21,7 @@ class MemoryRepository:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
 
-    async def queue_homework(self, user_id: UUID, args: DelegateHomeworkWorkerArgs) -> UUID:
+    async def queue_homework(self, user_id: UUID, args: DelegateHomeworkWorkerArgs, *, attempt_limit: int = 3) -> UUID:
         task_id, generation = UUID(args.task_id), uuid4()
         async with self.pool.acquire() as conn, conn.transaction():
             task = await conn.fetchrow(
@@ -40,49 +40,147 @@ class MemoryRepository:
                 raise ValueError("Homework is already queued or ready")
             await conn.execute(
                 """
-                INSERT INTO homework_jobs(task_id,generation_id,status,request_payload)
-                VALUES($1,$2,'queued',$3::jsonb)
+                INSERT INTO homework_jobs(task_id,generation_id,status,request_payload,attempt_limit)
+                VALUES($1,$2,'queued',$3::jsonb,$4)
                 ON CONFLICT(task_id) DO UPDATE SET generation_id=EXCLUDED.generation_id,status='queued',
-                    attempts=0,error_code=NULL,artifact_key=NULL,request_payload=EXCLUDED.request_payload,updated_at=NOW()
+                    attempts=0,error_code=NULL,artifact_key=NULL,model_interaction_id=NULL,lease_token=NULL,lease_expires_at=NULL,
+                    attempt_limit=EXCLUDED.attempt_limit,request_payload=EXCLUDED.request_payload,updated_at=NOW()
             """,
                 task_id,
                 generation,
                 args.model_dump_json(),
+                attempt_limit,
             )
             await conn.execute(
                 "UPDATE tasks_state_machine SET status='delegated',ai_worker_artifact_url=NULL WHERE id=$1", task_id
             )
         return generation
 
-    async def claim_homework(self, user_id: UUID, task_id: UUID, generation: UUID) -> bool:
+    async def recoverable_homework(self, limit: int) -> list[dict[str, Any]]:
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT j.task_id,j.generation_id,t.user_id FROM homework_jobs j
+                JOIN tasks_state_machine t ON t.id=j.task_id
+                WHERE j.status='queued' OR (j.status='running' AND
+                    (j.lease_expires_at IS NULL OR j.lease_expires_at <= clock_timestamp()))
+                ORDER BY j.updated_at,j.task_id LIMIT $1 FOR UPDATE OF j SKIP LOCKED
+            """,
+                limit,
+            )
+            return [dict(row) for row in rows]
+
+    async def claim_homework(
+        self,
+        user_id: UUID,
+        task_id: UUID,
+        generation: UUID,
+        *,
+        lease_seconds: float = 60,
+    ) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                WITH candidate AS (
+                    SELECT j.task_id FROM homework_jobs j JOIN tasks_state_machine t ON t.id=j.task_id
+                    WHERE t.id=$1 AND t.user_id=$2 AND j.generation_id=$3
+                        AND (j.status='queued' OR (j.status='running' AND
+                            (j.lease_expires_at IS NULL OR j.lease_expires_at <= clock_timestamp())))
+                    FOR UPDATE OF j SKIP LOCKED
+                )
+                UPDATE homework_jobs j SET status='running',lease_token=$4,
+                    lease_expires_at=clock_timestamp()+$5::double precision*INTERVAL '1 second',updated_at=NOW()
+                FROM candidate c JOIN tasks_state_machine t ON t.id=c.task_id
+                WHERE j.task_id=c.task_id AND t.user_id=$2 AND j.generation_id=$3
+                RETURNING j.lease_token,j.attempts,j.attempt_limit,j.request_payload,j.artifact_key,
+                    j.model_interaction_id,t.status::text AS task_status,t.category::text AS category
+            """,
+                task_id,
+                user_id,
+                generation,
+                uuid4(),
+                lease_seconds,
+            )
+            return dict(row) if row else None
+
+    async def renew_homework(
+        self, user_id: UUID, task_id: UUID, generation: UUID, lease_token: UUID, lease_seconds: float
+    ) -> bool:
         async with self.pool.acquire() as conn:
             return bool(
                 await conn.fetchval(
                     """
-                UPDATE homework_jobs j SET status='running',updated_at=NOW() FROM tasks_state_machine t
-                WHERE j.task_id=t.id AND t.id=$1 AND t.user_id=$2 AND j.generation_id=$3 AND j.status='queued'
+                UPDATE homework_jobs j SET lease_expires_at=clock_timestamp()+$5::double precision*INTERVAL '1 second',updated_at=NOW()
+                FROM tasks_state_machine t WHERE j.task_id=t.id AND t.id=$1 AND t.user_id=$2 AND j.generation_id=$3
+                    AND j.status='running' AND j.lease_token=$4 AND j.lease_expires_at > clock_timestamp()
                 RETURNING j.task_id
             """,
                     task_id,
                     user_id,
                     generation,
+                    lease_token,
+                    lease_seconds,
                 )
             )
 
-    async def record_homework_attempt(self, user_id: UUID, task_id: UUID, generation: UUID, attempt: int) -> bool:
+    async def record_homework_attempt(
+        self, user_id: UUID, task_id: UUID, generation: UUID, *, lease_token: UUID
+    ) -> int | None:
+        async with self.pool.acquire() as conn:
+            return await conn.fetchval(
+                """
+                UPDATE homework_jobs j SET attempts=attempts+1,updated_at=NOW() FROM tasks_state_machine t
+                WHERE j.task_id=t.id AND t.id=$1 AND t.user_id=$2 AND j.generation_id=$3
+                    AND j.status='running' AND j.lease_token=$4 AND j.lease_expires_at > clock_timestamp()
+                    AND j.attempts < j.attempt_limit AND t.category='study_routine'
+                    AND t.status IN ('pending','snoozed','delegated') RETURNING j.attempts
+            """,
+                task_id,
+                user_id,
+                generation,
+                lease_token,
+            )
+
+    async def checkpoint_homework(
+        self,
+        user_id: UUID,
+        task_id: UUID,
+        generation: UUID,
+        artifact_key: str | None,
+        interaction_id: str | None,
+        *,
+        lease_token: UUID,
+    ) -> bool:
         async with self.pool.acquire() as conn:
             return bool(
                 await conn.fetchval(
                     """
-                UPDATE homework_jobs j SET attempts=$4,updated_at=NOW() FROM tasks_state_machine t
-                WHERE j.task_id=t.id AND t.id=$1 AND t.user_id=$2 AND j.generation_id=$3 AND j.status='running'
+                UPDATE homework_jobs j SET artifact_key=$5,model_interaction_id=$6,updated_at=NOW()
+                FROM tasks_state_machine t WHERE j.task_id=t.id AND t.id=$1 AND t.user_id=$2 AND j.generation_id=$3
+                    AND j.status='running' AND j.lease_token=$4 AND j.lease_expires_at > clock_timestamp()
                 RETURNING j.task_id
             """,
                     task_id,
                     user_id,
                     generation,
-                    attempt,
+                    lease_token,
+                    artifact_key,
+                    interaction_id,
                 )
+            )
+
+    async def release_homework(self, user_id: UUID, task_id: UUID, generation: UUID, *, lease_token: UUID) -> None:
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE homework_jobs j SET status='queued',lease_token=NULL,lease_expires_at=NULL,updated_at=NOW()
+                FROM tasks_state_machine t WHERE j.task_id=t.id AND t.id=$1 AND t.user_id=$2 AND j.generation_id=$3
+                    AND j.status='running' AND j.lease_token=$4 AND j.lease_expires_at > clock_timestamp()
+            """,
+                task_id,
+                user_id,
+                generation,
+                lease_token,
             )
 
     async def complete_homework(
@@ -92,6 +190,8 @@ class MemoryRepository:
         generation: UUID,
         artifact_key: str,
         interaction_id: str,
+        *,
+        lease_token: UUID,
     ) -> bool:
         url = f"/api/v1/tasks/{task_id}/artifact"
         async with self.pool.acquire() as conn, conn.transaction():
@@ -104,12 +204,15 @@ class MemoryRepository:
                 raise ValueError("Task is no longer active")
             updated = await conn.fetchval(
                 """
-                UPDATE homework_jobs SET status='ready',artifact_key=$3,error_code=NULL,updated_at=NOW()
-                WHERE task_id=$1 AND generation_id=$2 AND status='running' RETURNING task_id
+                UPDATE homework_jobs SET status='ready',error_code=NULL,lease_token=NULL,lease_expires_at=NULL,updated_at=NOW()
+                WHERE task_id=$1 AND generation_id=$2 AND status='running' AND artifact_key=$3
+                    AND lease_token=$4 AND model_interaction_id=$5 AND lease_expires_at > clock_timestamp() RETURNING task_id
             """,
                 task_id,
                 generation,
                 artifact_key,
+                lease_token,
+                interaction_id,
             )
             if not updated:
                 return False
@@ -125,7 +228,9 @@ class MemoryRepository:
             )
         return True
 
-    async def fail_homework(self, user_id: UUID, task_id: UUID, generation: UUID, error_code: str) -> None:
+    async def fail_homework(
+        self, user_id: UUID, task_id: UUID, generation: UUID, error_code: str, *, lease_token: UUID
+    ) -> None:
         async with self.pool.acquire() as conn, conn.transaction():
             exists = await conn.fetchval(
                 "SELECT id FROM tasks_state_machine WHERE id=$1 AND user_id=$2 FOR UPDATE", task_id, user_id
@@ -134,12 +239,14 @@ class MemoryRepository:
                 return
             attempts = await conn.fetchval(
                 """
-                UPDATE homework_jobs SET status='failed',error_code=$3,updated_at=NOW()
-                WHERE task_id=$1 AND generation_id=$2 AND status IN ('queued','running') RETURNING attempts
+                UPDATE homework_jobs SET status='failed',error_code=$3,lease_token=NULL,lease_expires_at=NULL,updated_at=NOW()
+                WHERE task_id=$1 AND generation_id=$2 AND status='running' AND lease_token=$4
+                    AND lease_expires_at > clock_timestamp() RETURNING attempts
             """,
                 task_id,
                 generation,
                 error_code,
+                lease_token,
             )
             if attempts is None:
                 return

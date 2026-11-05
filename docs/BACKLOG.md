@@ -40,7 +40,7 @@
 | B-18 | Handle provider Live tool-call cancellation notifications | done | B-10 |
 | B-19 | Purge expired orchestrator session ownership records | done | B-12, B-13 |
 | B-20 | Handle concurrent study turns and state changes | done | B-12 |
-| B-21 | Recover queued/running homework after process interruption | todo | B-14 |
+| B-21 | Recover queued/running homework after process interruption | done | B-14 |
 | B-22 | Collect unreferenced homework files | todo | B-14 |
 | B-23 | Validate study start success and completion reports | todo | B-20 |
 | **Phase 3 — Android builds** ||||
@@ -440,18 +440,37 @@ cancellation propagates and permits retry. Existing report parsing remains uncha
 Ruff passed; pytest: 249 passed (57 PostgreSQL), including answer/finish races, reschedule/replacement/
 deletion, independent tasks, timeout/cancellation and database rollback. No migrations/dependencies.
 
-### B-21 — Interrupted homework recovery · todo
+### B-21 — Interrupted homework recovery · done
 Discovered in B-14: jobs/requests are persisted, but execution still uses in-process REST/Live background
 tasks. A crash before launch or during generation, or an outage preventing failure recording, can leave
 queued/running jobs without a worker. Graceful cancellation is already recorded by B-14.
-- [ ] Claim persisted requests with leases/heartbeats and recover expired work after restart
-- [ ] Preserve bounded attempts/generation ownership; test crashes without duplicate publication
+- [x] Claim persisted requests with leases/heartbeats and recover expired work after restart
+- [x] Preserve bounded attempts/generation ownership; test crashes without duplicate publication
+
+Migration 006 adds leased claim tokens/expiry, a stored per-generation attempt limit and model/file
+checkpoints. Claims/discovery skip locked rows; heartbeats renew while work runs. All writes require the
+current unexpired token and generation; files use claim-specific UUIDs so stale writes cannot replace
+the current result. Attempts increment atomically before work and survive restarts/config changes.
+A separate bounded recovery loop runs at startup/every 5 seconds independently of ARCHIVIST_ENABLED;
+it validates persisted requests and recovers queued/expired-running work. Default lease is 60 seconds,
+heartbeat every lease/3, recovery concurrency 2 per process. REST/Live still launch immediately through
+the same claim path. A saved checkpoint can publish without another model call, even at the attempt cap.
+Lost heartbeat stops the old executor without downgrading a newer claim. Recovery shutdown requeues
+owned work before pool closure; explicit REST/Live job cancellation retains the prior failure behavior.
+Ruff passed; pytest: 274 passed (75 PostgreSQL), including two recovery loops, stale-owner fencing,
+last-attempt checkpoint publication, repeated crashes, heartbeat/DB loss, lost commit ack and shutdown.
+No new dependencies or prompts. Local API was stopped before the lease-aware upgrade; migration 006
+is applied, the rebuilt non-root container is healthy with recovery enabled, and old volumes are intact.
+B-22 remains responsible for collecting unreferenced private files.
 
 ### B-22 — Unreferenced homework file cleanup · todo
 Discovered in B-14: filesystem writes cannot share the PostgreSQL publication transaction. A failed
 publication, deleted task or cancelled thread-backed write can leave a private unreferenced file.
 - [ ] Collect old unreferenced generation/temporary files with a grace period, preserving active/ready work
 - [ ] Test cleanup racing publication, cancelled writes and task deletion
+
+B-21 adds running/failed checkpoints and claim-specific filenames: preserve every referenced checkpoint
+and the current live lease's file while collecting unreferenced files; ready files may use legacy generation names.
 
 ### B-23 — Validate study outcomes before reporting success · todo
 Discovered while reviewing B-20: invalid finish JSON currently fabricates mastery_score=75 and completes
@@ -589,3 +608,4 @@ annotation parameters may differ.
 | 2026-11-05 | Codex | B-18 | Added responsive Live tool cancellation with a separate serialized dispatch queue, cancelled-id/replay guards and truthful running/finished result reporting. Verified pending/same-frame/in-flight/committed/interruption/disconnect races; SDK/architecture and ADR-020 updated. Restarted stopped Docker engine for DB checks; Ruff passed; pytest: 228 passed (41 PostgreSQL). |
 | 2026-11-05 | Codex | B-19 | Added bounded expired-session cleanup to each shared scheduler poll, with SKIP LOCKED concurrency, live-record preservation, timeout and failure isolation. ADR-021/architecture updated. Ruff passed; pytest: 234 passed (44 PostgreSQL). |
 | 2026-11-05 | Codex | B-20 | Serialized tutor turns per task with nonblocking advisory locks, rechecks, conditional publication and explicit 409/504 behavior. Preserved concurrent task changes and retryability on cancellation/write failures; added B-23 for existing study success/report validation gaps and ADR-022. Ruff passed; pytest: 249 passed (57 PostgreSQL). |
+| 2026-11-05 | Codex | B-21 | Added durable homework claim leases/heartbeats, fenced writes/files, stored attempt limits and checkpoint-based recovery with bounded independent startup polling. Verified crashes, two pollers, heartbeat loss, stale owners, lost commit ack and shutdown. Ruff passed; pytest: 274 passed (75 PostgreSQL). Stopped old API, applied 006 through the rebuilt container and verified healthy non-root recovery-enabled startup; ADR-023 documented. |

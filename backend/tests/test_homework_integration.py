@@ -178,7 +178,7 @@ async def test_exhausted_failure_changes_state_and_logs_without_private_details(
     assert metadata["status"] == "failed"
     assert metadata["attempts"] == 3
     assert metadata["error_code"] == f"{phase}_failed"
-    assert metadata["artifact_key"] is None
+    assert (metadata["artifact_key"] is not None) == (phase == "persistence")
     row = await case.conn.fetchrow(
         "SELECT status::text,description,ai_worker_artifact_url FROM tasks_state_machine WHERE id=$1::uuid",
         case.args.task_id,
@@ -201,7 +201,7 @@ async def test_failed_job_can_be_explicitly_requeued_and_old_generation_cannot_p
     generation = await case.repo.queue_homework(case.owner, case.args)
     assert generation != old
     assert not await case.repo.claim_homework(case.owner, UUID(case.args.task_id), old)
-    await case.repo.fail_homework(case.owner, UUID(case.args.task_id), old, "obsolete")
+    await case.repo.fail_homework(case.owner, UUID(case.args.task_id), old, "obsolete", lease_token=old)
     assert (await case.repo.get_homework_artifact(case.owner, UUID(case.args.task_id)))["status"] == "queued"
     case.state.genai_client = FakeLLMClient([completed("retry", DRAFT)])
     await run(case, generation)

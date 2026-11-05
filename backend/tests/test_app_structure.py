@@ -54,6 +54,7 @@ async def test_two_apps_keep_independent_resources_and_dependencies(
             database_url="postgresql://first/db",
             internal_api_token="test-internal-token",
             archivist_enabled=False,
+            homework_recovery_enabled=False,
         ),
         Settings(
             _env_file=None,
@@ -61,6 +62,7 @@ async def test_two_apps_keep_independent_resources_and_dependencies(
             database_url="postgresql://second/db",
             internal_api_token="test-internal-token",
             archivist_enabled=False,
+            homework_recovery_enabled=False,
         ),
     ]
     pool_factory = AsyncMock(side_effect=pools)

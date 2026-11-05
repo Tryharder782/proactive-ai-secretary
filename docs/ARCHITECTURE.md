@@ -150,17 +150,40 @@ Incomplete/empty output is rejected. Default retries: 3 attempts, 120 seconds ea
 starting at 1 second (configurable, at most 5 attempts). Valid generated text and a saved file are reused
 for storage/publication retries, avoiding additional model calls. Graceful cancellation marks failure
 and propagates. Failed status and homework_failed log commit together; only a still-delegated task is
-reset to pending, preserving user reschedules/completions. Persisted jobs do not yet resume after a hard
-process crash or a failure-recording outage (B-21).
+reset to pending, preserving user reschedules/completions. B-21 adds durable recovery after crashes/outages.
+
+Migration `006` adds per-claim lease tokens/expiry, a stored attempt_limit (legacy jobs default to 3) and
+model_interaction_id for file checkpoints. Discovery/claim skip locked rows. Every attempt is atomically
+reserved before work and fenced by the current unexpired lease; retries/configuration changes cannot
+reset a generation's count. New claims preserve the request/checkpoint/count but get a fresh token.
+Heartbeat runs every lease/3 (default lease 60 seconds) and has its own bounded database wait. Loss of
+ownership/heartbeat cancels execution and leaves recoverable state, never overwriting a newer owner.
+
+An independent application-owned loop scans at startup/every 5 seconds with at most 2 active recovery
+workers per API process. It is separately controlled by HOMEWORK_RECOVERY_ENABLED, not ARCHIVIST_ENABLED.
+Immediate REST/Live jobs still use the same claim path. Recovery validates persisted task ids/arguments
+and task eligibility before generation. Existing ready/failed work is not automatically re-queued.
+Shutdown cancels/awaits recovery and requeues owned jobs before closing the pool; explicit cancellation
+of an immediate job retains B-14 failure semantics. All running-executor status/attempt/checkpoint/
+publication/failure writes require the current generation/token and unexpired lease. Ready publication and its event stay
+atomic; stale workers cannot publish or downgrade it, including a lost commit acknowledgment.
+
+Write and checkpoint the complete file/model id before publication. A recovered checkpoint can publish
+without generation or another attempt reservation, even at the stored attempt limit. Missing/invalid
+files may be regenerated only within the remaining budget. A crash before the checkpoint can still
+consume another paid provider call; exactly-once provider billing is not guaranteed. Upgrade by stopping
+pre-lease workers before applying 006; do not mix old unfenced executors with lease-aware processes.
 
 `ArtifactStore` separates file IO from the worker/API. `LocalArtifactStore` writes full UTF-8 Markdown
-via a temporary file plus atomic replacement in the same directory. Canonical owner/task/generation UUID
+via a temporary file plus atomic replacement in the same directory. Canonical owner/task/claim UUID
 keys and resolved-root checks prevent path traversal. Default storage is ignored `backend/artifacts`;
 relative configured paths are anchored to backend, independent of cwd. Files are not a static mount.
 Publish the ready status, authenticated API URL and homework_drafted event in one database transaction.
 Leave task descriptions unchanged; neither full drafts nor job/request metadata enter ordinary prompts.
 File/database atomicity is separate: unreferenced private files can remain after failed publication or
-deletion; collection is B-22. Multiple server instances need shared persistent storage (B-15/P-06).
+deletion; collection is B-22. Old ready files using generation UUIDs remain readable. Claim-specific
+filenames prevent a late old writer from replacing a newer claim's file. Multiple server instances
+need shared persistent storage (B-15/P-06).
 
 `GET /api/v1/tasks/{task_id}/artifact` derives the owner from a device bearer token. Only ready jobs can
 return a text/markdown attachment, with private/no-store and nosniff headers. Missing/foreign tasks are

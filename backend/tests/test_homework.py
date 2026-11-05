@@ -30,10 +30,23 @@ def args() -> DelegateHomeworkWorkerArgs:
 
 
 @pytest.fixture
-def worker_repo(monkeypatch: pytest.MonkeyPatch) -> Mock:
+def worker_repo(monkeypatch: pytest.MonkeyPatch, args: DelegateHomeworkWorkerArgs) -> Mock:
     repo = Mock(
-        claim_homework=AsyncMock(return_value=True),
-        record_homework_attempt=AsyncMock(return_value=True),
+        claim_homework=AsyncMock(
+            return_value={
+                "lease_token": USER_ID,
+                "attempts": 0,
+                "attempt_limit": 3,
+                "request_payload": args.model_dump_json(),
+                "artifact_key": None,
+                "model_interaction_id": None,
+                "task_status": "delegated",
+                "category": "study_routine",
+            }
+        ),
+        record_homework_attempt=AsyncMock(side_effect=[1, 2, 3]),
+        checkpoint_homework=AsyncMock(return_value=True),
+        renew_homework=AsyncMock(return_value=True),
         complete_homework=AsyncMock(return_value=True),
         fail_homework=AsyncMock(),
     )
@@ -130,7 +143,9 @@ async def test_empty_or_incomplete_drafts_exhaust_bounded_attempts(
     await homework.run_background_homework_worker(USER_ID, args, state=state, generation=USER_ID)
     assert len(state.genai_client.requests) == 3
     worker_repo.complete_homework.assert_not_awaited()
-    worker_repo.fail_homework.assert_awaited_once_with(USER_ID, UUID(TASK_ID), USER_ID, "generation_failed")
+    worker_repo.fail_homework.assert_awaited_once_with(
+        USER_ID, UUID(TASK_ID), USER_ID, "generation_failed", lease_token=USER_ID
+    )
 
 
 async def test_worker_cancellation_is_recorded_and_propagated(
@@ -151,7 +166,9 @@ async def test_worker_cancellation_is_recorded_and_propagated(
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-    worker_repo.fail_homework.assert_awaited_once_with(USER_ID, UUID(TASK_ID), USER_ID, "cancelled")
+    worker_repo.fail_homework.assert_awaited_once_with(
+        USER_ID, UUID(TASK_ID), USER_ID, "cancelled", lease_token=USER_ID
+    )
 
 
 async def test_timeouts_are_bounded_and_provider_details_are_not_logged(

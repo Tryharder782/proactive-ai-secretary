@@ -103,7 +103,9 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 
     elif name == "delegate_homework_worker":
         parsed = DelegateHomeworkWorkerArgs.model_validate(args)
-        generation = await ctx.repo.queue_homework(ctx.user_id, parsed)
+        generation = await ctx.repo.queue_homework(
+            ctx.user_id, parsed, attempt_limit=ctx.state.settings.homework_max_attempts
+        )
         outcome.background_jobs.append(
             BackgroundJob(
                 run_background_homework_worker, (ctx.user_id, parsed), {"state": ctx.state, "generation": generation}
