@@ -137,6 +137,23 @@ TTS kick, then Live mic). Exit only via server-confirmed reschedule (with `fallb
 `{status, mastery_score, weak_spots, summary_for_orchestrator}` → stored in `subagent_result_summary`.
 Only the report flows back into the Orchestrator's world.
 
+B-23 authorizes starts only for the owner's pending/snoozed study_exam task, before loading materials
+or calling the tutor. Start shares the per-task advisory transaction lock with study turns and the
+study timeout, reusing its connection for materials instead of acquiring another pool slot. Snapshot
+xmin and conditionally publish against that exact row version, owner/category/
+status, without a task row lock during generation. Any intervening task update rejects publication;
+return the opening session only after commit. Concurrent starts cannot replace an active sprint.
+The SDK session stays fresh with previous_interaction_id=None and the same compact persona/materials.
+
+Every tutor reply must be completed with nonempty text and a persistable nonempty interaction ID.
+Finish requests include the flat StudyMasteryReport JSON schema; validate the response locally in strict
+mode with no defaults or extra fields: completed status, integer mastery 0-100, string-array weak spots,
+and a nonblank summary. Reject malformed/incomplete replies with 502 before changing the task/session;
+the caller can retry the original session ID. Successful finish atomically stores only the validated
+report, completes the task and clears the active session; failed commit cannot report success. Start
+errors propagate through the shared tool dispatcher without a successful action/subagent_session.
+These errors never authorize Android lock release. No model, prompt, tool declaration or API shape changes.
+
 ### 6.3.1 Routine homework (B-14)
 
 The shared dispatcher authorizes the owner/active routine task before creating a homework generation.

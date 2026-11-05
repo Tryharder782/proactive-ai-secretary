@@ -1,3 +1,4 @@
+import asyncio
 from uuid import UUID
 
 from app.api.contracts import (
@@ -12,7 +13,25 @@ from app.schemas.persona import UserPersonaState
 from app.schemas.tools import (
     SpawnStudySubagentArgs,
 )
-from app.services.llm import create_interaction
+from app.services.llm import Interaction, create_interaction
+
+
+class InvalidTutorResponse(RuntimeError):
+    """A tutor reply cannot authorize a session transition."""
+
+
+def validated_tutor_text(interaction: Interaction) -> str:
+    if (
+        interaction.status != "completed"
+        or not isinstance(interaction.id, str)
+        or not interaction.id.strip()
+        or len(interaction.id) > 128
+        or not isinstance(interaction.output_text, str)
+        or not interaction.output_text.strip()
+    ):
+        raise InvalidTutorResponse("Tutor did not return a complete text response")
+    return interaction.output_text
+
 
 # =============================================================================
 # 6. ISOLATED SUBAGENT TUTOR ENGINE (`gemini-4-argon` + 95% Implicit Caching)
@@ -31,7 +50,52 @@ async def spawn_isolated_study_subagent(
     Creates a BRAND NEW, zero-history Interactions API session on `gemini-4-argon`.
     CRITICAL: `previous_interaction_id` is omitted (None) so the Orchestrator's context never leaks.
     """
-    study_material_prefix = await repo.fetch_study_material_prefix(user_id, args.topic)
+    async with (
+        asyncio.timeout(state.settings.study_timeout_seconds),
+        state.db_pool.acquire() as conn,
+        conn.transaction(),
+    ):
+        task_id = UUID(args.task_id)
+        locked = await conn.fetchval(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended('study-turn:' || $1::text, 0))", str(task_id)
+        )
+        if not locked:
+            raise ValueError("A study operation is already running for this task")
+        version = await conn.fetchval(
+            """
+            SELECT xmin::text FROM tasks_state_machine
+            WHERE id=$1 AND user_id=$2 AND category='study_exam' AND status IN ('pending','snoozed')
+        """,
+            task_id,
+            user_id,
+        )
+        if version is None:
+            raise ValueError("An owned pending or snoozed exam task is required")
+        study_material_prefix = await repo.fetch_study_material_prefix(user_id, args.topic, connection=conn)
+        session = await _start_tutor(persona, args, study_material_prefix, state=state)
+        updated = await conn.execute(
+            """
+            UPDATE tasks_state_machine SET status='in_progress',active_interaction_id=$1
+            WHERE id=$2 AND user_id=$3 AND category='study_exam' AND status IN ('pending','snoozed') AND xmin::text=$4
+        """,
+            session.subagent_interaction_id,
+            task_id,
+            user_id,
+            version,
+        )
+        if updated != "UPDATE 1":
+            raise ValueError("Task changed before the study session could be published")
+    # Return only after the task transition has committed successfully.
+    return session
+
+
+async def _start_tutor(
+    persona: UserPersonaState,
+    args: SpawnStudySubagentArgs,
+    study_material_prefix: str,
+    *,
+    state: AppState,
+) -> ActiveSubagentSession:
     user_tutor_slice = persona.extract_subagent_tutor_slice()
 
     cached_system_prompt = build_subagent_tutor_cached_system_prompt(
@@ -56,23 +120,10 @@ async def spawn_isolated_study_subagent(
         generation_config={"thinking_level": "medium", "temperature": 0.3},
     )
 
-    async with state.db_pool.acquire() as conn:
-        await conn.execute(
-            """
-            UPDATE tasks_state_machine
-            SET status = 'in_progress',
-                active_interaction_id = $1
-            WHERE id = $2::uuid AND user_id = $3
-            """,
-            subagent_interaction.id,
-            args.task_id,
-            user_id,
-        )
-
     return ActiveSubagentSession(
         subagent_interaction_id=subagent_interaction.id,
         task_id=args.task_id,
         model=state.settings.model_subagent_tutor,
-        opening_question=subagent_interaction.output_text,
+        opening_question=validated_tutor_text(subagent_interaction),
         time_limit_min=args.time_limit_min,
     )

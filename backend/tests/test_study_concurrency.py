@@ -21,7 +21,7 @@ from tests.test_interactions import completed
 from tests.test_repository_integration import reschedule
 
 pytestmark = pytest.mark.integration
-REPORT = '{"summary_for_orchestrator":"Спринт завершён","mastery_score":80}'
+REPORT = '{"status":"completed","summary_for_orchestrator":"Спринт завершён","mastery_score":80,"weak_spots":[]}'
 
 
 @dataclass

@@ -127,6 +127,11 @@ response_format={"type": "text", "mime_type": "application/json", "schema": User
 (`schema` is the wire alias of `TextResponseFormat.schema_`). Then `UserPersonaState.model_validate_json(interaction.output_text)`.
 ⚠ The schema may need `$defs`/`$ref` inlined — tool schema compatibility is tracked in B-05.
 
+B-23 applies this same schema argument to the flat StudyMasteryReport (no references), and validates
+completed/nonempty tutor replies and strict report fields before publishing task state. SDK-validated
+fake requests cover the response_format shape; this change does not add a real provider schema probe.
+Malformed reports return an error with the original session intact, never an invented mastery score.
+
 B-05: all function declarations now use `schemas/function_parameters.py::to_function_parameters`,
 which expands local acyclic references and strips schema titles while preserving parameter names,
 defaults and constraints. This is tested locally, including SDK-validated orchestration requests;

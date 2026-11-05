@@ -73,7 +73,10 @@ async def test_study_session_owner_task_and_current_interaction_are_all_required
     state = AppState()
     state.db_pool = repo.pool
     state.settings = Settings(_env_file=None, gemini_api_key="test")
-    client = FakeLLMClient([completed("tutor-2", "Next question"), completed("tutor-3", '{"mastery_score":80}')])
+    client = FakeLLMClient([
+        completed("tutor-2", "Next question"),
+        completed("tutor-3", '{"status":"completed","mastery_score":80,"weak_spots":[],"summary_for_orchestrator":"Готово"}'),
+    ])
     state.genai_client = client
     request = SubagentTurnRequest(task_id=task_id, subagent_interaction_id="tutor-1", user_answer="BGP")
     for supplied_owner, supplied_task, supplied_session in [

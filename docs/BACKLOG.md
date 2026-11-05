@@ -42,7 +42,7 @@
 | B-20 | Handle concurrent study turns and state changes | done | B-12 |
 | B-21 | Recover queued/running homework after process interruption | done | B-14 |
 | B-22 | Collect unreferenced homework files | done | B-14 |
-| B-23 | Validate study start success and completion reports | todo | B-20 |
+| B-23 | Validate study start success and completion reports | done | B-20 |
 | **Phase 3 — Android builds** ||||
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | todo | O-04 |
 | A-02 | Manifest ↔ code consistency | todo | A-01 |
@@ -481,13 +481,23 @@ task deletion, late cancelled writes, repeated cancellation and shutdown. ADR-02
 no migration, dependency, model or prompt changes. Ruff passed; 296 tests passed (87 PostgreSQL).
 Rebuilt/restarted the API; Docker health and HTTP readiness passed with cleanup enabled.
 
-### B-23 — Validate study outcomes before reporting success · todo
+### B-23 — Validate study outcomes before reporting success · done
 Discovered while reviewing B-20: invalid finish JSON currently fabricates mastery_score=75 and completes
 the sprint; other JSON shapes can fail inconsistently. The start helper returns a spawned session even
 when its task UPDATE affects no row, and does not precheck the owner's active exam task before the API call.
-- [ ] Validate ownership/category/state before starting a tutor, and require a committed task update before success
-- [ ] Validate complete structured mastery reports; reject malformed/invalid/incomplete output without invented scores or completion
-- [ ] Test missing/foreign/non-exam starts, lost update races and invalid final reports without false lock-release signals
+- [x] Validate ownership/category/state before starting a tutor, and require a committed task update before success
+- [x] Validate complete structured mastery reports; reject malformed/invalid/incomplete output without invented scores or completion
+- [x] Test missing/foreign/non-exam starts, lost update races and invalid final reports without false lock-release signals
+
+Start now requires an owned pending/snoozed exam task before material/model access, shares the study
+advisory lock/deadline, and publishes only against its original row version after a valid opening.
+Materials reuse the transaction connection, including with a one-connection pool. Success is returned
+only after commit. Strict four-field mastery validation and a response schema replace fabricated scores;
+malformed/incomplete replies return 502 without advancing the session, allowing retry. No successful
+action/session/completion is returned after lost updates or failed commits. Tests cover task changes,
+contention, timeouts/cancellation, all report fields/types/bounds and real deferred commit failures.
+ADR-025 documents the design; no migration, dependency or prompt/tool changes. Ruff passed;
+381 tests passed (117 PostgreSQL).
 
 ## Phase 3 — Android builds
 
@@ -619,3 +629,4 @@ annotation parameters may differ.
 | 2026-11-05 | Codex | B-20 | Serialized tutor turns per task with nonblocking advisory locks, rechecks, conditional publication and explicit 409/504 behavior. Preserved concurrent task changes and retryability on cancellation/write failures; added B-23 for existing study success/report validation gaps and ADR-022. Ruff passed; pytest: 249 passed (57 PostgreSQL). |
 | 2026-11-05 | Codex | B-21 | Added durable homework claim leases/heartbeats, fenced writes/files, stored attempt limits and checkpoint-based recovery with bounded independent startup polling. Verified crashes, two pollers, heartbeat loss, stale owners, lost commit ack and shutdown. Ruff passed; pytest: 274 passed (75 PostgreSQL). Stopped old API, applied 006 through the rebuilt container and verified healthy non-root recovery-enabled startup; ADR-023 documented. |
 | 2026-11-05 | Codex | B-22 | Added independent grace-based artifact collection with row-locked reference/live-lease checks, file identity rechecks and cancellation-drained unlink. Preserved all checkpoints, legacy ready files and active writes; tested publication/deletion races, late cancelled writes, concurrent collectors, contention, links and lifecycle. ADR-024 documented. Ruff passed; pytest: 296 passed (87 PostgreSQL). Rebuilt/restarted API; healthz returned 200 with cleanup enabled. |
+| 2026-11-05 | Codex | B-23 | Authorized pending/snoozed exam starts before model access, serialized and version-fenced publication, reused the transaction connection for materials and required commit before success. Added strict complete mastery reports and rejected invalid/incomplete tutor replies without invented scores or session advancement. Verified concurrent changes, single-connection operation, retries and deferred commit failures; ADR-025 documented. Ruff passed; pytest: 381 passed (117 PostgreSQL). Rebuilt/restarted API; healthz returned 200. |

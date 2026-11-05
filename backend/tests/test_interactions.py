@@ -191,7 +191,7 @@ async def test_tutor_spawn_starts_fresh_with_compact_profile(
 
 @pytest.mark.parametrize("finish", [False, True])
 async def test_tutor_turn_chains_and_requests_json_only_on_finish(state: AppState, finish: bool) -> None:
-    report = {"summary_for_orchestrator": "Спринт завершён", "mastery_score": 80}
+    report = {"status": "completed", "summary_for_orchestrator": "Спринт завершён", "mastery_score": 80, "weak_spots": []}
     state.genai_client = FakeLLMClient([completed("tutor-2", json.dumps(report) if finish else "Продолжим")])
     response = await subagent.handle_subagent_study_turn(
         SubagentTurnRequest(

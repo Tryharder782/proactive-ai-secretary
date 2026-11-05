@@ -1,9 +1,9 @@
 import asyncio
-import json
 from uuid import UUID
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import ValidationError
 
 from app.api.auth import get_user_id
 
@@ -12,7 +12,9 @@ from app.api.contracts import (
     SubagentTurnResponse,
 )
 from app.runtime import AppState, get_db, get_runtime
+from app.schemas.study import StudyMasteryReport
 from app.services.llm import create_interaction
+from app.services.study import InvalidTutorResponse, validated_tutor_text
 
 router = APIRouter()
 
@@ -39,6 +41,8 @@ async def handle_subagent_study_turn(
             return await _run_study_turn(req, conn, state, user_id)
     except TimeoutError:
         raise HTTPException(504, "Учебный ответ не получен вовремя. Повторите запрос.") from None
+    except (InvalidTutorResponse, ValidationError):
+        raise HTTPException(502, "Тьютор вернул некорректный ответ. Повторите запрос.") from None
 
 
 async def _run_study_turn(
@@ -49,7 +53,7 @@ async def _run_study_turn(
 ) -> SubagentTurnResponse:
     async def is_current() -> bool:
         return await conn.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM tasks_state_machine WHERE id=$1 AND user_id=$2 AND active_interaction_id=$3 AND status='in_progress')",
+            "SELECT EXISTS(SELECT 1 FROM tasks_state_machine WHERE id=$1 AND user_id=$2 AND active_interaction_id=$3 AND status='in_progress' AND category='study_exam')",
             req.task_id,
             user_id,
             req.subagent_interaction_id,
@@ -74,16 +78,18 @@ async def _run_study_turn(
         previous_interaction_id=req.subagent_interaction_id,
         input=user_input,
         generation_config={"thinking_level": "medium", "temperature": 0.3},
-        response_format={"type": "text", "mime_type": "application/json" if req.finish_sprint else "text/plain"},
+        response_format=(
+            {"type": "text", "mime_type": "application/json", "schema": StudyMasteryReport.model_json_schema()}
+            if req.finish_sprint
+            else {"type": "text", "mime_type": "text/plain"}
+        ),
     )
 
-    output_text = interaction.output_text
+    output_text = validated_tutor_text(interaction)
 
     if req.finish_sprint:
-        try:
-            report_json = json.loads(output_text)
-        except json.JSONDecodeError:
-            report_json = {"status": "completed", "mastery_score": 75, "weak_spots": [], "raw": output_text}
+        report = StudyMasteryReport.model_validate_json(output_text)
+        report_json = report.model_dump()
 
         updated = await conn.execute(
             """
@@ -91,9 +97,9 @@ async def _run_study_turn(
             SET status = 'completed',
                 subagent_result_summary = $1::jsonb,
                 active_interaction_id = NULL
-            WHERE id = $2 AND user_id = $3 AND active_interaction_id = $4 AND status = 'in_progress'
+            WHERE id = $2 AND user_id = $3 AND active_interaction_id = $4 AND status = 'in_progress' AND category='study_exam'
             """,
-            json.dumps(report_json, ensure_ascii=False),
+            report.model_dump_json(),
             req.task_id,
             user_id,
             req.subagent_interaction_id,
@@ -103,13 +109,13 @@ async def _run_study_turn(
 
         return SubagentTurnResponse(
             subagent_interaction_id=interaction.id,
-            tutor_reply=report_json.get("summary_for_orchestrator", "Спринт закрыт, отчет сохранен."),
+            tutor_reply=report.summary_for_orchestrator,
             is_completed=True,
             final_report=report_json,
         )
 
     updated = await conn.execute(
-        "UPDATE tasks_state_machine SET active_interaction_id=$1 WHERE id=$2 AND user_id=$3 AND active_interaction_id=$4 AND status='in_progress'",
+        "UPDATE tasks_state_machine SET active_interaction_id=$1 WHERE id=$2 AND user_id=$3 AND active_interaction_id=$4 AND status='in_progress' AND category='study_exam'",
         interaction.id,
         req.task_id,
         user_id,

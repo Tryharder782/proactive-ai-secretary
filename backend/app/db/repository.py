@@ -1,6 +1,6 @@
 import json
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
@@ -450,9 +450,11 @@ class MemoryRepository:
 
                 return dict(row)
 
-    async def fetch_study_material_prefix(self, user_id: UUID, topic: str) -> str:
+    async def fetch_study_material_prefix(
+        self, user_id: UUID, topic: str, *, connection: asyncpg.Connection | None = None
+    ) -> str:
         """Fetches canonical lecture/ticket text for 95% Implicit Caching on gemini-4-argon."""
-        async with self.pool.acquire() as conn:
+        async with (self.pool.acquire() if connection is None else nullcontext(connection)) as conn:
             content = await conn.fetchval(
                 """
                 SELECT canonical_prefix_content
