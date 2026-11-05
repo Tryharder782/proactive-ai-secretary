@@ -168,7 +168,8 @@ Realtime audio is **not** Interactions — it uses `client.aio.live.connect(mode
   `send_tool_response(function_responses=[types.FunctionResponse(id=..., name=..., response={...})])`,
   `send_client_content(...)`, `receive()`, `close()`.
 - The old `session.send(input=LiveClientRealtimeInput(media_chunks=...))` used in `main.py` is legacy — replace.
-- Every `tool_call` received **must** be answered with `send_tool_response`, otherwise the model stalls.
+- Every active `tool_call` must be answered with `send_tool_response`; B-18 suppresses late responses
+  for ids the provider has explicitly cancelled.
 - ✅ `gemini-3.8-live` accepted a real Live setup handshake on 2026-11-04 after Prepay activation.
   B-10 additionally verified an audio chunk with the application tool configuration; full Android streaming remains unverified.
 
@@ -180,7 +181,16 @@ Realtime audio is **not** Interactions — it uses `client.aio.live.connect(mode
   shared dispatcher payloads; the backend sends a separate `tool_result` to the device after this succeeds.
 - `receive()` yields one model turn and then stops; the bridge must loop over new iterators for later turns.
 - `LiveServerContent` exposes input/output transcriptions, interrupted/turn_complete; `LiveServerMessage`
-  exposes `go_away` and `tool_call_cancellation` (the latter is tracked separately in B-18).
+  exposes `go_away` and `tool_call_cancellation`.
+
+✅ B-18 rechecked installed `types.LiveServerToolCallCancellation` on 2026-11-05 (2.34.0):
+`ids: Optional[list[str]]` identifies cancelled calls. Its SDK docstring describes cancellation after
+interruption and warns that calls may already have side effects. Receiving must continue while dispatch
+is running, otherwise the notification is observed only after the operation finishes. Runtime policy:
+skip queued cancelled ids, suppress their model responses, let a running dispatch finish and report its
+actual outcome to the device; never describe a committed action as undone. Responses already in flight
+cannot be retracted. Audio interruption alone does not cancel tools. This policy is verified with fake
+sessions and deterministic race tests; no real provider cancellation was induced.
 
 ✅ Real B-10 smoke check accepted the application configuration with all six converted tools and returned
 an `audio/pcm;rate=24000` chunk after a short text request. No commands were executed during that smoke check.

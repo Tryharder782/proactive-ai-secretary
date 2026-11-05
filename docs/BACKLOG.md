@@ -37,7 +37,7 @@
 | B-15 | Backend Dockerfile + compose service + `/healthz` | done | B-02 |
 | B-16 | Token-budget telemetry (usage logging + budget test) | done | B-04 |
 | B-17 | Include tool declarations in total input-token budget | done | B-05, B-16 |
-| B-18 | Handle provider Live tool-call cancellation notifications | todo | B-10 |
+| B-18 | Handle provider Live tool-call cancellation notifications | done | B-10 |
 | B-19 | Purge expired orchestrator session ownership records | todo | B-12, B-13 |
 | B-20 | Handle concurrent study turns and state changes | todo | B-12 |
 | B-21 | Recover queued/running homework after process interruption | todo | B-14 |
@@ -396,12 +396,21 @@ optimization target covering the full request, not a beta gate or a count with c
 The reproducible probe and full serialized-size regression guards are tested with fakes; no extra real
 calls were made after the three recorded diagnostics. Ruff/pytest remain green (219 passed, 41 PostgreSQL).
 
-### B-18 — Provider Live tool-call cancellation · todo
+### B-18 — Provider Live tool-call cancellation · done
 Discovered while introspecting Live for B-10: the SDK exposes `tool_call_cancellation` notifications.
 The bridge currently reports audio interruption but does not consume this separate cancellation event.
-- [ ] Track cancelled call ids and prevent pending, unexecuted work from starting
-- [ ] Define behavior for cancellation arriving during dispatch versus after a committed action
-- [ ] Test interruption/cancellation races without falsely reporting an action as undone
+- [x] Track cancelled call ids and prevent pending, unexecuted work from starting
+- [x] Define behavior for cancellation arriving during dispatch versus after a committed action
+- [x] Test interruption/cancellation races without falsely reporting an action as undone
+
+Live receives frames independently of its serialized dispatcher queue. Explicit cancelled ids never
+start queued work or receive late model responses; queued replays do not consume another round.
+Running dispatch finishes and reports its actual outcome to the device with cancel_requested=true;
+already-finished actions are not undone/repeated. Cancellation metadata distinguishes not_started,
+running and finished and cannot authorize a lock release. Audio interruption alone leaves tools intact.
+All three pumps are cancelled/awaited on shutdown; normal provider EOF drains queued work.
+SDK fields rechecked locally; deterministic before/during/after/same-frame/replay/disconnect tests pass.
+Ruff passed; pytest: 228 passed (41 PostgreSQL). No real provider cancellation or Android end-to-end claim.
 
 ### B-19 — Expired orchestrator session cleanup · todo
 Discovered in B-12: expiry checks deny access immediately, but ownership records remain physically stored.
@@ -553,3 +562,4 @@ annotation parameters may differ.
 | 2026-11-05 | Codex | B-16 | Added per-turn numeric usage aggregation across tool rounds and unknown/error-path handling; synthetic prompt/full-size guards and reproducible real budget probe. Owner explicitly accepts 4435 input/request and keeps prompts/tools; updated AGENTS.md/ADR-018. Ruff passed; pytest: 219 passed (41 PostgreSQL). |
 | 2026-11-05 | Codex | B-17 | Recorded full-tool/prompt-only/repeat API comparison (4435/2404/4435 input; cached 0), declaration overhead and char-estimate limitations in TOKEN_BUDGET.md/ADR-019. Owner retains current prompts/tools; full request remains the optimization target. Existing tested diagnostic and size guards cover all declarations; 219 tests remain green. |
 | 2026-11-05 | Codex | B-15 (packaging follow-up) | Excluded legacy source bytecode from Docker context, rebuilt/restarted API with B-16 telemetry and verified UID 10001, no source pyc/dotenv, and healthy startup. Existing data volumes preserved. |
+| 2026-11-05 | Codex | B-18 | Added responsive Live tool cancellation with a separate serialized dispatch queue, cancelled-id/replay guards and truthful running/finished result reporting. Verified pending/same-frame/in-flight/committed/interruption/disconnect races; SDK/architecture and ADR-020 updated. Restarted stopped Docker engine for DB checks; Ruff passed; pytest: 228 passed (41 PostgreSQL). |

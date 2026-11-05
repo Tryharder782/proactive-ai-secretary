@@ -65,6 +65,100 @@ async def _run_background_job(job: BackgroundJob) -> None:
         logger.warning("Live background job failed")
 
 
+class LiveToolQueue:
+    """Keep receiving cancellation while serialized dispatcher calls are in flight."""
+
+    def __init__(self, session: Any, websocket: WebSocket, ctx: ToolContext, jobs: list[asyncio.Task[None]]) -> None:
+        self.session, self.websocket, self.ctx, self.jobs = session, websocket, ctx, jobs
+        self.queue: asyncio.Queue[tuple[list[types.FunctionCall], bool]] = asyncio.Queue()
+        self.completed: dict[str, ToolOutcome] = {}
+        self.seen: set[str] = set()
+        self.cancelled: set[str] = set()
+        self.running: set[str] = set()
+        self.rounds = 0
+
+    def enqueue(self, calls: list[types.FunctionCall]) -> None:
+        new_calls = any(not call.id or call.id not in self.seen | self.cancelled for call in calls)
+        capped = new_calls and self.rounds >= self.ctx.state.settings.max_tool_rounds
+        if new_calls and not capped:
+            self.rounds += 1
+        self.seen.update(call.id for call in calls if call.id)
+        self.queue.put_nowait((calls, capped))
+
+    async def cancel(self, ids: list[str]) -> None:
+        self.cancelled.update(ids)
+        await self.websocket.send_json(
+            {
+                "type": "tool_cancelled",
+                "calls": [
+                    {
+                        "call_id": call_id,
+                        "execution_state": (
+                            "finished"
+                            if call_id in self.completed
+                            else "running"
+                            if call_id in self.running
+                            else "not_started"
+                        ),
+                    }
+                    for call_id in ids
+                ],
+            }
+        )
+
+    async def run(self) -> str:
+        while True:
+            calls, capped = await self.queue.get()
+            try:
+                outcomes = []
+                for call in calls:
+                    if call.id and call.id in self.cancelled:
+                        continue
+                    if call.id and call.id in self.completed:
+                        outcome = self.completed[call.id]
+                    elif capped:
+                        outcome = ToolOutcome(
+                            {"error": "tool_round_limit", "message": "Лимит команд исчерпан."}, is_error=True
+                        )
+                    else:
+                        if call.id:
+                            self.running.add(call.id)
+                        try:
+                            # Never abort a running dispatch on a provider cancellation: it may have committed.
+                            outcome = await dispatch(call.name, call.args or {}, self.ctx)
+                        finally:
+                            if call.id:
+                                self.running.discard(call.id)
+                        for job in outcome.background_jobs:
+                            self.jobs.append(asyncio.create_task(_run_background_job(job)))
+                        if call.id:
+                            self.completed[call.id] = outcome
+                    outcomes.append((call, outcome))
+                responses = [
+                    types.FunctionResponse(id=call.id, name=call.name, response=jsonable_encoder(outcome.payload))
+                    for call, outcome in outcomes
+                    if not call.id or call.id not in self.cancelled
+                ]
+                if responses:
+                    await self.session.send_tool_response(function_responses=responses)
+                for call, outcome in outcomes:
+                    frame = device_tool_result(call.name, call.id, outcome)
+                    if call.id and call.id in self.cancelled:
+                        frame["cancel_requested"] = True
+                    await self.websocket.send_json(frame)
+                if capped and outcomes:
+                    await self.websocket.send_json(
+                        {
+                            "type": "error",
+                            "code": "tool_round_limit",
+                            "message": "Достигнут лимит команд. Начните новый голосовой запрос.",
+                        }
+                    )
+                    return "tool_round_limit"
+            finally:
+                self.queue.task_done()
+
+
 @router.websocket("/ws/v1/live-voice")
 async def live_voice_negotiation_ws(
     websocket: WebSocket, user_id: UUID = Depends(get_ws_user_id), state: AppState = Depends(get_runtime)
@@ -89,6 +183,8 @@ async def live_voice_negotiation_ws(
             await session.send_client_content(
                 turns=types.Content(role="user", parts=[types.Part.from_text(text=dynamic_input)]), turn_complete=False
             )
+
+            executor = LiveToolQueue(session, websocket, ctx, jobs)
 
             async def client_to_gemini() -> str:
                 while True:
@@ -116,8 +212,6 @@ async def live_voice_negotiation_ws(
                         raise ValueError("Unsupported Live control frame")
 
             async def gemini_to_client() -> str:
-                completed_calls: dict[str, ToolOutcome] = {}
-                rounds = 0
                 while True:
                     received = False
                     # SDK receive() stops at each completed model turn; keep listening for later turns.
@@ -151,59 +245,29 @@ async def live_voice_negotiation_ws(
                                     {"type": "transcript", "source": "assistant", "text": "", "interrupted": True}
                                 )
                             if content.turn_complete:
-                                rounds = 0
+                                executor.rounds = 0
+                        if response.tool_call_cancellation is not None:
+                            await executor.cancel(response.tool_call_cancellation.ids or [])
                         calls = response.tool_call.function_calls if response.tool_call else []
                         if calls:
-                            new_calls = any(not call.id or call.id not in completed_calls for call in calls)
-                            capped = new_calls and rounds >= state.settings.max_tool_rounds
-                            if new_calls and not capped:
-                                rounds += 1
-                            outcomes = []
-                            for call in calls:
-                                if call.id and call.id in completed_calls:
-                                    outcome = completed_calls[call.id]
-                                elif capped:
-                                    outcome = ToolOutcome(
-                                        {"error": "tool_round_limit", "message": "Лимит команд исчерпан."},
-                                        is_error=True,
-                                    )
-                                else:
-                                    outcome = await dispatch(call.name, call.args or {}, ctx)
-                                    for job in outcome.background_jobs:
-                                        jobs.append(asyncio.create_task(_run_background_job(job)))
-                                    if call.id:
-                                        completed_calls[call.id] = outcome
-                                outcomes.append((call, outcome))
-                            await session.send_tool_response(
-                                function_responses=[
-                                    types.FunctionResponse(
-                                        id=call.id, name=call.name, response=jsonable_encoder(outcome.payload)
-                                    )
-                                    for call, outcome in outcomes
-                                ]
-                            )
-                            for call, outcome in outcomes:
-                                await websocket.send_json(device_tool_result(call.name, call.id, outcome))
-                            if capped:
-                                await websocket.send_json(
-                                    {
-                                        "type": "error",
-                                        "code": "tool_round_limit",
-                                        "message": "Достигнут лимит команд. Начните новый голосовой запрос.",
-                                    }
-                                )
-                                return "tool_round_limit"
+                            executor.enqueue(calls)
                         if response.go_away is not None:
+                            await executor.queue.join()
                             return "server_closing"
                     if not received:
+                        await executor.queue.join()
                         return "server_closed"
 
-            pumps = [asyncio.create_task(client_to_gemini()), asyncio.create_task(gemini_to_client())]
+            pumps = [
+                asyncio.create_task(client_to_gemini()),
+                asyncio.create_task(gemini_to_client()),
+                asyncio.create_task(executor.run()),
+            ]
             try:
                 done, _ = await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
                 # Read every completed result so simultaneous failures cannot go unobserved.
                 results = [task.result() for task in done]
-                reason = results[0]
+                reason = "tool_round_limit" if "tool_round_limit" in results else results[0]
             finally:
                 for task in pumps:
                     if not task.done():

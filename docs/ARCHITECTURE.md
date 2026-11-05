@@ -216,6 +216,7 @@ Server → client:
 | `{"type":"transcript","source":"user|assistant","text":"...","finished":true}` | Speech transcription; `finished` is optional for model text parts |
 | `{"type":"transcript","source":"assistant","text":"","interrupted":true}` | Stop queued assistant playback because the model turn was interrupted |
 | `{"type":"tool_result","call_id":"...","name":"...","ok":true,"result":{...}}` | Command executed by the shared backend dispatcher, with a response sent back to Live before device confirmation |
+| `{"type":"tool_cancelled","calls":[{"call_id":"...","execution_state":"not_started|running|finished"}]}` | Provider requested cancellation; state reports execution progress and does not claim rollback |
 | `{"type":"error","code":"...","message":"..."}` | Session/round-limit error; message is safe for display and contains no raw SDK exception details |
 | `{"type":"session_end","reason":"..."}` | Terminal notification; best effort if the peer has already disconnected |
 
@@ -230,8 +231,19 @@ turns. Tool batches are limited by `max_tool_rounds` per model turn, reset on `t
 receive error responses and the session ends with `tool_round_limit`. Replayed call ids in the same session
 reuse their cached outcome without repeating writes or background jobs. Jobs start immediately and are
 awaited after ordinary disconnect; handler cancellation cancels/awaits jobs and both pumps. This is not
-durable job storage (B-14). `session_end.reason` is one of `client_disconnected`, `client_finished`,
+durable job execution (recovery remains B-21). `session_end.reason` is one of `client_disconnected`, `client_finished`,
 `server_closed`, `server_closing`, `tool_round_limit`, `error`; terminal session errors close with 1011.
+
+B-18 separates receiving from a serialized tool queue, keeping cancellation/audio responsive during
+dispatch. Explicit `tool_call_cancellation.ids` marks cancelled ids, including a later replay or a call
+in the same frame. Calls not yet started are skipped without a successful device acknowledgment.
+A running dispatch is not aborted by this notification: it may already have committed. Its actual
+result still goes to the device, with `cancel_requested=true`; cancelled ids do not get a late model
+response. A cancellation after execution is reported as finished and does not undo/repeat the action.
+Already-sent/in-flight responses cannot be retracted. The notification itself cannot release the Android
+lock. Audio `interrupted` alone does not cancel tools or background jobs already accepted by dispatch.
+On normal provider EOF the queue drains before closure; transport shutdown cancels/awaits all three
+pumps (input, output, tool queue). No automatic compensating database changes are attempted.
 Dedicated handling of provider `tool_call_cancellation` notifications remains B-18.
 
 ## 7. Android entry points

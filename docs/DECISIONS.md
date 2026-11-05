@@ -169,3 +169,11 @@
 - **Date:** 2026-11-05
 - **Status:** Accepted; owner keeps current prompts/tools per ADR-018
 - **Decision:** Include all six declarations in size reports and real request comparisons. Record the measured ten-task prompt-only/full/repeat inputs as 2404/4435/4435 and cached counts as 0/0/0. The 2031-token declaration overhead is part of total_input_tokens; initial_input_tokens=2402 does not account for it in this sample. Character/4 underestimates actual usage and is only a size guard. Keep static prefix structure but claim caching only when provider counters demonstrate it. The owner-approved current baseline supersedes enforcing 300-600 as a beta ceiling; the optimization target concerns the complete request, including any cached declarations. No tool/router/prompt changes and no extra dependencies. TOKEN_BUDGET.md preserves the fixture, measured limits and reproduction command; logical multi-call turns are aggregated separately from this single-request baseline.
+
+
+---
+
+## ADR-020 — Responsive Live cancellation with truthful side-effect reporting (B-18)
+- **Date:** 2026-11-05
+- **Status:** Accepted
+- **Decision:** Separate the Live receiver from a serialized tool queue so tool_call_cancellation.ids is handled during a running dispatch. Skip not-started cancelled calls, suppress late model results for known cancelled ids, and retain replay/round accounting at enqueue time. Do not abort a running dispatcher on provider cancellation because it may already have committed; report the actual device result with cancel_requested=true. Finished actions/background jobs are not compensated or labelled undone; interruption without explicit ids does not cancel tools. Send cancellation metadata (not_started/running/finished), which never authorizes lock release. Responses already sent/in-flight cannot be retracted. Drain queued work on normal provider EOF; own and cancel/await input/output/tool pumps on transport closure or handler cancellation. SDK 2.34.0 fields/docstrings verified locally; tests use deterministic gated fake streams rather than real provider cancellation. No dependencies or prompt/tool declaration changes.
