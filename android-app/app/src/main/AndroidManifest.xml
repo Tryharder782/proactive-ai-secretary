@@ -35,7 +35,6 @@
         tools:ignore="ProtectedPermissions" />
 
     <application
-        android:name=".LifeManagerApp"
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
@@ -61,8 +60,20 @@
 
         <service
             android:name=".voice.ProactiveVoiceSessionService"
-            android:exported="false"
+            android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <service
+            android:name=".voice.ProactiveRecognitionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SPEECH_RECOGNITION">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/recognition_service" />
+        </service>
 
         <!-- Fallback Assist Activity if user holds Power Button via standard ASSIST role -->
         <activity
@@ -82,17 +93,11 @@
         <!-- 2. PATH B: ANDROID 17 NATIVE MCP & APPFUNCTIONS SERVICE         -->
         <!--    Exposes local tools (`schedule_smart_task`, etc.) to OS      -->
         <!-- =============================================================== -->
+        <!-- The plain provider is not a Service. The alpha01 sidecar service cannot load on our API 37 image. -->
+        <!-- Register the current platform implementation with generated inventory/invokers in A-11. -->
         <service
-            android:name=".mcp.ProactiveMcpAppFunctionService"
-            android:exported="true"
-            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
-            <intent-filter>
-                <action android:name="androidx.appfunctions.AppFunctionService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.app.appfunctions.schema"
-                android:value="ai.lifemanager.escalator.mcp.schema_v2026" />
-        </service>
+            android:name="androidx.appfunctions.service.ExtensionAppFunctionService"
+            tools:node="remove" />
 
         <!-- =============================================================== -->
         <!-- 3. ESCALATION ENGINE ("ПИНОК ПОД ЗАД")                          -->
@@ -128,15 +133,3 @@
 
     </application>
 </manifest>
-
-<!-- ======================================================================= -->
-<!-- Below: res/xml/voice_interaction_service.xml (include in Android project) -->
-<!--
-<?xml version="1.0" encoding="utf-8"?>
-<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:sessionService="ai.lifemanager.escalator.voice.ProactiveVoiceSessionService"
-    android:recognitionService="ai.lifemanager.escalator.voice.ProactiveVoiceInteractionService"
-    android:supportsAssist="true"
-    android:supportsLaunchVoiceAssistFromKeyguard="true"
-    android:supportsLocalInteraction="true" />
--->

@@ -306,8 +306,18 @@ Dedicated handling of provider `tool_call_cancellation` notifications remains B-
   24 kHz down over `/ws/v1/live-voice` with a device bearer header.
 - **Path B — Android 17 system agent:** `@AppFunction` tools `schedule_smart_task`, `reschedule_freeform`,
   `delegate_homework`, `start_exam_prep` — each forwards a synthesized phrase to `voice-turn`.
+  The provider is a plain class in mcp/. Registration/discovery is pending A-11; A-02 removes the
+  alpha01 sidecar Service entry because its superclass is absent on the API 37 test image.
 - **Escalation:** `EscalationAlarmScheduler` (caches TTS audio, arms alarm) → `EscalationAlarmReceiver`
   (wakelock) → `EscalationForegroundService` (notification with full-screen intent) → `FullScreenLockActivity`.
+
+A-02 uses the framework Application, a minimal QuickAssistOverlayActivity for ASSIST/VOICE_COMMAND
+and voice settings, and a real protected RecognitionService metadata target. The recognition adapter
+does not capture audio: it returns ERROR_CLIENT for native SpeechRecognizer requests and is not
+selectable as the default recognizer. Existing Live audio is separate. The session service is exported
+behind BIND_VOICE_INTERACTION so the framework can bind across UIDs. Full session lifecycle, permission
+onboarding and Live correctness remain A-06/A-07/A-09. Instrumented API 37 tests verify declared types,
+attached metadata/permissions, Assist launch/recreation and the actual recognition callback.
 
 ### 7.1 Minimal authentication (B-12)
 

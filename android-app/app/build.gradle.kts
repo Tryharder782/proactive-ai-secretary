@@ -24,6 +24,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "2026.11.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "DEVICE_API_TOKEN", "\"$deviceApiToken\"")
     }
 
@@ -54,4 +55,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.appfunctions)
     implementation(libs.appfunctions.service)
+    androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.test.junit)
 }

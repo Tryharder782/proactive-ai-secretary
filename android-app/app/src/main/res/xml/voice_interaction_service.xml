@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:sessionService="ai.lifemanager.escalator.voice.ProactiveVoiceSessionService"
-    android:recognitionService="ai.lifemanager.escalator.voice.ProactiveVoiceInteractionService"
+    android:recognitionService="ai.lifemanager.escalator.voice.ProactiveRecognitionService"
+    android:settingsActivity="ai.lifemanager.escalator.voice.QuickAssistOverlayActivity"
     android:supportsAssist="true"
     android:supportsLaunchVoiceAssistFromKeyguard="true"
     android:supportsLocalInteraction="true" />

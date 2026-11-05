@@ -45,7 +45,7 @@
 | B-23 | Validate study start success and completion reports | done | B-20 |
 | **Phase 3 — Android builds** ||||
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | done | O-04 |
-| A-02 | Manifest ↔ code consistency | todo | A-01 |
+| A-02 | Manifest ↔ code consistency | done | A-01 |
 | A-03 | Split Kotlin files, one class per file | todo | A-02 |
 | A-04 | `BuildConfig` for backend URLs / token; debug network config | todo | A-01 |
 | A-05 | Networking layer: OkHttp 4 API, typed DTOs, error handling | todo | A-03, A-04 |
@@ -543,22 +543,37 @@ No fake SDK classes or source exclusions were added. Manifest component wiring r
 Verified assembleDebug, refreshed wrapper launch, APK v2 signature and package/SDK 37/Russian label.
 ADR-026 records the toolchain/dependency choices. Ruff passed; 381 backend tests passed (117 PostgreSQL).
 
-### A-02 — Manifest ↔ code · todo
-- [ ] `.LifeManagerApp` (manifest line 39) does not exist → create `Application` class or remove attribute
-- [ ] `.voice.QuickAssistOverlayActivity` (line 69) does not exist → implement minimal activity or remove
-- [ ] Manifest registers `.mcp.ProactiveMcpAppFunctionService` (line 86) but the class is in package `...voice` → move class to `mcp/`
-- [ ] `res/xml/voice_interaction_service.xml`: `recognitionService` must point to a `RecognitionService` (not the VoiceInteractionService) — implement a stub or follow current Android docs; add `settingsActivity` if required
-- [ ] Remove the commented duplicate XML block at the end of the manifest
+### A-02 — Manifest ↔ code · done
+- [x] `.LifeManagerApp` (manifest line 39) does not exist → create `Application` class or remove attribute
+- [x] `.voice.QuickAssistOverlayActivity` (line 69) does not exist → implement minimal activity or remove
+- [x] Manifest registers `.mcp.ProactiveMcpAppFunctionService` (line 86) but the class is in package `...voice` → move class to `mcp/`
+- [x] `res/xml/voice_interaction_service.xml`: `recognitionService` must point to a `RecognitionService` (not the VoiceInteractionService) — implement a stub or follow current Android docs; add `settingsActivity` if required
+- [x] Remove the commented duplicate XML block at the end of the manifest
 
-A-01 confirmed that the alpha01 provider is a plain annotated class, not an Android Service.
-Align the explicit manifest declaration with the library's real service/provider model; moving the
-provider alone must not register a plain class as a Service. Generated metadata/discovery remain A-11.
+Removed the nonexistent Application override and duplicate XML. Added a minimal Russian Assist/settings
+Activity, moved the unchanged plain provider into mcp/, and removed its invalid Service declaration.
+The legacy alpha01 library service also fails class loading on the API 37 Google APIs image because
+com.android.extensions.appfunctions.AppFunctionService is absent; remove that merged entry until A-11
+registers a compatible implementation with generated handlers. No functions are advertised as ready.
+
+Voice metadata now resolves a real, non-default-selectable RecognitionService adapter that explicitly
+returns ERROR_CLIENT without microphone/model access. The session service is exported for framework
+binding behind BIND_VOICE_INTERACTION, and both services retain their protected binding permissions.
+settingsActivity resolves the Assist screen. This adapter is a declared bootstrap stub, not a native
+speech implementation; the Live transport/Compose session lifecycle remain A-09/A-06.
+
+Verified assembleDebug and four instrumented tests on API 37: all component base classes, actual attached
+XML metadata and permissions, Assist launch/recreation, and real SpeechRecognizer error callbacks.
+Installed the APK and visually checked the cold-started Assist screen. Ruff passed; 381 backend tests
+passed (117 PostgreSQL). ADR-027 records component choices and test-only dependencies.
 
 ### A-03 — File structure · todo
 Split the two mega-files into one class per file: `live/GeminiLiveAudioClient.kt`, `net/BackendOrchestratorRestClient.kt`,
 `voice/*Service.kt`, `voice/ui/PowerButtonVoiceOverlaySheet.kt`, `mcp/ProactiveMcpAppFunctionService.kt`,
 `escalation/{EscalationAlarmScheduler,EscalationAlarmReceiver,EscalationForegroundService,FullScreenLockActivity}.kt`,
 `escalation/ui/FullScreenEscalationLockScreen.kt`. No behaviour change.
+
+A-02 already moved the AppFunctions provider into its own mcp/ file; preserve its current namespace.
 
 ### A-04 — Build config · todo
 URL `https://api.lifemanager.ai` / `wss://...` is hardcoded in 4 places; B-12 removed client-supplied user IDs
@@ -615,6 +630,8 @@ The original `ProactiveMcpAppFunctionService` extended a nonexistent `AppFunctio
 unsupported annotation arguments. A-01 retained alpha01 and made the plain provider compile with
 `appfunctions-service` / `@AppFunction(isEnabled=true)` after inspecting the published sources.
 KSP is still absent; the real Jetpack API/discovery must be checked against current releases.
+The alpha01 sidecar Service entry is removed in A-02 because its superclass cannot load on the test
+image. Register the current platform-compatible implementation and generated inventory/invokers here.
 - [ ] Check current `androidx.appfunctions` docs/version, add `appfunctions-service` + KSP compiler as required
 - [ ] Functions compile and are discoverable (verify with `adb shell cmd app_function list-app-functions` or current equivalent)
 
@@ -667,3 +684,4 @@ KSP is still absent; the real Jetpack API/discovery must be checked against curr
 | 2026-11-05 | Codex | B-23 | Authorized pending/snoozed exam starts before model access, serialized and version-fenced publication, reused the transaction connection for materials and required commit before success. Added strict complete mastery reports and rejected invalid/incomplete tutor replies without invented scores or session advancement. Verified concurrent changes, single-connection operation, retries and deferred commit failures; ADR-025 documented. Ruff passed; pytest: 381 passed (117 PostgreSQL). Rebuilt/restarted API; healthz returned 200. |
 | 2026-11-05 | Codex | O-04 | Installed checksum-verified Android Studio Rabbit 2 2026.2.2.8 side by side, command-line tools 23/Android CLI 1.1.16717390, Platform 37.0 r2, Build Tools 37.0.0, Emulator 37.2.13 and Google APIs x86_64 image r8. Preserved existing IDE/SDK/AVD; added versioned Start Menu shortcut. Created AssistantSecretary_API_37 and verified WHPX, ADB device readiness, completed boot, SDK 37/release 17. Ruff passed; pytest: 381 passed (117 PostgreSQL). A-01 is now unblocked. |
 | 2026-11-05 | Codex | A-01 | Added verified Gradle 9.4.1 wrapper, AGP 9.2.1/built-in Kotlin 2.2.10 catalog, JVM 21, AndroidX/build settings and native theme/Russian labels/vector icon. Fixed AppFunctions alpha01 annotation/provider and OkHttp 4 syntax needed to compile without fake SDK classes. assembleDebug passed with refreshed wrapper; verified APK v2 signature, package/API 37 and label. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-026 documents the compatibility baseline; component wiring and function discovery remain A-02/A-11. |
+| 2026-11-05 | Codex | A-02 | Fixed Application/Assist/voice-session/recognizer declarations, moved the plain AppFunctions provider to mcp and removed invalid provider/legacy sidecar Service entries. Added Russian Assist/settings UI and a protected non-default recognition adapter with explicit error responses. assembleDebug and 4 on-device instrumentation tests passed on API 37; installed APK cold-start and native assistant-settings shortcut visually verified. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-027 records component decisions and test-only dependencies; AppFunctions registration remains A-11. |

@@ -104,7 +104,8 @@ Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass onc
 - `backend/app/db/migrate.py`, `db/pool.py` — checksummed migrations/legacy adoption and asyncpg vector codec
 - `backend/migrations/002_database_hygiene.sql` — idempotent schema repairs and persona defaults; applied SQL stays immutable
 - `backend/tests/` — pytest suite (`xfail` tests mark known bugs; flip them when fixing the ticket)
-- `android-app/.../voice/PowerButtonAndMcpService.kt` — Live audio client, power-button overlay, AppFunctions, REST client
+- `android-app/.../voice/PowerButtonAndMcpService.kt` — Live audio client, power-button overlay, REST client
+- `android-app/.../mcp/ProactiveMcpAppFunctionService.kt` — annotated AppFunctions provider; registration remains A-11
 - `android-app/.../escalation/EscalationEngineAndFullScreenLock.kt` — alarms, receiver, FGS, `FullScreenLockActivity`
 - `docs/` — `BACKLOG.md` (work queue), `ARCHITECTURE.md`, `DECISIONS.md`, `sdk-reference/`
 - `.agents/skills/` — on-demand skills: `gemini-interactions-api`, `android17-escalation-mcp`, `token-budget-audit`

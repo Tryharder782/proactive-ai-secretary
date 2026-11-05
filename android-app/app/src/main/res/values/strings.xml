@@ -2,4 +2,8 @@
 <resources>
     <string name="app_name">Ассистент-секретарь</string>
     <string name="assistant_service_name">Ассистент</string>
+    <string name="assist_setup_message">Откройте настройки Android, чтобы выбрать голосового ассистента.</string>
+    <string name="assist_open_settings">Настройки ассистента</string>
+    <string name="assist_close">Закрыть</string>
+    <string name="assist_settings_unavailable">Настройки ассистента недоступны на этом устройстве.</string>
 </resources>

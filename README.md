@@ -57,8 +57,27 @@ Build Tools 37.0.0; Gradle 9.4.1 закреплён в wrapper с контрол
 Kotlin AGP, поэтому отдельный `org.jetbrains.kotlin.android` не применяется. Java и Kotlin целятся в JVM 21.
 
 Результат: `android-app/app/build/outputs/apk/debug/app-debug.apk`. Подпись и параметры API 37 проверены.
-Настройка компонентов приложения и запуск на устройстве продолжаются в A-02; UI запуска — в A-07.
+Компоненты исправлены в A-02: экран Assist запускается на Android 17 и открывает системные настройки.
+Главный экран запуска и разрешения остаются в A-07; жизненный цикл голосовой сессии — в A-06.
 AppFunctions пока компилируются с API alpha01; актуальная версия, KSP и обнаружение функций — A-11.
+Старый sidecar-сервис этой библиотеки исключён из Manifest после ошибки загрузки на тестовом образе.
+`RecognitionService` — служебный адаптер с явным ответом об ошибке; голосовой поток использует Live API.
+
+Четыре инструментальных теста проверяют Manifest, метаданные, запуск Assist и ответ адаптера:
+
+```powershell
+# Из android-app/, при запущенном эмуляторе; выберите serial из adb devices.
+$env:ANDROID_SERIAL = 'emulator-5580'
+.\gradlew.bat connectedDebugAndroidTest
+```
+
+После тестов Gradle может удалить установленные тестовые пакеты. Для отдельного запуска экрана Assist:
+
+```powershell
+$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+& $adb -s emulator-5580 install -r app/build/outputs/apk/debug/app-debug.apk
+& $adb -s emulator-5580 shell am start -W -a android.intent.action.ASSIST -p ai.lifemanager.escalator
+```
 
 ### 2. Переменные окружения и база данных PostgreSQL + `pgvector`
 ```powershell
