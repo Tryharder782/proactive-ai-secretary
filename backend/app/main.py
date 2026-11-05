@@ -28,6 +28,7 @@ from app.config import Settings
 from app.db.pool import init_connection
 from app.runtime import AppState
 from app.services.artifacts import LocalArtifactStore
+from app.workers.artifact_cleanup import run_artifact_cleanup
 from app.workers.scheduler import run_archivist_scheduler
 from app.workers.homework_recovery import run_homework_recovery
 
@@ -58,6 +59,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     scheduler = None
     homework_recovery = None
+    artifact_cleanup = None
     try:
         state.genai_client = genai.Client(api_key=state.settings.gemini_api_key.get_secret_value())
         state.artifact_store = LocalArtifactStore(state.settings.artifact_directory)
@@ -65,9 +67,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             scheduler = asyncio.create_task(run_archivist_scheduler(state), name="nightly-archivist")
         if state.settings.homework_recovery_enabled:
             homework_recovery = asyncio.create_task(run_homework_recovery(state), name="homework-recovery")
+        if state.settings.artifact_cleanup_enabled:
+            artifact_cleanup = asyncio.create_task(run_artifact_cleanup(state), name="artifact-cleanup")
         yield
     finally:
-        tasks = [task for task in (scheduler, homework_recovery) if task is not None]
+        tasks = [task for task in (scheduler, homework_recovery, artifact_cleanup) if task is not None]
         for task in tasks:
             task.cancel()
         if tasks:

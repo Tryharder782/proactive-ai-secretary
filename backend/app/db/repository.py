@@ -1,4 +1,6 @@
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
@@ -20,6 +22,24 @@ from app.schemas.tools import (
 class MemoryRepository:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
+
+    @asynccontextmanager
+    async def unreferenced_homework_file(self, task_id: UUID, key: str, *, temporary: bool) -> AsyncIterator[bool]:
+        """Serialize the final reference/lease check and unlink with all job mutations."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute("SET LOCAL lock_timeout='1s'")
+            row = await conn.fetchrow(
+                """
+                SELECT artifact_key,lease_token,status='running' AND lease_expires_at > clock_timestamp() AS live
+                FROM homework_jobs WHERE task_id=$1 FOR UPDATE
+            """,
+                task_id,
+            )
+            referenced = row is not None and row["artifact_key"] == key
+            live_write = row is not None and row["live"] and (
+                temporary or key.rsplit("/", 1)[-1] == f"{row['lease_token']}.md"
+            )
+            yield not (referenced or live_write)
 
     async def queue_homework(self, user_id: UUID, args: DelegateHomeworkWorkerArgs, *, attempt_limit: int = 3) -> UUID:
         task_id, generation = UUID(args.task_id), uuid4()

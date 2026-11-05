@@ -41,7 +41,7 @@
 | B-19 | Purge expired orchestrator session ownership records | done | B-12, B-13 |
 | B-20 | Handle concurrent study turns and state changes | done | B-12 |
 | B-21 | Recover queued/running homework after process interruption | done | B-14 |
-| B-22 | Collect unreferenced homework files | todo | B-14 |
+| B-22 | Collect unreferenced homework files | done | B-14 |
 | B-23 | Validate study start success and completion reports | todo | B-20 |
 | **Phase 3 — Android builds** ||||
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | todo | O-04 |
@@ -463,14 +463,23 @@ No new dependencies or prompts. Local API was stopped before the lease-aware upg
 is applied, the rebuilt non-root container is healthy with recovery enabled, and old volumes are intact.
 B-22 remains responsible for collecting unreferenced private files.
 
-### B-22 — Unreferenced homework file cleanup · todo
+### B-22 — Unreferenced homework file cleanup · done
 Discovered in B-14: filesystem writes cannot share the PostgreSQL publication transaction. A failed
 publication, deleted task or cancelled thread-backed write can leave a private unreferenced file.
-- [ ] Collect old unreferenced generation/temporary files with a grace period, preserving active/ready work
-- [ ] Test cleanup racing publication, cancelled writes and task deletion
+- [x] Collect old unreferenced generation/temporary files with a grace period, preserving active/ready work
+- [x] Test cleanup racing publication, cancelled writes and task deletion
 
 B-21 adds running/failed checkpoints and claim-specific filenames: preserve every referenced checkpoint
 and the current live lease's file while collecting unreferenced files; ready files may use legacy generation names.
+
+Implemented an independent startup/hourly collector with a configurable 24-hour grace. Each deletion
+rechecks references/live leases under a job-row lock and file identity/mtime immediately before unlink.
+Keep checkpoints in every status and live temporary work; drain cancelled filesystem operations before
+releasing the guard. Ignore links/junctions and foreign names; retry locked/open files on later passes.
+Verified publication after scanning and uncommitted checkpoints, concurrent collectors, lease expiry,
+task deletion, late cancelled writes, repeated cancellation and shutdown. ADR-024 records the design;
+no migration, dependency, model or prompt changes. Ruff passed; 296 tests passed (87 PostgreSQL).
+Rebuilt/restarted the API; Docker health and HTTP readiness passed with cleanup enabled.
 
 ### B-23 — Validate study outcomes before reporting success · todo
 Discovered while reviewing B-20: invalid finish JSON currently fabricates mastery_score=75 and completes
@@ -609,3 +618,4 @@ annotation parameters may differ.
 | 2026-11-05 | Codex | B-19 | Added bounded expired-session cleanup to each shared scheduler poll, with SKIP LOCKED concurrency, live-record preservation, timeout and failure isolation. ADR-021/architecture updated. Ruff passed; pytest: 234 passed (44 PostgreSQL). |
 | 2026-11-05 | Codex | B-20 | Serialized tutor turns per task with nonblocking advisory locks, rechecks, conditional publication and explicit 409/504 behavior. Preserved concurrent task changes and retryability on cancellation/write failures; added B-23 for existing study success/report validation gaps and ADR-022. Ruff passed; pytest: 249 passed (57 PostgreSQL). |
 | 2026-11-05 | Codex | B-21 | Added durable homework claim leases/heartbeats, fenced writes/files, stored attempt limits and checkpoint-based recovery with bounded independent startup polling. Verified crashes, two pollers, heartbeat loss, stale owners, lost commit ack and shutdown. Ruff passed; pytest: 274 passed (75 PostgreSQL). Stopped old API, applied 006 through the rebuilt container and verified healthy non-root recovery-enabled startup; ADR-023 documented. |
+| 2026-11-05 | Codex | B-22 | Added independent grace-based artifact collection with row-locked reference/live-lease checks, file identity rechecks and cancellation-drained unlink. Preserved all checkpoints, legacy ready files and active writes; tested publication/deletion races, late cancelled writes, concurrent collectors, contention, links and lifecycle. ADR-024 documented. Ruff passed; pytest: 296 passed (87 PostgreSQL). Rebuilt/restarted API; healthz returned 200 with cleanup enabled. |

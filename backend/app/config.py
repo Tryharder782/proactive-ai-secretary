@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     homework_recovery_enabled: bool = True
     homework_recovery_poll_seconds: float = Field(default=5, gt=0, le=60)
     homework_recovery_concurrency: int = Field(default=2, ge=1, le=16)
+    artifact_cleanup_enabled: bool = True
+    artifact_cleanup_grace_seconds: float = Field(default=86400, ge=60)
+    artifact_cleanup_poll_seconds: float = Field(default=3600, ge=1)
 
     @field_validator("artifact_directory")
     @classmethod

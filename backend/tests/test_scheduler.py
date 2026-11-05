@@ -111,7 +111,8 @@ async def test_lifespan_owns_scheduler_and_stops_it_before_closing_pool(
     body_failure: bool,
 ) -> None:
     settings = Settings(
-        _env_file=None, gemini_api_key="test", archivist_enabled=enabled, homework_recovery_enabled=False
+        _env_file=None, gemini_api_key="test", archivist_enabled=enabled, homework_recovery_enabled=False,
+        artifact_cleanup_enabled=False,
     )
     started, stopped = asyncio.Event(), asyncio.Event()
 

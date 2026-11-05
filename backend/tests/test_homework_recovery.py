@@ -118,7 +118,8 @@ async def test_lifespan_stops_recovery_before_database_shutdown(
     monkeypatch: pytest.MonkeyPatch, enabled: bool, body_failure: bool
 ) -> None:
     settings = Settings(
-        _env_file=None, gemini_api_key="test", archivist_enabled=False, homework_recovery_enabled=enabled
+        _env_file=None, gemini_api_key="test", archivist_enabled=False, homework_recovery_enabled=enabled,
+        artifact_cleanup_enabled=False,
     )
     entered, stopped = asyncio.Event(), asyncio.Event()
 

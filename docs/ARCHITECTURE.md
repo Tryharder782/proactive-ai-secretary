@@ -181,9 +181,22 @@ relative configured paths are anchored to backend, independent of cwd. Files are
 Publish the ready status, authenticated API URL and homework_drafted event in one database transaction.
 Leave task descriptions unchanged; neither full drafts nor job/request metadata enter ordinary prompts.
 File/database atomicity is separate: unreferenced private files can remain after failed publication or
-deletion; collection is B-22. Old ready files using generation UUIDs remain readable. Claim-specific
+deletion; the B-22 collector removes aged unreferenced files. Old ready files using generation UUIDs remain readable. Claim-specific
 filenames prevent a late old writer from replacing a newer claim's file. Multiple server instances
 need shared persistent storage (B-15/P-06).
+
+The application owns an independent startup/hourly artifact collector (configurable enable/poll/grace,
+default grace 24 hours). Traverse only canonical owner/task directories, UUID Markdown and writer
+temporary files, with off-thread 100-candidate batches. Skip links/junctions and foreign names. For each
+old candidate, lock its homework row and recheck the current artifact_key plus live lease. Keep all
+referenced checkpoints regardless of job status, current claim files, and all temporary files of live
+jobs. Hold that guard through unlink, rechecking file identity/mtime immediately before deletion.
+Cancellation drains the filesystem operation before releasing its database guard. Claims/checkpoints/
+publication serialize on the same job row; expired claims cannot publish, and replacement claims use
+new UUID filenames. Lock waits are capped at one second; per-file failures are sanitized and retried
+next pass without stopping other candidates. Concurrent collectors tolerate already-removed files.
+Deleted-task files and late cancelled-thread writes age out on later passes. Empty directories remain.
+Cancel/await the collector before pool shutdown; no new model calls or prompt metadata are introduced.
 
 `GET /api/v1/tasks/{task_id}/artifact` derives the owner from a device bearer token. Only ready jobs can
 return a text/markdown attachment, with private/no-store and nosniff headers. Missing/foreign tasks are
