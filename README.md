@@ -27,6 +27,22 @@ py -3.12 --version
 ```
 Используйте явный выбор `py -3.12`: на машине может остаться нерабочая регистрация другой версии Python.
 
+Android-окружение подготовлено 2026-11-05: Android Studio Rabbit 2 2026.2.2, SDK Platform 37.0,
+Build Tools 37.0.0 и Emulator 37.2.13. SDK находится в `%LOCALAPPDATA%\Android\Sdk`.
+Новая IDE установлена рядом с прежней и доступна через пункт **Android Studio 2026.2.2** в меню «Пуск».
+Java 21 доступна в `C:\Program Files\Android\Android Studio\jbr`; её можно выбирать через `JAVA_HOME`.
+
+Создан и проверен эмулятор `AssistantSecretary_API_37` с Google APIs x86_64 (Android 17).
+Проверка запущенных устройств:
+
+```powershell
+$androidSdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+& "$androidSdk\platform-tools\adb.exe" devices -l
+```
+
+Для API 37 нужен AGP не ниже 9.1.1 по [официальной таблице совместимости](https://developer.android.com/build/releases/about-agp).
+Gradle wrapper и первая сборка приложения остаются задачей A-01.
+
 ### 2. Переменные окружения и база данных PostgreSQL + `pgvector`
 ```powershell
 Copy-Item .env.example .env

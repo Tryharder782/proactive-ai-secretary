@@ -15,7 +15,7 @@
 | O-01 | Install Python 3.12+ (or `uv`) | done | — |
 | O-02 | Install Docker Desktop (Postgres + pgvector) | done | — |
 | O-03 | Gemini API key in `.env` | done | — |
-| O-04 | Android Studio + SDK Platform 37 + emulator/device | owner | — |
+| O-04 | Android Studio + SDK Platform 37 + emulator/device | done | — |
 | O-05 | Replenish Gemini project prepaid credits | done | O-03 |
 | O-06 | Isolate local database port from native Windows PostgreSQL | done | O-02 |
 | **Phase 1 — backend foundation** ||||
@@ -113,9 +113,27 @@ Preserve the native PostgreSQL process and all existing volumes.
 Verified an asyncpg connection from Windows to the project database `life_manager`, PostgreSQL 16.15,
 through port 55432. The ignored local `.env` was updated only for the old default DATABASE_URL.
 
-### O-04 — Android toolchain · owner
-Android Studio (latest), SDK Platform **37** (currently only `android-36.1` is installed), build-tools,
-an emulator image for API 37 or a real Android 17 device.
+### O-04 — Android toolchain · done
+Android Studio, SDK Platform **37**, build-tools, and an API 37 emulator or physical Android 17 device.
+
+2026-11-05: installed Android Studio Rabbit 2 2026.2.2.8 (build AI-262.10968.63.2622.16730706)
+from the official ZIP, with its SHA-256 verified against the official download page. WinGet refuses
+in-place upgrade of this package; the new IDE is installed side by side under
+`%LOCALAPPDATA%/Programs/AndroidStudio-2026.2.2.8/android-studio`, with a versioned Start Menu shortcut.
+The previous IDE and its Java 21.0.9 runtime remain available.
+
+Installed command-line tools 23 (bootstrap SHA-1 verified against Google's package catalog) and
+Android CLI 1.1.16717390. Using the existing `%LOCALAPPDATA%/Android/Sdk` root, installed
+`platforms/android-37.0` revision 2, Build Tools 37.0.0, Emulator 37.2.13 and
+`system-images/android-37.0/google_apis/x86_64` revision 8. Existing API 36.1 packages/AVD are preserved.
+WHPX is installed and usable. Created `AssistantSecretary_API_37` and booted it headlessly on
+`emulator-5580`: ADB reports device ready, boot_completed=1, SDK 37, release 17, x86_64.
+
+The official API compatibility table requires AGP >=9.1.1 for API 37; A-01 will choose and pin the
+compatible build stack and add the Gradle wrapper. This environment ticket does not claim that the
+existing app compiles. Android Studio/package sources: [downloads](https://developer.android.com/studio),
+[API compatibility](https://developer.android.com/build/releases/about-agp),
+[Android CLI](https://developer.android.com/tools/agents/android-cli).
 
 ### O-05 — Gemini prepaid credits · done
 Discovered during B-08 real API probes on 2026-11-04. The key can list models, but Interactions and
@@ -630,3 +648,4 @@ annotation parameters may differ.
 | 2026-11-05 | Codex | B-21 | Added durable homework claim leases/heartbeats, fenced writes/files, stored attempt limits and checkpoint-based recovery with bounded independent startup polling. Verified crashes, two pollers, heartbeat loss, stale owners, lost commit ack and shutdown. Ruff passed; pytest: 274 passed (75 PostgreSQL). Stopped old API, applied 006 through the rebuilt container and verified healthy non-root recovery-enabled startup; ADR-023 documented. |
 | 2026-11-05 | Codex | B-22 | Added independent grace-based artifact collection with row-locked reference/live-lease checks, file identity rechecks and cancellation-drained unlink. Preserved all checkpoints, legacy ready files and active writes; tested publication/deletion races, late cancelled writes, concurrent collectors, contention, links and lifecycle. ADR-024 documented. Ruff passed; pytest: 296 passed (87 PostgreSQL). Rebuilt/restarted API; healthz returned 200 with cleanup enabled. |
 | 2026-11-05 | Codex | B-23 | Authorized pending/snoozed exam starts before model access, serialized and version-fenced publication, reused the transaction connection for materials and required commit before success. Added strict complete mastery reports and rejected invalid/incomplete tutor replies without invented scores or session advancement. Verified concurrent changes, single-connection operation, retries and deferred commit failures; ADR-025 documented. Ruff passed; pytest: 381 passed (117 PostgreSQL). Rebuilt/restarted API; healthz returned 200. |
+| 2026-11-05 | Codex | O-04 | Installed checksum-verified Android Studio Rabbit 2 2026.2.2.8 side by side, command-line tools 23/Android CLI 1.1.16717390, Platform 37.0 r2, Build Tools 37.0.0, Emulator 37.2.13 and Google APIs x86_64 image r8. Preserved existing IDE/SDK/AVD; added versioned Start Menu shortcut. Created AssistantSecretary_API_37 and verified WHPX, ADB device readiness, completed boot, SDK 37/release 17. Ruff passed; pytest: 381 passed (117 PostgreSQL). A-01 is now unblocked. |
