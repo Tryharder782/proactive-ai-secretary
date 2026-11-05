@@ -6,10 +6,22 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from app.runtime import AppState
+from app.db.repository import MemoryRepository
 from app.workers.archivist import run_nightly_archivist_consolidation
 
 logger = logging.getLogger("proactive_ai_backend")
 POLL_SECONDS = 60
+CLEANUP_TIMEOUT_SECONDS = 5
+
+
+async def cleanup_expired_sessions(state: AppState) -> None:
+    try:
+        async with asyncio.timeout(CLEANUP_TIMEOUT_SECONDS):
+            count = await MemoryRepository(state.db_pool).purge_expired_interactions()
+        if count:
+            logger.info("Expired orchestrator sessions removed count=%s", count)
+    except Exception as exc:
+        logger.error("Session cleanup failed error=%s", type(exc).__name__)
 
 
 async def run_archivist_cycle(state: AppState, *, now: datetime | None = None) -> None:
@@ -43,6 +55,7 @@ async def run_archivist_cycle(state: AppState, *, now: datetime | None = None) -
 
 async def run_archivist_scheduler(state: AppState) -> None:
     while True:
+        await cleanup_expired_sessions(state)
         try:
             await run_archivist_cycle(state)
         except Exception as exc:

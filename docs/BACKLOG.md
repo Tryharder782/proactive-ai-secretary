@@ -38,7 +38,7 @@
 | B-16 | Token-budget telemetry (usage logging + budget test) | done | B-04 |
 | B-17 | Include tool declarations in total input-token budget | done | B-05, B-16 |
 | B-18 | Handle provider Live tool-call cancellation notifications | done | B-10 |
-| B-19 | Purge expired orchestrator session ownership records | todo | B-12, B-13 |
+| B-19 | Purge expired orchestrator session ownership records | done | B-12, B-13 |
 | B-20 | Handle concurrent study turns and state changes | todo | B-12 |
 | B-21 | Recover queued/running homework after process interruption | todo | B-14 |
 | B-22 | Collect unreferenced homework files | todo | B-14 |
@@ -412,10 +412,16 @@ All three pumps are cancelled/awaited on shutdown; normal provider EOF drains qu
 SDK fields rechecked locally; deterministic before/during/after/same-frame/replay/disconnect tests pass.
 Ruff passed; pytest: 228 passed (41 PostgreSQL). No real provider cancellation or Android end-to-end claim.
 
-### B-19 — Expired orchestrator session cleanup · todo
+### B-19 — Expired orchestrator session cleanup · done
 Discovered in B-12: expiry checks deny access immediately, but ownership records remain physically stored.
-- [ ] Add periodic bounded deletion of expired `orchestrator_sessions` rows via the B-13 scheduler
-- [ ] Test that live records remain and cleanup is safe across scheduler instances
+- [x] Add periodic bounded deletion of expired `orchestrator_sessions` rows via the B-13 scheduler
+- [x] Test that live records remain and cleanup is safe across scheduler instances
+
+Each scheduler poll removes at most 500 expired rows in one statement with FOR UPDATE SKIP LOCKED.
+Live/locked records are preserved and concurrent instances process disjoint batches. Cleanup has a
+5-second timeout and isolated sanitized error logging, so failures do not suppress nightly processing.
+It runs before the 03:00 due check; ARCHIVIST_ENABLED=false disables this shared scheduler and cleanup.
+No schema or prompt changes. Ruff passed; pytest: 234 passed (44 PostgreSQL), including locked/concurrent batches.
 
 ### B-20 — Concurrent study turns and state changes · todo
 Discovered in B-12: study ownership is checked before the model call; another request may advance/finish
@@ -563,3 +569,4 @@ annotation parameters may differ.
 | 2026-11-05 | Codex | B-17 | Recorded full-tool/prompt-only/repeat API comparison (4435/2404/4435 input; cached 0), declaration overhead and char-estimate limitations in TOKEN_BUDGET.md/ADR-019. Owner retains current prompts/tools; full request remains the optimization target. Existing tested diagnostic and size guards cover all declarations; 219 tests remain green. |
 | 2026-11-05 | Codex | B-15 (packaging follow-up) | Excluded legacy source bytecode from Docker context, rebuilt/restarted API with B-16 telemetry and verified UID 10001, no source pyc/dotenv, and healthy startup. Existing data volumes preserved. |
 | 2026-11-05 | Codex | B-18 | Added responsive Live tool cancellation with a separate serialized dispatch queue, cancelled-id/replay guards and truthful running/finished result reporting. Verified pending/same-frame/in-flight/committed/interruption/disconnect races; SDK/architecture and ADR-020 updated. Restarted stopped Docker engine for DB checks; Ruff passed; pytest: 228 passed (41 PostgreSQL). |
+| 2026-11-05 | Codex | B-19 | Added bounded expired-session cleanup to each shared scheduler poll, with SKIP LOCKED concurrency, live-record preservation, timeout and failure isolation. ADR-021/architecture updated. Ruff passed; pytest: 234 passed (44 PostgreSQL). |

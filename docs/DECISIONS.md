@@ -177,3 +177,11 @@
 - **Date:** 2026-11-05
 - **Status:** Accepted
 - **Decision:** Separate the Live receiver from a serialized tool queue so tool_call_cancellation.ids is handled during a running dispatch. Skip not-started cancelled calls, suppress late model results for known cancelled ids, and retain replay/round accounting at enqueue time. Do not abort a running dispatcher on provider cancellation because it may already have committed; report the actual device result with cancel_requested=true. Finished actions/background jobs are not compensated or labelled undone; interruption without explicit ids does not cancel tools. Send cancellation metadata (not_started/running/finished), which never authorizes lock release. Responses already sent/in-flight cannot be retracted. Drain queued work on normal provider EOF; own and cancel/await input/output/tool pumps on transport closure or handler cancellation. SDK 2.34.0 fields/docstrings verified locally; tests use deterministic gated fake streams rather than real provider cancellation. No dependencies or prompt/tool declaration changes.
+
+
+---
+
+## ADR-021 — Bounded nonblocking session expiry maintenance (B-19)
+- **Date:** 2026-11-05
+- **Status:** Accepted
+- **Decision:** Reuse the existing scheduler's minute polls, before the local nightly due check, for one at-most-500-row deletion statement. Select expired rows under FOR UPDATE SKIP LOCKED and delete/recheck expiry in the same statement, preserving live records and avoiding waits/double counting across instances. Bound cleanup to 5 seconds; log only count or exception type and continue nightly processing on failure. Cancellation propagates. ARCHIVIST_ENABLED=false disables this shared loop including maintenance; access expiry enforcement remains immediate independently of physical cleanup. No migration, dependency or prompt changes. Verified bounded/idempotent, concurrent and locked-row cleanup on disposable PostgreSQL databases and failure isolation with fakes.

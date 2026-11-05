@@ -266,7 +266,10 @@ an existing Live socket retains the identity checked at its handshake.
 
 Migration `003` adds `orchestrator_sessions`: returned IDs are bound to an owner for one hour and
 checked before forwarding `previous_interaction_id`. The registry contains no transcripts or prompt
-context. Expired IDs cannot be revived/reassigned; physical cleanup is tracked in B-19.
+context. Expired IDs are rejected on lookup. B-19 physically removes up to 500 expired records per
+scheduler poll using FOR UPDATE SKIP LOCKED, preserving active/locked records across concurrent
+instances. A 5-second timeout and isolated error handling prevent cleanup failures from blocking the
+archivist. Cleanup precedes the local 03:00 check; disabling the shared scheduler also disables cleanup.
 Tutor requests require a matching owner, task, current `active_interaction_id` and `in_progress` status;
 each reply advances the stored session ID. Concurrent tutor turns remain B-20.
 

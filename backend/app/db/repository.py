@@ -180,6 +180,23 @@ class MemoryRepository:
                 interaction_id,
             )
 
+    async def purge_expired_interactions(self, batch_size: int = 500) -> int:
+        if batch_size < 1:
+            raise ValueError("Cleanup batch size must be positive")
+        async with self.pool.acquire() as conn:
+            return await conn.fetchval(
+                """
+                WITH expired AS (
+                    SELECT interaction_id FROM orchestrator_sessions WHERE expires_at <= NOW()
+                    ORDER BY expires_at,interaction_id LIMIT $1 FOR UPDATE SKIP LOCKED
+                ), deleted AS (
+                    DELETE FROM orchestrator_sessions s USING expired e
+                    WHERE s.interaction_id=e.interaction_id AND s.expires_at <= NOW() RETURNING 1
+                ) SELECT count(*) FROM deleted
+            """,
+                batch_size,
+            )
+
     async def record_interaction(self, user_id: UUID, interaction_id: str) -> None:
         async with self.pool.acquire() as conn:
             await conn.execute(
