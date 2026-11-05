@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     homework_max_attempts: int = Field(default=3, ge=1, le=5)
     homework_timeout_seconds: float = Field(default=120, gt=0)
     homework_retry_delay_seconds: float = Field(default=1, ge=0, le=60)
+    study_timeout_seconds: float = Field(default=120, gt=0)
 
     @field_validator("artifact_directory")
     @classmethod

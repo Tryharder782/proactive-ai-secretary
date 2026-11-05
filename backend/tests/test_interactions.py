@@ -44,7 +44,7 @@ def state(tmp_path: Path) -> AppState:
         device_tokens={USER_ID: ["test-device-token"]},
         internal_api_token="test-internal-token",
     )
-    conn = Mock(execute=AsyncMock(), fetchval=AsyncMock(return_value=True), fetch=AsyncMock())
+    conn = Mock(execute=AsyncMock(return_value="UPDATE 1"), fetchval=AsyncMock(return_value=True), fetch=AsyncMock())
     transaction = Mock()
     transaction.__aenter__ = AsyncMock()
     transaction.__aexit__ = AsyncMock(return_value=False)

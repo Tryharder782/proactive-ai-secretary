@@ -185,3 +185,11 @@
 - **Date:** 2026-11-05
 - **Status:** Accepted
 - **Decision:** Reuse the existing scheduler's minute polls, before the local nightly due check, for one at-most-500-row deletion statement. Select expired rows under FOR UPDATE SKIP LOCKED and delete/recheck expiry in the same statement, preserving live records and avoiding waits/double counting across instances. Bound cleanup to 5 seconds; log only count or exception type and continue nightly processing on failure. Cancellation propagates. ARCHIVIST_ENABLED=false disables this shared loop including maintenance; access expiry enforcement remains immediate independently of physical cleanup. No migration, dependency or prompt changes. Verified bounded/idempotent, concurrent and locked-row cleanup on disposable PostgreSQL databases and failure isolation with fakes.
+
+
+---
+
+## ADR-022 — Serialized tutor turns with conditional session publication (B-20)
+- **Date:** 2026-11-05
+- **Status:** Accepted
+- **Decision:** Authorize the current owner/task/session, acquire a nonblocking transaction advisory lock per task, then recheck current state before calling the tutor. Reject contention/races as 409 without another model call; preserve initial stale/unowned 403 behavior. Keep the model call and conditional publication in the transaction, without holding a task row lock during generation, so ordinary rescheduling remains responsive. Final/continuation UPDATE requires the original owner, active_interaction_id and in_progress status; return success only after transaction completion. A change during generation yields 409 without overwriting reschedules/new sessions/completions/deletion. A configurable 120-second whole-turn deadline returns 504; cancellation/failure releases the advisory lock and rolls back, allowing retry. Separate tasks do not block each other. No prompt/schema/dependency changes. Existing start/report validation weaknesses are explicitly deferred to B-23 rather than silently extending this concurrency ticket. Real PostgreSQL gated tests cover competing answers/finishes, state changes, independent tasks, deadline/cancellation and failed-write rollback.

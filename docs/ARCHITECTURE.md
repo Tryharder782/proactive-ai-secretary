@@ -271,7 +271,12 @@ scheduler poll using FOR UPDATE SKIP LOCKED, preserving active/locked records ac
 instances. A 5-second timeout and isolated error handling prevent cleanup failures from blocking the
 archivist. Cleanup precedes the local 03:00 check; disabling the shared scheduler also disables cleanup.
 Tutor requests require a matching owner, task, current `active_interaction_id` and `in_progress` status;
-each reply advances the stored session ID. Concurrent tutor turns remain B-20.
+each reply advances the stored session ID. B-20 uses a nonblocking per-task advisory transaction lock,
+checks again after locking and conditionally updates only the original in-progress session. A competing
+turn or changed task returns 409, without reporting completion; stale/unowned input remains 403. The
+advisory lock does not prevent ordinary rescheduling while the model runs. STUDY_TIMEOUT_SECONDS (120)
+bounds the whole turn with a 504 response; cancellation/write failure rolls back and releases the lock.
+Different tasks remain independent. Strict start/final-report validation is tracked in B-23.
 
 Android reads the development credential from ignored `local.properties` into `BuildConfig.DEVICE_API_TOKEN`.
 Production credential provisioning/storage remains P-01/A-04. Android compilation awaits O-04/A-01.

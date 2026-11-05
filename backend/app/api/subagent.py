@@ -1,3 +1,4 @@
+import asyncio
 import json
 from uuid import UUID
 
@@ -33,15 +34,38 @@ async def handle_subagent_study_turn(
     When `finish_sprint=True`, forces `gemini-4-argon` to emit the compact JSON mastery report,
     writes ONLY that report back to `tasks_state_machine.subagent_result_summary`, and destroys the session.
     """
-    async with pool.acquire() as conn:
-        owned = await conn.fetchval(
+    try:
+        async with asyncio.timeout(state.settings.study_timeout_seconds), pool.acquire() as conn, conn.transaction():
+            return await _run_study_turn(req, conn, state, user_id)
+    except TimeoutError:
+        raise HTTPException(504, "Учебный ответ не получен вовремя. Повторите запрос.") from None
+
+
+async def _run_study_turn(
+    req: SubagentTurnRequest,
+    conn: asyncpg.Connection,
+    state: AppState,
+    user_id: UUID,
+) -> SubagentTurnResponse:
+    async def is_current() -> bool:
+        return await conn.fetchval(
             "SELECT EXISTS(SELECT 1 FROM tasks_state_machine WHERE id=$1 AND user_id=$2 AND active_interaction_id=$3 AND status='in_progress')",
             req.task_id,
             user_id,
             req.subagent_interaction_id,
         )
-    if not owned:
+
+    if not await is_current():
         raise HTTPException(403, "Учебная сессия недоступна или уже завершена.")
+    locked = await conn.fetchval(
+        "SELECT pg_try_advisory_xact_lock(hashtextextended('study-turn:' || $1::text, 0))",
+        str(req.task_id),
+    )
+    if not locked:
+        raise HTTPException(409, "Для этой задачи уже обрабатывается учебный ответ.")
+    # A competing turn can commit between the initial read and acquiring the advisory lock.
+    if not await is_current():
+        raise HTTPException(409, "Учебная сессия изменилась. Обновите её состояние.")
     user_input = "[FINISH_SPRINT] Подведи итог и верни JSON-отчет." if req.finish_sprint else req.user_answer
 
     interaction = await create_interaction(
@@ -61,19 +85,21 @@ async def handle_subagent_study_turn(
         except json.JSONDecodeError:
             report_json = {"status": "completed", "mastery_score": 75, "weak_spots": [], "raw": output_text}
 
-        async with pool.acquire() as conn:
-            await conn.execute(
-                """
-                UPDATE tasks_state_machine
-                SET status = 'completed',
-                    subagent_result_summary = $1::jsonb,
-                    active_interaction_id = NULL
-                WHERE id = $2 AND user_id = $3
-                """,
-                json.dumps(report_json, ensure_ascii=False),
-                req.task_id,
-                user_id,
-            )
+        updated = await conn.execute(
+            """
+            UPDATE tasks_state_machine
+            SET status = 'completed',
+                subagent_result_summary = $1::jsonb,
+                active_interaction_id = NULL
+            WHERE id = $2 AND user_id = $3 AND active_interaction_id = $4 AND status = 'in_progress'
+            """,
+            json.dumps(report_json, ensure_ascii=False),
+            req.task_id,
+            user_id,
+            req.subagent_interaction_id,
+        )
+        if updated != "UPDATE 1":
+            raise HTTPException(409, "Задача изменилась во время ответа. Обновите её состояние.")
 
         return SubagentTurnResponse(
             subagent_interaction_id=interaction.id,
@@ -82,14 +108,15 @@ async def handle_subagent_study_turn(
             final_report=report_json,
         )
 
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "UPDATE tasks_state_machine SET active_interaction_id=$1 WHERE id=$2 AND user_id=$3 AND active_interaction_id=$4",
-            interaction.id,
-            req.task_id,
-            user_id,
-            req.subagent_interaction_id,
-        )
+    updated = await conn.execute(
+        "UPDATE tasks_state_machine SET active_interaction_id=$1 WHERE id=$2 AND user_id=$3 AND active_interaction_id=$4 AND status='in_progress'",
+        interaction.id,
+        req.task_id,
+        user_id,
+        req.subagent_interaction_id,
+    )
+    if updated != "UPDATE 1":
+        raise HTTPException(409, "Задача изменилась во время ответа. Обновите её состояние.")
     return SubagentTurnResponse(
         subagent_interaction_id=interaction.id,
         tutor_reply=output_text,

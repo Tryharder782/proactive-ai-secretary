@@ -39,9 +39,10 @@
 | B-17 | Include tool declarations in total input-token budget | done | B-05, B-16 |
 | B-18 | Handle provider Live tool-call cancellation notifications | done | B-10 |
 | B-19 | Purge expired orchestrator session ownership records | done | B-12, B-13 |
-| B-20 | Handle concurrent study turns and state changes | todo | B-12 |
+| B-20 | Handle concurrent study turns and state changes | done | B-12 |
 | B-21 | Recover queued/running homework after process interruption | todo | B-14 |
 | B-22 | Collect unreferenced homework files | todo | B-14 |
+| B-23 | Validate study start success and completion reports | todo | B-20 |
 | **Phase 3 — Android builds** ||||
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | todo | O-04 |
 | A-02 | Manifest ↔ code consistency | todo | A-01 |
@@ -423,12 +424,21 @@ Live/locked records are preserved and concurrent instances process disjoint batc
 It runs before the 03:00 due check; ARCHIVIST_ENABLED=false disables this shared scheduler and cleanup.
 No schema or prompt changes. Ruff passed; pytest: 234 passed (44 PostgreSQL), including locked/concurrent batches.
 
-### B-20 — Concurrent study turns and state changes · todo
+### B-20 — Concurrent study turns and state changes · done
 Discovered in B-12: study ownership is checked before the model call; another request may advance/finish
 or reschedule the same task while that call is running. A stale reply can currently report success
 without advancing the session, or a finishing reply can overwrite the newer state.
-- [ ] Serialize/conditionally commit study turns with explicit conflict handling
-- [ ] Test overlapping answers, finish-vs-answer and reschedule-vs-finish without incorrect success
+- [x] Serialize/conditionally commit study turns with explicit conflict handling
+- [x] Test overlapping answers, finish-vs-answer and reschedule-vs-finish without incorrect success
+
+Tutor turns hold a nonblocking per-task advisory transaction lock, recheck current ownership/session
+after acquisition and conditionally publish only to the same in-progress session. Contention/state
+changes return 409; stale/unowned requests remain 403. Different tasks can proceed concurrently.
+The lock does not block user rescheduling while the model runs; failed writes roll back before a response.
+STUDY_TIMEOUT_SECONDS (120 default) bounds the whole turn, returns 504 and releases the lock; external
+cancellation propagates and permits retry. Existing report parsing remains unchanged (validation is B-23).
+Ruff passed; pytest: 249 passed (57 PostgreSQL), including answer/finish races, reschedule/replacement/
+deletion, independent tasks, timeout/cancellation and database rollback. No migrations/dependencies.
 
 ### B-21 — Interrupted homework recovery · todo
 Discovered in B-14: jobs/requests are persisted, but execution still uses in-process REST/Live background
@@ -442,6 +452,14 @@ Discovered in B-14: filesystem writes cannot share the PostgreSQL publication tr
 publication, deleted task or cancelled thread-backed write can leave a private unreferenced file.
 - [ ] Collect old unreferenced generation/temporary files with a grace period, preserving active/ready work
 - [ ] Test cleanup racing publication, cancelled writes and task deletion
+
+### B-23 — Validate study outcomes before reporting success · todo
+Discovered while reviewing B-20: invalid finish JSON currently fabricates mastery_score=75 and completes
+the sprint; other JSON shapes can fail inconsistently. The start helper returns a spawned session even
+when its task UPDATE affects no row, and does not precheck the owner's active exam task before the API call.
+- [ ] Validate ownership/category/state before starting a tutor, and require a committed task update before success
+- [ ] Validate complete structured mastery reports; reject malformed/invalid/incomplete output without invented scores or completion
+- [ ] Test missing/foreign/non-exam starts, lost update races and invalid final reports without false lock-release signals
 
 ## Phase 3 — Android builds
 
@@ -570,3 +588,4 @@ annotation parameters may differ.
 | 2026-11-05 | Codex | B-15 (packaging follow-up) | Excluded legacy source bytecode from Docker context, rebuilt/restarted API with B-16 telemetry and verified UID 10001, no source pyc/dotenv, and healthy startup. Existing data volumes preserved. |
 | 2026-11-05 | Codex | B-18 | Added responsive Live tool cancellation with a separate serialized dispatch queue, cancelled-id/replay guards and truthful running/finished result reporting. Verified pending/same-frame/in-flight/committed/interruption/disconnect races; SDK/architecture and ADR-020 updated. Restarted stopped Docker engine for DB checks; Ruff passed; pytest: 228 passed (41 PostgreSQL). |
 | 2026-11-05 | Codex | B-19 | Added bounded expired-session cleanup to each shared scheduler poll, with SKIP LOCKED concurrency, live-record preservation, timeout and failure isolation. ADR-021/architecture updated. Ruff passed; pytest: 234 passed (44 PostgreSQL). |
+| 2026-11-05 | Codex | B-20 | Serialized tutor turns per task with nonblocking advisory locks, rechecks, conditional publication and explicit 409/504 behavior. Preserved concurrent task changes and retryability on cancellation/write failures; added B-23 for existing study success/report validation gaps and ADR-022. Ruff passed; pytest: 249 passed (57 PostgreSQL). |
