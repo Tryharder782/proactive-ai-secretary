@@ -2,124 +2,116 @@
 
 package ai.lifemanager.escalator.escalation
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.media.MediaPlayer
-import android.os.Build
 import android.os.IBinder
-import kotlinx.coroutines.*
-import org.json.JSONObject
+import android.os.PowerManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // =============================================================================
 // 3. FOREGROUND ESCALATION SERVICE
 //    Fires High-Priority Notification with `FullScreenIntent` & Plays TTS Kick
+//    Notification delivery now lives in EscalationNotifications; this service owns bounded playback only.
 // =============================================================================
 
 class EscalationForegroundService : Service() {
-
     private var mediaPlayer: MediaPlayer? = null
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
-    companion object {
-        private const val CHANNEL_ID = "proactive_escalation_lock_channel"
-        private const val NOTIFICATION_ID = 9901
-    }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var playbackJob: Job? = null
+    private var playbackKey: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val taskId = intent?.getStringExtra(EscalationAlarmScheduler.EXTRA_TASK_ID) ?: "unknown"
-        val escalationLevel = intent?.getStringExtra(EscalationAlarmScheduler.EXTRA_ESCALATION_LEVEL) ?: "voice_nag"
-        val ttsKickScript = intent?.getStringExtra(EscalationAlarmScheduler.EXTRA_TTS_KICK_SCRIPT)
-            ?: "Хорош сливаться! Время спринта."
-        val ttsAudioPath = intent?.getStringExtra(EscalationAlarmScheduler.EXTRA_TTS_AUDIO_PATH)
-        val autoOpenMic = intent?.getBooleanExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, true) ?: true
-
-        createHighPriorityChannel()
-
-        val fullScreenIntent = Intent(this, FullScreenLockActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(EscalationAlarmScheduler.EXTRA_TASK_ID, taskId)
-            putExtra(EscalationAlarmScheduler.EXTRA_ESCALATION_LEVEL, escalationLevel)
-            putExtra(EscalationAlarmScheduler.EXTRA_TTS_KICK_SCRIPT, ttsKickScript)
-            putExtra(EscalationAlarmScheduler.EXTRA_TTS_AUDIO_PATH, ttsAudioPath)
-            putExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, autoOpenMic)
+        releasePlayback()
+        val taskId = intent?.getStringExtra(EscalationAlarmScheduler.EXTRA_TASK_ID)
+        val generation = intent?.getStringExtra(EscalationAlarmScheduler.EXTRA_GENERATION)
+        val stageIndex = intent?.getIntExtra(EscalationAlarmScheduler.EXTRA_STAGE, -1) ?: -1
+        val key = intent?.getStringExtra(EscalationAlarmScheduler.EXTRA_PLAYBACK_KEY)
+        if (taskId == null || generation == null || key != "$generation:$stageIndex") {
+            stopSelfResult(startId)
+            return START_NOT_STICKY
         }
-
-        val fullScreenPendingIntent = PendingIntent.getActivity(
-            this,
-            taskId.hashCode(),
-            fullScreenIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("ПИНОК ПОД ЗАД • ${escalationLevel.uppercase()}")
-            .setContentText(ttsKickScript)
-            .setCategory(Notification.CATEGORY_ALARM)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setFullScreenIntent(fullScreenPendingIntent, true)
-            .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        playbackKey = key
+        try {
+            startForeground(EscalationNotifications.PLAYBACK_ID, EscalationNotifications.playbackNotification(this),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } catch (_: RuntimeException) {
+            finishPlayback(startId)
+            return START_NOT_STICKY
         }
-
-        // If level is `voice_nag` or `fullscreen_lock`, immediately launch FullScreenLockActivity
-        // and auto-escalate if user ignores `soft_push` for 10 minutes
-        if (escalationLevel == "soft_push") {
-            scheduleTenMinuteAutoEscalation(taskId, ttsKickScript)
-        } else {
-            startActivity(fullScreenIntent)
-        }
-
-        return START_STICKY
-    }
-
-    private fun scheduleTenMinuteAutoEscalation(taskId: String, ttsKickScript: String) {
-        serviceScope.launch {
-            delay(10 * 60 * 1000L) // 10 minutes ignored -> escalate to Level 2 (`voice_nag` FullScreenIntent)
-            val escalatedJson = JSONObject().apply {
-                put("task_id", taskId)
-                put("trigger_at_epoch_ms", System.currentTimeMillis() + 1000L)
-                put("escalation_level", "voice_nag")
-                put("tts_kick_script", "Прошло 10 минут, ты проигнорил пуш. $ttsKickScript")
-                put("auto_open_live_mic", true)
+        playbackJob = serviceScope.launch {
+            try {
+                val accepted = EscalationAlarmScheduler.ifCurrent(applicationContext, taskId, generation) { alarm ->
+                    withContext(Dispatchers.Main.immediate) {
+                        val audio = AlarmAudioFiles(applicationContext).file(alarm)
+                        if (audio?.isFile != true) {
+                            finishPlayback(startId)
+                            return@withContext
+                        }
+                        val player = MediaPlayer()
+                        mediaPlayer = player
+                        player.apply {
+                            setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                            setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                            setDataSource(audio.absolutePath)
+                            setOnPreparedListener { if (mediaPlayer === it) it.start() }
+                            setOnCompletionListener { if (mediaPlayer === it) finishPlayback(startId) }
+                            setOnErrorListener { player, _, _ ->
+                                if (mediaPlayer === player) finishPlayback(startId)
+                                true
+                            }
+                            prepareAsync()
+                        }
+                    }
+                }
+                if (!accepted) { finishPlayback(startId); return@launch }
+                // Only a bounded playback watchdog; escalation deadlines are separate persisted alarms.
+                val deadline = android.os.SystemClock.elapsedRealtime() + 45_000
+                while (isActive && playbackKey == key && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    delay(250)
+                    if (EscalationAlarmScheduler.current(applicationContext, taskId)?.generation != generation ||
+                        key !in EscalationPlayback.active.value) break
+                }
+                if (playbackKey == key) finishPlayback(startId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (playbackKey == key) finishPlayback(startId)
             }
-            EscalationAlarmScheduler.scheduleFromJson(applicationContext, escalatedJson)
-            stopSelf()
         }
+        return START_NOT_STICKY
     }
 
-    private fun createHighPriorityChannel() {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Escalation FullScreen Lock",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Un-swipeable FullScreenIntent intervention for critical tasks"
-            setBypassDnd(true)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        }
-        nm.createNotificationChannel(channel)
+    private fun releasePlayback() {
+        playbackJob?.cancel()
+        playbackJob = null
+        mediaPlayer?.release()
+        mediaPlayer = null
+        playbackKey?.let(EscalationPlayback::finish)
+        playbackKey = null
+    }
+
+    private fun finishPlayback(startId: Int) {
+        releasePlayback()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelfResult(startId)
     }
 
     override fun onDestroy() {
+        releasePlayback()
         serviceScope.cancel()
-        mediaPlayer?.release()
         super.onDestroy()
     }
 

@@ -131,6 +131,21 @@ sequenceDiagram
 `fullscreen_lock` (`setAlarmClock`, full-screen intent over games/video, Back blocked, `STREAM_ALARM` ≥ 70%,
 TTS kick, then Live mic). Exit only via server-confirmed reschedule (with `fallback_action`) or a sprint.
 
+A-08 persists each local alarm generation, delivery progress and audio filename in a typed JSON DataStore.
+WAV files live in credential-encrypted private files, not disposable cache. A soft push registers both its
+initial exact alarm and the voice-nag alarm at the original deadline + 10 minutes; the process need not survive
+between them. Task/generation/stage URIs identify immutable PendingIntents, and stale/duplicate events are ignored.
+BOOT_COMPLETED (after unlock), package replacement, exact-alarm permission grants and setup resume re-arm pending
+stages. Recovery coalesces overdue stages to the strongest due one. There is no reminder delivery before first unlock.
+
+The receiver posts a task notification and starts a short mediaPlayback-only FGS only when saved audio exists.
+Boot recovery registers alarms instead of starting that service. Full-screen entry uses the system notification
+PendingIntent subject to Android permission/display policy; background services never directly launch activities.
+The lock activity waits for the kick and RESUMED state before microphone use and stops voice on pause. Confirmed
+study responses cancel only pre-request alarm generations, preserving an intervening reschedule. Terminal records
+remain until acknowledged/replaced so delayed playback can still verify its generation. Live result validation and
+late transport callbacks remain A-09/A-12; queued/stale lock-screen intents are tracked separately in A-13.
+
 ### 6.3 Study sprint
 `spawn_study_subagent` → opening question → client loops `POST /api/v1/subagent/study-turn` with
 `subagent_interaction_id` → `finish_sprint=True` → tutor returns JSON report
@@ -308,8 +323,9 @@ Dedicated handling of provider `tool_call_cancellation` notifications remains B-
   `delegate_homework`, `start_exam_prep` — each forwards a synthesized phrase to `voice-turn`.
   The provider is a plain class in mcp/. Registration/discovery is pending A-11; A-02 removes the
   alpha01 sidecar Service entry because its superclass is absent on the API 37 test image.
-- **Escalation:** `EscalationAlarmScheduler` (caches TTS audio, arms alarm) → `EscalationAlarmReceiver`
-  (wakelock) → `EscalationForegroundService` (notification with full-screen intent) → `FullScreenLockActivity`.
+- **Escalation:** `EscalationAlarmScheduler`/`AlarmCoordinator` (DataStore + private WAV, generation-fenced exact alarms)
+  → `EscalationAlarmReceiver` (bounded wakelock/async work) → `EscalationNotifications` (system full-screen/content intent)
+  + optional `EscalationForegroundService` (bounded TTS playback) → visible `FullScreenLockActivity`.
 
 A-02 uses the framework Application, a minimal QuickAssistOverlayActivity for ASSIST/VOICE_COMMAND
 and voice settings, and a real protected RecognitionService metadata target. The recognition adapter

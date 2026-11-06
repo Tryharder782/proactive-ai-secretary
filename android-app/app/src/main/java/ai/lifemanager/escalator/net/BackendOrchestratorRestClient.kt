@@ -48,7 +48,7 @@ class BackendOrchestratorRestClient(
         transcript: String,
         triggerSource: TriggerSource,
         previousInteractionId: String? = null,
-        onAlarmDirective: (AndroidAlarmDirective) -> Unit
+        onAlarmDirective: suspend (AndroidAlarmDirective) -> Unit
     ): BackendResult<VoiceTurnResponse> {
         val result = post<VoiceTurnResponse>(
             "/api/v1/orchestrator/voice-turn",

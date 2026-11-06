@@ -40,4 +40,6 @@
     <string name="setup_permission_granted">Доступ предоставлен.</string>
     <string name="setup_permission_denied">Доступ не предоставлен. Его можно включить позже в настройках приложения.</string>
     <string name="setup_settings_unavailable">Системный экран недоступен. Откройте настройки приложения через настройки Android.</string>
+    <string name="setup_alarm_recovery_failed">Не удалось восстановить напоминания. Проверьте доступ к точным будильникам и откройте приложение снова.</string>
+    <string name="alarm_microphone_permission_needed">Для разговора разрешите микрофон в настройках приложения.</string>
 </resources>

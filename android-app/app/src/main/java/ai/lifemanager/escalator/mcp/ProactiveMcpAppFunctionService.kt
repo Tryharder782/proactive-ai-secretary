@@ -2,9 +2,9 @@ package ai.lifemanager.escalator.mcp
 
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
+import ai.lifemanager.escalator.net.AndroidVoiceTurnClient
 import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.net.userMessage
-import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import androidx.appfunctions.AppFunctionContext
 import androidx.appfunctions.service.AppFunction
 
@@ -30,10 +30,11 @@ class ProactiveMcpAppFunctionService {
         durationMin: Int = 45
     ): String {
         val voicePrompt = "Поставь задачу '$title' (категория $category) на $scheduledAtIso длительностью $durationMin мин."
-        val response = backendRestClient.sendVoiceTurn(
+        val response = AndroidVoiceTurnClient.send(
+            context = appFunctionContext.context,
+            client = backendRestClient,
             transcript = voicePrompt,
-            triggerSource = TriggerSource.POWER_BUTTON,
-            onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(appFunctionContext.context, it) }
+            triggerSource = TriggerSource.POWER_BUTTON
         )
         return response.userMessage()
     }
@@ -44,10 +45,11 @@ class ProactiveMcpAppFunctionService {
         appFunctionContext: AppFunctionContext,
         freeformVoiceExcuse: String
     ): String {
-        val response = backendRestClient.sendVoiceTurn(
+        val response = AndroidVoiceTurnClient.send(
+            context = appFunctionContext.context,
+            client = backendRestClient,
             transcript = freeformVoiceExcuse,
-            triggerSource = TriggerSource.ALARM_NEGOTIATION,
-            onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(appFunctionContext.context, it) }
+            triggerSource = TriggerSource.ALARM_NEGOTIATION
         )
         return response.userMessage()
     }
@@ -61,10 +63,11 @@ class ProactiveMcpAppFunctionService {
         readyByIso: String
     ): String {
         val voicePrompt = "Сделай в фоне домашку по предмету '$subject': $assignmentDetails. К $readyByIso должен быть черновик."
-        val response = backendRestClient.sendVoiceTurn(
+        val response = AndroidVoiceTurnClient.send(
+            context = appFunctionContext.context,
+            client = backendRestClient,
             transcript = voicePrompt,
-            triggerSource = TriggerSource.POWER_BUTTON,
-            onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(appFunctionContext.context, it) }
+            triggerSource = TriggerSource.POWER_BUTTON
         )
         return response.userMessage()
     }
@@ -78,10 +81,11 @@ class ProactiveMcpAppFunctionService {
         timeLimitMin: Int = 45
     ): String {
         val voicePrompt = "Запускай спринт подготовки к экзамену по теме '$topic' (task_id=$taskId) на $timeLimitMin минут."
-        val response = backendRestClient.sendVoiceTurn(
+        val response = AndroidVoiceTurnClient.send(
+            context = appFunctionContext.context,
+            client = backendRestClient,
             transcript = voicePrompt,
-            triggerSource = TriggerSource.POWER_BUTTON,
-            onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(appFunctionContext.context, it) }
+            triggerSource = TriggerSource.POWER_BUTTON
         )
         return response.userMessage()
     }

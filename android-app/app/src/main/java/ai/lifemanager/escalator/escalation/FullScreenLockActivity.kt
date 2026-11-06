@@ -7,11 +7,15 @@ import ai.lifemanager.escalator.escalation.ui.FullScreenEscalationLockScreen
 import ai.lifemanager.escalator.live.GeminiLiveAudioClient
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.BackendResult
+import ai.lifemanager.escalator.net.AndroidVoiceTurnClient
 import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.net.messageWithWarning
 import ai.lifemanager.escalator.net.userMessage
+import ai.lifemanager.escalator.R
+import android.Manifest
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -23,7 +27,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.withResumed
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import java.io.File
 
 // =============================================================================
@@ -40,6 +47,10 @@ class FullScreenLockActivity : ComponentActivity() {
     private val aiTranscriptState = mutableStateOf("")
     private val isLiveNegotiatingState = mutableStateOf(false)
     private val subagentQuestionState = mutableStateOf<String?>(null)
+    private var currentTaskId = "unknown"
+    private var pendingKickPath: String? = null
+    private var autoOpenMicrophone = false
+    private var voiceStartJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,16 +78,15 @@ class FullScreenLockActivity : ComponentActivity() {
             ?: "Слышь, тест сам себя не сдаст. Потратим 45 минут сейчас или опять в 4 утра страдать будешь?"
         val ttsAudioPath = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TTS_AUDIO_PATH)
         val autoOpenMic = intent.getBooleanExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, true)
+        currentTaskId = taskId
+        pendingKickPath = ttsAudioPath
+        autoOpenMicrophone = autoOpenMic
 
         aiTranscriptState.value = ttsKickScript
         triggerAggressiveVibration()
 
         // Play pre-cached `gemini-3.8-flash-tts` audio kick over ALARM stream, then auto-open `gemini-3.8-live` mic
-        playTtsKickAndStartLiveStream(
-            ttsAudioPath = ttsAudioPath,
-            autoOpenMic = autoOpenMic,
-            taskId = taskId
-        )
+        // Start only after onResume, when while-in-use microphone permission is usable.
 
         setContent {
             FullScreenEscalationLockScreen(
@@ -102,6 +112,25 @@ class FullScreenLockActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        voiceStartJob = activityScope.launch {
+            lifecycle.withResumed {
+                playTtsKickAndStartLiveStream(pendingKickPath, autoOpenMicrophone, currentTaskId)
+            }
+        }
+    }
+
+    override fun onPause() {
+        voiceStartJob?.cancel()
+        liveAudioClient?.stopFullDuplexStream()
+        liveAudioClient = null
+        isLiveNegotiatingState.value = false
+        mediaPlayer?.release()
+        mediaPlayer = null
+        super.onPause()
+    }
+
     private fun playTtsKickAndStartLiveStream(
         ttsAudioPath: String?,
         autoOpenMic: Boolean,
@@ -117,7 +146,13 @@ class FullScreenLockActivity : ComponentActivity() {
             }
         }
 
-        if (!ttsAudioPath.isNullOrEmpty() && File(ttsAudioPath).exists()) {
+        val playbackKey = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_PLAYBACK_KEY)
+        if (playbackKey != null) {
+            if (autoOpenMic) voiceStartJob = activityScope.launch {
+                EscalationPlayback.active.first { playbackKey !in it }
+                startBidirectionalVoiceNegotiation()
+            }
+        } else if (!ttsAudioPath.isNullOrEmpty() && File(ttsAudioPath).exists()) {
             mediaPlayer = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -138,6 +173,12 @@ class FullScreenLockActivity : ComponentActivity() {
     }
 
     private fun startBidirectionalVoiceNegotiation() {
+        if (isLiveNegotiatingState.value) return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            aiTranscriptState.value = getString(R.string.alarm_microphone_permission_needed)
+            return
+        }
         isLiveNegotiatingState.value = true
         liveAudioClient = GeminiLiveAudioClient(
             backendWsUrl = AppConfig.backendWsUrl,
@@ -146,11 +187,19 @@ class FullScreenLockActivity : ComponentActivity() {
             onToolCallExecuted = { toolName, args ->
                 when (toolName) {
                     "reschedule_task", "sync_android_alarm_state" -> {
-                        if (toolName == "sync_android_alarm_state") {
-                            EscalationAlarmScheduler.scheduleFromJson(applicationContext, args)
+                        activityScope.launch {
+                            try {
+                                if (toolName == "sync_android_alarm_state") {
+                                    EscalationAlarmScheduler.scheduleFromJson(applicationContext, args)
+                                }
+                                // User successfully negotiated a snooze with fallback_action -> release screen lock
+                                releaseLockAndFinish()
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                aiTranscriptState.value = getString(R.string.setup_alarm_recovery_failed)
+                            }
                         }
-                        // User successfully negotiated a snooze with fallback_action -> release screen lock
-                        releaseLockAndFinish()
                     }
                     "spawn_study_subagent" -> {
                         subagentQuestionState.value = args.optString("opening_question", "Спринт запущен!")
@@ -161,6 +210,10 @@ class FullScreenLockActivity : ComponentActivity() {
     }
 
     private fun startStudySubagentSprint(taskId: String, mode: String, minutes: Int) {
+        autoOpenMicrophone = false
+        voiceStartJob?.cancel()
+        mediaPlayer?.release()
+        mediaPlayer = null
         liveAudioClient?.stopFullDuplexStream()
         isLiveNegotiatingState.value = false
 
@@ -172,10 +225,11 @@ class FullScreenLockActivity : ComponentActivity() {
         activityScope.launch {
             subagentQuestionState.value = null
             aiTranscriptState.value = "Поднимаю изолированную сессию gemini-4-argon ($minutes мин, режим $mode)..."
-            val resp = restClient.sendVoiceTurn(
+            val resp = AndroidVoiceTurnClient.send(
+                context = applicationContext,
+                client = restClient,
                 transcript = "Начинаем подготовку по задаче $taskId, режим $mode на $minutes минут.",
-                triggerSource = TriggerSource.ALARM_NEGOTIATION,
-                onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(applicationContext, it) }
+                triggerSource = TriggerSource.ALARM_NEGOTIATION
             )
             aiTranscriptState.value = resp.userMessage()
             if (resp is BackendResult.Success) {
@@ -194,9 +248,20 @@ class FullScreenLockActivity : ComponentActivity() {
     }
 
     private fun releaseLockAndFinish() {
-        liveAudioClient?.stopFullDuplexStream()
-        stopService(Intent(this, EscalationForegroundService::class.java))
-        finish()
+        activityScope.launch {
+            try {
+                intent.getStringExtra(EscalationAlarmScheduler.EXTRA_GENERATION)?.let { generation ->
+                    EscalationAlarmScheduler.cancel(applicationContext, currentTaskId, generation)
+                }
+                liveAudioClient?.stopFullDuplexStream()
+                stopService(Intent(this@FullScreenLockActivity, EscalationForegroundService::class.java))
+                finish()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                aiTranscriptState.value = getString(R.string.setup_alarm_recovery_failed)
+            }
+        }
     }
 
     override fun onDestroy() {

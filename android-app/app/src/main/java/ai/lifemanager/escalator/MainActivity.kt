@@ -4,6 +4,7 @@ import ai.lifemanager.escalator.onboarding.OnboardingSettings
 import ai.lifemanager.escalator.onboarding.SetupCapability
 import ai.lifemanager.escalator.onboarding.SetupItem
 import ai.lifemanager.escalator.onboarding.SetupScreen
+import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,6 +13,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val settings by lazy { OnboardingSettings(this) }
@@ -48,6 +52,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        lifecycleScope.launch {
+            try {
+                EscalationAlarmScheduler.restore(applicationContext)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                message.value = getString(R.string.setup_alarm_recovery_failed)
+            }
+        }
     }
 
     private fun refresh() { items.value = settings.read() }

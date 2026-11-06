@@ -51,7 +51,7 @@ class BackendOrchestratorRestClientTest {
     }
 
     private suspend fun turn(onAlarm: (ai.lifemanager.escalator.net.dto.AndroidAlarmDirective) -> Unit = {}): BackendResult<VoiceTurnResponse> =
-        client.sendVoiceTurn("Перенеси задачу", TriggerSource.ALARM_NEGOTIATION, "turn-1", onAlarm)
+        client.sendVoiceTurn("Перенеси задачу", TriggerSource.ALARM_NEGOTIATION, "turn-1") { onAlarm(it) }
 
     @Test
     fun voiceRequestHasBearerAndOnlyContractFieldsAndAcceptsOptionalDefaults() = runBlocking {

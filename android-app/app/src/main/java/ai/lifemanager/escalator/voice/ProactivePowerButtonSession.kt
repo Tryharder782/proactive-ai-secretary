@@ -14,7 +14,10 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 class ProactivePowerButtonSession(
@@ -74,10 +77,15 @@ class ProactivePowerButtonSession(
                 lastExecutedToolState.value = "Выполнено: $name"
                 // If Orchestrator armed an alarm during live voice, schedule it locally on device
                 if (name == "sync_android_alarm_state") {
-                    ai.lifemanager.escalator.escalation.EscalationAlarmScheduler.scheduleFromJson(
-                        context = context,
-                        directiveJson = toolArgs
-                    )
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        try {
+                            ai.lifemanager.escalator.escalation.EscalationAlarmScheduler.scheduleFromJson(context, toolArgs)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            lastExecutedToolState.value = "Будильник не установлен. Проверьте разрешения в настройках приложения."
+                        }
+                    }
                 }
             }
         )

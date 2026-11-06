@@ -52,11 +52,12 @@
 | A-06 | ComposeView lifecycle inside `VoiceInteractionSession` | done | A-03 |
 | A-07 | Onboarding + runtime permissions + Assistant role | done | A-02 |
 | **Phase 4 — Android correctness & integration** ||||
-| A-08 | Escalation reliability (persisted alarms, boot, FGS rules, auto-escalation) | todo | A-05 |
+| A-08 | Escalation reliability (persisted alarms, boot, FGS rules, auto-escalation) | done | A-05 |
 | A-09 | Live voice contract with backend; lock release only on confirmed results | todo | A-05, B-10 |
 | A-10 | Study sprint UI (answer tutor, finish sprint) | todo | A-05 |
 | A-11 | AppFunctions aligned with the real `androidx.appfunctions` + KSP | todo | A-03 |
 | A-12 | Fence late Live callbacks after connection shutdown | todo | A-09 |
+| A-13 | Handle queued and stale full-screen alarm intents | todo | A-08, A-09 |
 | **Phase 5 — product gaps (need owner decisions first)** ||||
 | P-01 | Identity & auth design | owner | — |
 | P-02 | Timezone model | todo | — |
@@ -666,15 +667,35 @@ or audio recording. ADR-032 records the system picker and permission handling de
 
 ## Phase 4 — Android correctness & integration
 
-### A-08 — Escalation reliability · todo
+### A-08 — Escalation reliability · done
+Original gaps:
 - `EscalationAlarmReceiver` lists `BOOT_COMPLETED` but returns early for it → all alarms lost after reboot; alarms are not persisted anywhere.
 - `soft_push` → `voice_nag` auto-escalation uses a coroutine `delay(10 min)` inside the FGS (`:219-232`) — killed with the process.
 - Starting a `microphone`-type FGS from a background receiver is restricted on Android 14+ (while-in-use rule); manifest also claims `systemExempted`.
 - `directBootAware` components read TTS audio from `cacheDir` (credential-encrypted) — unavailable before first unlock.
-- [ ] Persist armed alarms (DataStore/Room) and re-arm on boot
-- [ ] Auto-escalation via a second exact alarm
-- [ ] FGS type `mediaPlayback` for the kick; microphone only while `FullScreenLockActivity` is visible
-- [ ] Decide on direct boot (likely drop `directBootAware`)
+- [x] Persist armed alarms (DataStore/Room) and re-arm on boot
+- [x] Auto-escalation via a second exact alarm
+- [x] FGS type `mediaPlayback` for the kick; microphone only while `FullScreenLockActivity` is visible
+- [x] Decide on direct boot (likely drop `directBootAware`)
+
+Added typed JSON DataStore metadata/progress and persistent private WAV files, a serial coordinator, generation/stage
+PendingIntent identities and pre-registered soft/voice deadlines. Re-arm pending stages after unlocked boot, package
+replacement, exact-alarm permission grant and setup resume; coalesce overdue stages, reject duplicate/stale events
+and retain durable intent on registration/presentation errors. Bad optional audio falls back to a text reminder.
+Confirmed REST study sessions cancel only pre-request generations; reschedules cannot be erased by stale acknowledgements.
+
+The bounded async receiver posts notifications and only starts a mediaPlayback FGS for real saved audio. Full-screen
+entry is mediated by notification PendingIntents; the service never launches activities or records audio. Playback has
+a wake lock and 45-second bound; visible activity waits for playback/RESUMED, checks microphone access and stops
+voice on pause. Dropped directBootAware and microphone/systemExempted FGS claims; recovery deliberately begins
+after first unlock. Existing lock wake/Back guarantees and exit paths remain; Live result/late-callback work stays
+A-09/A-12, and the discovered singleTask/stale-notification UI gap is recorded as A-13.
+
+Verified 13 new coordinator JVM tests (28 total), 8 new device tests (23 ordinary API 37 tests total), and an explicit
+seed → actual emulator reboot → verify probe. The probe verified both restored PendingIntent tokens and WAV without
+calling restore/opening MainActivity; it cleans up afterward and is intentionally skipped in ordinary Gradle runs.
+assembleDebug and Android lint passed (17 non-blocking warnings); escaped the ignored local SDK property for lint.
+Ruff passed; 381 backend tests passed (117 PostgreSQL). No Gemini calls or microphone recording. ADR-033 documented.
 
 ### A-09 — Live contract & lock release · todo
 `FullScreenLockActivity` releases the lock as soon as a `reschedule_task` tool call *appears* (`:375-382`), before the
@@ -705,6 +726,16 @@ that close terminal. [Verified OkHttp handshake/close ordering](https://github.c
 - [ ] Cancel a pending connection and fence all callbacks after stop; old clients cannot restart audio, mutate UI or schedule alarms
 - [ ] Release audio/jobs exactly once across connect/stop/failure races; each reconnect uses a fresh connection generation
 - [ ] Deterministic delayed-handshake/late-callback tests with local fake transport/audio, never the real Gemini API
+
+### A-13 — Queued/stale full-screen alarm intents · todo
+Discovered during A-08 integration review. FullScreenLockActivity is singleTask, captures task/level in onCreate,
+and has no onNewIntent handler. A second notification can therefore reuse the existing activity while its controls
+still operate on the previous task. Old notification PendingIntents may also race a reschedule. A-08 fences alarm
+delivery and cancellation by generation; the UI needs the same ownership rules without opening a new lock exit.
+- [ ] Validate task/generation on notification entry and process onNewIntent without mixing tutor/voice state between tasks
+- [ ] Queue concurrent interventions; preserve an unresolved current lock and show the next valid task after server-confirmed resolution
+- [ ] Ignore stale intents and isolate cancellation/playback so resolving one task cannot dismiss another task's intervention
+- [ ] Device tests for concurrent tasks, reused activity, stale notification taps and reschedules during an active lock
 
 ## Phase 5 — product gaps
 
@@ -761,3 +792,4 @@ that close terminal. [Verified OkHttp handshake/close ordering](https://github.c
 | 2026-11-06 | Codex | A-05 | Added kotlinx.serialization DTOs and typed cancellable REST results for voice/study turns. Updated all five voice-turn call sites to Russian failure messages; local alarm exceptions preserve committed server success with a warning. Protected mutations from redirects/replays, including 503/Retry-After: 0. Verified bearer/contracts, invalid responses, HTTP/network/timeouts and cancellation before headers/during body with 15 JVM tests; assembleDebug and all 7 API 37 tests passed, including actual airplane-mode sprint UI and Back retention with restored settings. Ruff passed; pytest: 381 passed (117 PostgreSQL). No Gemini calls; ADR-030 documented. |
 | 2026-11-06 | Codex | A-06 | Added a per-session Lifecycle/SavedState owner on both window decor and ComposeView, with show/hide transitions, retained hidden composition and terminal destruction/disposal. Added an injectable voice resource boundary, duplicate-show protection and close on direct destruction. Three new API 37 tests render actual content in an Activity host, check owner/event isolation, rememberSaveable, effect disposal and lifecycle coroutine cancellation without audio/provider calls. assembleDebug, all 10 device tests and 15 JVM tests passed; Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-031 records existing explicit AndroidX dependencies and test limits; pre-existing Live late-callback races recorded as A-12. |
 | 2026-11-06 | Codex | A-07 | Added launcher MainActivity and Russian permission/capability checklist with user-initiated requests, rationale/denial/settings handling and fresh system status on resume. Conditionally expose API 37 local-network access, read actual alarm/notification/full-screen/assistant/battery capabilities, and route Assist/settings entries to setup. Generic assistant-role requests cancelled on the emulator; verified the system picker, real selection and restored Google. Native grant/denial/revocation and alarm/full-screen settings smoke checks passed without audio/Gemini. Five new device tests added; final assembleDebug, all 15 API 37 tests and 15 JVM tests passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-032 documented; no new dependencies/permissions. |
+| 2026-11-06 | Codex | A-08 | Added generation-fenced DataStore alarm intent/progress, private atomic WAV storage and independent exact soft/voice deadlines. Recover pending alarms after unlocked boot/update/permission/UI return; ignore stale/duplicate delivery, preserve durable failures and fence confirmed study cancellation to pre-request generations. Replaced the long-lived microphone FGS/timer with notification-mediated entry and bounded mediaPlayback-only TTS, playback handoff and visible/resumed microphone gating. Removed direct boot and microphone/systemExempted FGS claims. Verified 28 JVM tests, 23 ordinary API 37 tests, assembleDebug and Android lint; reboot probe separately passed seed/actual reboot/verify without manual restoration (ordinary probe skip intentional). Ruff passed; pytest: 381 passed (117 PostgreSQL). No Gemini/audio capture; ADR-033 and architecture updated. Recorded existing multi-intent lock UI gap as A-13; preserved other local settings while escaping SDK path for lint. |

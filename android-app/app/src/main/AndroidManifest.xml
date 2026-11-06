@@ -25,9 +25,7 @@
 
     <!-- Foreground Services (Android 17 strict foreground service types) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
 
     <!-- Voice Interaction & Digital Assistant Binding -->
     <uses-permission
@@ -116,26 +114,25 @@
         <!-- =============================================================== -->
         <receiver
             android:name=".escalation.EscalationAlarmReceiver"
-            android:directBootAware="true"
             android:enabled="true"
             android:exported="false">
             <intent-filter>
                 <action android:name="ai.lifemanager.escalator.ACTION_TRIGGER_ESCALATION" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 
         <service
             android:name=".escalation.EscalationForegroundService"
-            android:directBootAware="true"
             android:exported="false"
-            android:foregroundServiceType="microphone|mediaPlayback|systemExempted" />
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- Un-swipeable FullScreenIntent Activity over Games, Video, & LockScreen -->
         <activity
             android:name=".escalation.FullScreenLockActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
-            android:directBootAware="true"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
