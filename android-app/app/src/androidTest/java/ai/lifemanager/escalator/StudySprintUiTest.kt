@@ -155,6 +155,73 @@ class StudySprintUiTest {
         assertEquals(fake.turns[0], fake.turns[1])
     }
 
+    @Test
+    fun commitThenDisconnectOnAnswerAndFinishRecoversFromServerState() = withSprint { scenario, fake ->
+        await { text("Первый учебный вопрос") != null }
+        setAnswer("Ответ после обрыва")
+        fake.code = 403
+        fake.recoveryCode = 200
+        fake.recoveryReply = """{"task_id":"${fake.task}","status":"in_progress","subagent_session":{"subagent_interaction_id":"study-2","task_id":"${fake.task}","model":"test-model","opening_question":"Второй вопрос после восстановления","time_limit_min":45},"last_answer":"Ответ после обрыва","deadline_epoch_ms":${System.currentTimeMillis() + 600_000},"remaining_seconds":600,"is_completed":false,"final_report":null}"""
+        click("Отправить ответ")
+        await { text("Второй вопрос после восстановления") != null }
+        assertNotNull(text("Ваш последний ответ: Ответ после обрыва"))
+        assertEquals("", editable()?.text?.toString().orEmpty())
+        assertOpen(scenario)
+
+        fake.recoveryReply = """{"task_id":"${fake.task}","status":"completed","subagent_session":null,"last_answer":"","deadline_epoch_ms":null,"remaining_seconds":null,"is_completed":true,"final_report":$report}"""
+        click("Завершить и получить отчёт")
+        await { text("Спринт завершён") != null }
+        assertNotNull(text("Освоение: 85%"))
+        assertOpen(scenario)
+        click("Закрыть спринт")
+        await { scenario.state == Lifecycle.State.DESTROYED }
+    }
+
+    @Test
+    fun freshEntryRecoversActiveSessionWithZeroRemainingTimeWithoutUnlockingAndRecoversCompletedReport() {
+        val fake = FakeBackend()
+        val original = StudyClientProvider.createClient
+        val audio = context.getSystemService(AudioManager::class.java)
+        val volume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
+        fake.recoveryCode = 200
+        fake.recoveryReply = """{"task_id":"${fake.task}","status":"in_progress","subagent_session":{"subagent_interaction_id":"study-recovered","task_id":"${fake.task}","model":"test-model","opening_question":"Вопрос при истекшем таймере","time_limit_min":15},"last_answer":"Предыдущий ответ","deadline_epoch_ms":${System.currentTimeMillis() - 5_000},"remaining_seconds":0,"is_completed":false,"final_report":null}"""
+        StudyClientProvider.createClient = { BackendOrchestratorRestClient("http://localhost", "test-device", fake.http) }
+        try {
+            val intent = Intent(context, FullScreenLockActivity::class.java)
+                .putExtra(EscalationAlarmScheduler.EXTRA_TASK_ID, fake.task)
+                .putExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, false)
+            ActivityScenario.launch<FullScreenLockActivity>(intent).use { scenario ->
+                await { text("Вопрос при истекшем таймере") != null }
+                await { text("Время спринта истекло") != null }
+                assertNotNull(text("Ваш последний ответ: Предыдущий ответ"))
+                assertOpen(scenario)
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                assertOpen(scenario)
+
+                fake.code = 502
+                fake.recoveryCode = 502
+                click("Завершить и получить отчёт")
+                await { text("Обновить состояние спринта") != null }
+                assertOpen(scenario)
+
+                fake.recoveryCode = 200
+                fake.recoveryReply = """{"task_id":"${fake.task}","status":"completed","subagent_session":null,"last_answer":"","deadline_epoch_ms":null,"remaining_seconds":null,"is_completed":true,"final_report":$report}"""
+                click("Обновить состояние спринта")
+                await { text("Спринт завершён") != null }
+                assertNotNull(text("Освоение: 85%"))
+                assertOpen(scenario)
+                click("Закрыть спринт")
+                await { scenario.state == Lifecycle.State.DESTROYED }
+            }
+        } finally {
+            StudyClientProvider.createClient = original
+            fake.http.dispatcher.cancelAll()
+            fake.http.connectionPool.evictAll()
+            fake.http.dispatcher.executorService.shutdown()
+            audio.setStreamVolume(AudioManager.STREAM_ALARM, volume, 0)
+        }
+    }
+
     private fun withSprint(block: (ActivityScenario<FullScreenLockActivity>, FakeBackend) -> Unit) {
         val fake = FakeBackend()
         val original = StudyClientProvider.createClient
@@ -195,12 +262,17 @@ class StudySprintUiTest {
         val turns = CopyOnWriteArrayList<JsonObject>()
         @Volatile var reply = turn("study-2", "Следующий вопрос")
         @Volatile var code = 200
+        @Volatile var recoveryReply = """{"detail":"Нет активной сессии"}"""
+        @Volatile var recoveryCode = 409
         @Volatile var gate: CountDownLatch? = null
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val body: String
             var status = 200
-            if (request.url.encodedPath.endsWith("/voice-turn")) {
+            if (request.url.encodedPath.contains("/study-session")) {
+                body = recoveryReply
+                status = recoveryCode
+            } else if (request.url.encodedPath.endsWith("/voice-turn")) {
                 body = """{"interaction_id":"orchestrator-1","spoken_reply":"Начали","subagent_session":{"subagent_interaction_id":"study-1","task_id":"$task","model":"test-model","opening_question":"Первый учебный вопрос","time_limit_min":45}}"""
             } else {
                 val buffer = Buffer()

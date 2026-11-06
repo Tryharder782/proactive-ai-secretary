@@ -65,3 +65,14 @@ class SubagentTurnResponse(BaseModel):
     tutor_reply: str
     is_completed: bool = False
     final_report: Optional[Dict[str, Any]] = None
+
+
+class StudySessionRecoveryResponse(BaseModel):
+    task_id: str
+    status: Literal["in_progress", "completed"]
+    subagent_session: Optional[ActiveSubagentSession] = None
+    last_answer: str = ""
+    deadline_epoch_ms: Optional[int] = None
+    remaining_seconds: Optional[int] = None
+    is_completed: bool = False
+    final_report: Optional[Dict[str, Any]] = None

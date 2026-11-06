@@ -14,8 +14,21 @@ class StudySprintViewModel(context: Context, restored: StudySprintState) : ViewM
     private var client = StudyClientProvider.createClient()
     private var workJob = SupervisorJob()
     private var work = CoroutineScope(workJob + Dispatchers.Main.immediate)
-    val sprint = StudySprintController({ request -> client.sendStudyTurn(request) }, SystemClock::elapsedRealtime, System::currentTimeMillis,
-        { Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT, -1) }, restored)
+    val sprint = StudySprintController(
+        { request -> client.sendStudyTurn(request) },
+        SystemClock::elapsedRealtime,
+        System::currentTimeMillis,
+        { Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT, -1) },
+        restored,
+        { taskId -> client.fetchStudySession(taskId) }
+    )
+    private var initialRestoredPending = sprint.restoredFromSavedState
+
+    fun consumeInitialRestoreNeeded(): Boolean {
+        val needed = initialRestoredPending
+        initialRestoredPending = false
+        return needed
+    }
 
     fun start(taskId: String, mode: String, minutes: Int, expectedGeneration: String? = null) {
         work.launch {
@@ -37,11 +50,19 @@ class StudySprintViewModel(context: Context, restored: StudySprintState) : ViewM
         }
     }
 
+    fun recover(taskId: String? = null, silentIfAbsent: Boolean = false) {
+        work.launch { sprint.recover(taskId, silentIfAbsent) }
+    }
+
+    suspend fun recoverAndAwait(taskId: String? = null, silentIfAbsent: Boolean = true): Boolean =
+        sprint.recover(taskId, silentIfAbsent)
+
     fun reset(newState: StudySprintState = StudySprintState()) {
         workJob.cancel()
         workJob = SupervisorJob()
         work = CoroutineScope(workJob + Dispatchers.Main.immediate)
         client = StudyClientProvider.createClient()
+        initialRestoredPending = newState.session != null || newState.busy
         sprint.reset(newState)
     }
 

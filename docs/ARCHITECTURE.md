@@ -179,8 +179,14 @@ The timer uses elapsedRealtime within the same boot, with a saved wall deadline 
 shows a notice, never unlocks. Finishing requires an empty draft, a literal completed flag and the complete strict
 mastery report. Show score, weak spots and summary before a confirmed Close action calls releaseLockAndFinish.
 Save the current session/draft/deadlines/report in system saved state; retain pending requests across recreation.
-Lost responses after server commit and fresh entry without a current session need authoritative recovery (A-14),
-including returning to sessions started by the assistant overlay; a local snapshot is not that recovery contract.
+A-14 adds migration `007` (`tasks_state_machine.study_session_state` JSONB, 0 prompt token impact) and owner-scoped
+recovery endpoints `GET /api/v1/subagent/study-session/{task_id}` and `GET /api/v1/subagent/study-session` returning
+`StudySessionRecoveryResponse` (active `ActiveSubagentSession`, `last_answer`, `deadline_epoch_ms`, non-negative
+`remaining_seconds`, or a validated `StudyMasteryReport` when `completed`; indistinguishable 404 across owners).
+`StudySprintController` and `FullScreenLockActivity` recover authoritative server state after ambiguous turn/start
+failures, process/saved-state restoration, manual refresh (`Обновить состояние спринта`), and fresh non-alarm entry
+(including the `Открыть учебный спринт` handoff from `ProactivePowerButtonSession`), without ever unlocking on
+local or recovered timer expiry (`remaining_seconds == 0`).
 
 ### 6.3.1 Routine homework (B-14)
 
@@ -335,7 +341,8 @@ collected even when admission is cancelled. A-13 validates `task`/`generation` o
 and `onNewIntent`, queues concurrent task interventions in `LockInterventionQueue` across activity recreation without
 mixing tutor or Live voice state, isolates playback/alarm cancellation by `(taskId, generation)` via
 `EscalationPlayback.finishGeneration`, and transitions in-place to the next still-current queued task before
-finishing. Study session recovery remains A-14.
+finishing. A-14 recovers active study sessions and committed completion reports from PostgreSQL after ambiguous
+network failures, process death, fresh entry, or assistant overlay handoff.
 
 The SDK `receive()` iterator ends after a model turn, so the server creates subsequent iterators for later
 turns. Tool batches are limited by `max_tool_rounds` per model turn, reset on `turn_complete`; excess calls
@@ -372,7 +379,7 @@ Dedicated handling of provider `tool_call_cancellation` notifications remains B-
   Omitted minute parameters use nullable values and an explicit 45-minute default. Shared typed REST handling
   preserves confirmed alarm effects and propagates caller cancellation to HTTP. Test calls use injected local HTTP
   responses; registration alone does not guarantee tool selection by an external assistant. See
-  `sdk-reference/android-appfunctions.md` for the verified API/manifest patterns. Study UI recovery remains A-14.
+  `sdk-reference/android-appfunctions.md` for the verified API/manifest patterns.
 - **Escalation:** `EscalationAlarmScheduler`/`AlarmCoordinator` (DataStore + private WAV, generation-fenced exact alarms)
   → `EscalationAlarmReceiver` (bounded wakelock/async work) → `EscalationNotifications` (system full-screen/content intent)
   + optional `EscalationForegroundService` (bounded TTS playback) → visible `FullScreenLockActivity`.

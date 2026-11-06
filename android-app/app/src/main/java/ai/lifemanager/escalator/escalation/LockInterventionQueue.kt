@@ -108,6 +108,11 @@ class LockInterventionQueue(restored: Snapshot? = null) {
         }
     }
 
+    fun admitRecoveredStudy(intervention: LockIntervention) {
+        current = intervention.copy(autoOpenMic = false)
+        pending.removeAll { it.taskId == intervention.taskId }
+    }
+
     private fun enqueueOrReplace(incoming: LockIntervention) {
         val index = pending.indexOfFirst { it.taskId == incoming.taskId }
         if (index < 0) {

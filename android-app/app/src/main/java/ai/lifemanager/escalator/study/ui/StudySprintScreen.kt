@@ -20,7 +20,8 @@ fun StudySprintScreen(
     onSend: () -> Unit,
     onDictate: () -> Unit,
     onFinish: () -> Unit,
-    onCloseConfirmed: () -> Unit
+    onCloseConfirmed: () -> Unit,
+    onRecover: () -> Unit = {}
 ) {
     val session = state.session ?: return
     val context = LocalContext.current
@@ -56,6 +57,11 @@ fun StudySprintScreen(
                         Text("Завершить и получить отчёт")
                     }
                     if (state.draft.isNotBlank()) Text("Перед завершением отправьте ответ или очистите поле.")
+                    if (state.error != null) {
+                        OutlinedButton(onClick = onRecover, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                            Text("Обновить состояние спринта")
+                        }
+                    }
                 } else {
                     Text("Спринт завершён", style = MaterialTheme.typography.headlineSmall)
                     Text("Освоение: ${state.report.masteryScore}%")

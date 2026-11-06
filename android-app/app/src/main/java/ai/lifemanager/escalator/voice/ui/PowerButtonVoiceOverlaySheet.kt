@@ -29,7 +29,8 @@ fun PowerButtonVoiceOverlaySheet(
     onDismiss: () -> Unit,
     connectionMessage: String? = null,
     toolFailed: Boolean = false,
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    onOpenStudySprint: (() -> Unit)? = null
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
@@ -107,6 +108,12 @@ fun PowerButtonVoiceOverlaySheet(
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
+
+                onOpenStudySprint?.let { openStudy ->
+                    Button(onClick = openStudy, modifier = Modifier.fillMaxWidth()) {
+                        Text("Открыть учебный спринт")
+                    }
+                }
 
                 onRetry?.let { retry ->
                     OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) {

@@ -2,6 +2,8 @@
 
 package ai.lifemanager.escalator.voice
 
+import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
+import ai.lifemanager.escalator.escalation.FullScreenLockActivity
 import ai.lifemanager.escalator.live.LiveCallbacks
 import ai.lifemanager.escalator.live.LiveClientProvider
 import ai.lifemanager.escalator.live.LiveConnection
@@ -9,8 +11,9 @@ import ai.lifemanager.escalator.live.LiveConnectionState
 import ai.lifemanager.escalator.live.LiveConversation
 import ai.lifemanager.escalator.live.LiveToolAction
 import ai.lifemanager.escalator.voice.ui.PowerButtonVoiceOverlaySheet
-import android.content.Context
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
@@ -32,6 +35,7 @@ class ProactivePowerButtonSession(
     private var liveConnection: LiveConnection? = null
     private val transcriptState = mutableStateOf("Голосовой разговор")
     private val lastExecutedToolState = mutableStateOf<String?>(null)
+    private val activeStudyTaskIdState = mutableStateOf<String?>(null)
     private val connectionState = mutableStateOf(LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен"))
     private val toolFailed = mutableStateOf(false)
 
@@ -48,13 +52,15 @@ class ProactivePowerButtonSession(
             setViewTreeSavedStateRegistryOwner(viewLifecycleOwner)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
+                val studyTaskId = activeStudyTaskIdState.value
                 PowerButtonVoiceOverlaySheet(
                     transcript = transcriptState.value,
                     lastToolBadge = lastExecutedToolState.value,
                     onDismiss = { hide() },
                     connectionMessage = connectionState.value.message,
                     toolFailed = toolFailed.value,
-                    onRetry = if (!connectionState.value.isRunning) ({ closeConnection(); startConnection() }) else null
+                    onRetry = if (!connectionState.value.isRunning) ({ closeConnection(); startConnection() }) else null,
+                    onOpenStudySprint = studyTaskId?.let { taskId -> { openStudySprint(taskId) } }
                 )
             }
             contentView = this
@@ -78,6 +84,9 @@ class ProactivePowerButtonSession(
             onState = { connectionState.value = it },
             onAction = { action ->
                 toolFailed.value = action is LiveToolAction.Rejected
+                if (action is LiveToolAction.StudyStarted) {
+                    activeStudyTaskIdState.value = action.session.taskId
+                }
                 lastExecutedToolState.value = when (action) {
                     is LiveToolAction.Rejected -> action.message
                     is LiveToolAction.Rescheduled -> "Перенос подтверждён: ${action.confirmation.fallbackAction}"
@@ -95,6 +104,16 @@ class ProactivePowerButtonSession(
             closeConnection()
             connectionState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, "Голосовая связь недоступна. Проверьте разрешение микрофона и подключитесь снова.")
         }
+    }
+
+    private fun openStudySprint(taskId: String) {
+        hide()
+        context.startActivity(
+            Intent(context, FullScreenLockActivity::class.java)
+                .putExtra(EscalationAlarmScheduler.EXTRA_TASK_ID, taskId)
+                .putExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, false)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        )
     }
 
     override fun onHide() {

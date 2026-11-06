@@ -1,4 +1,6 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
+import json
 from uuid import UUID
 
 from app.api.contracts import (
@@ -73,15 +75,30 @@ async def spawn_isolated_study_subagent(
             raise ValueError("An owned pending or snoozed exam task is required")
         study_material_prefix = await repo.fetch_study_material_prefix(user_id, args.topic, connection=conn)
         session = await _start_tutor(persona, args, study_material_prefix, state=state)
+        deadline_epoch_ms = int(
+            (datetime.now(timezone.utc) + timedelta(minutes=args.time_limit_min)).timestamp() * 1000
+        )
+        session_state = json.dumps(
+            {
+                "model": session.model,
+                "opening_question": session.opening_question,
+                "last_answer": "",
+                "time_limit_min": args.time_limit_min,
+                "deadline_epoch_ms": deadline_epoch_ms,
+            },
+            ensure_ascii=False,
+        )
         updated = await conn.execute(
             """
-            UPDATE tasks_state_machine SET status='in_progress',active_interaction_id=$1
+            UPDATE tasks_state_machine
+            SET status='in_progress', active_interaction_id=$1, study_session_state=$5::jsonb
             WHERE id=$2 AND user_id=$3 AND category='study_exam' AND status IN ('pending','snoozed') AND xmin::text=$4
         """,
             session.subagent_interaction_id,
             task_id,
             user_id,
             version,
+            session_state,
         )
         if updated != "UPDATE 1":
             raise ValueError("Task changed before the study session could be published")

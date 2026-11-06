@@ -38,6 +38,12 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     artifact = actual["paths"].pop("/api/v1/tasks/{task_id}/artifact")["get"]
     assert artifact["security"] == [{"HTTPBearer": []}]
     assert "text/markdown" in artifact["responses"]["200"]["content"]
+    active_study = actual["paths"].pop("/api/v1/subagent/study-session")["get"]
+    assert active_study["security"] == [{"HTTPBearer": []}]
+    task_study = actual["paths"].pop("/api/v1/subagent/study-session/{task_id}")["get"]
+    assert task_study["security"] == [{"HTTPBearer": []}]
+    recovery_schema = actual["components"]["schemas"].pop("StudySessionRecoveryResponse")
+    assert set(recovery_schema["required"]) == {"task_id", "status"}
     assert actual == baseline
 
 

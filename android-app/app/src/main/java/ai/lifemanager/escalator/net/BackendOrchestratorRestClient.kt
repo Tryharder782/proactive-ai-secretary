@@ -3,6 +3,7 @@
 package ai.lifemanager.escalator.net
 
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
+import ai.lifemanager.escalator.net.dto.StudyRecoveryResponse
 import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
 import ai.lifemanager.escalator.net.dto.SubagentTurnResponse
 import ai.lifemanager.escalator.net.dto.TriggerSource
@@ -78,18 +79,42 @@ class BackendOrchestratorRestClient(
             StudyTurnContract.validate(it, request.finishSprint)
         }
 
+    suspend fun fetchStudySession(taskId: String? = null): BackendResult<StudyRecoveryResponse> {
+        val trimmed = taskId?.trim()?.takeIf { it.isNotEmpty() }
+        val path = if (trimmed != null) {
+            "/api/v1/subagent/study-session/$trimmed"
+        } else {
+            "/api/v1/subagent/study-session"
+        }
+        return get(path) { StudyRecoveryContract.validate(it, trimmed) }
+    }
+
+    private suspend inline fun <reified T> get(
+        path: String,
+        crossinline validate: (String) -> Unit = {}
+    ): BackendResult<T> = executeRequest(path, null, validate)
+
     private suspend inline fun <reified T> post(
         path: String,
         payload: String,
         crossinline validate: (String) -> Unit = {}
+    ): BackendResult<T> = executeRequest(
+        path,
+        MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())),
+        validate
+    )
+
+    private suspend inline fun <reified T> executeRequest(
+        path: String,
+        body: RequestBody?,
+        crossinline validate: (String) -> Unit = {}
     ): BackendResult<T> {
         val call = try {
-            val request = Request.Builder()
+            val builder = Request.Builder()
                 .url("${baseUrl.trimEnd('/')}$path")
                 .header("Authorization", "Bearer $deviceToken")
-                .post(MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())))
-                .build()
-            callFactory.newCall(request)
+            if (body != null) builder.post(body) else builder.get()
+            callFactory.newCall(builder.build())
         } catch (error: IllegalArgumentException) {
             return BackendResult.Failure(BackendResult.Kind.CONFIGURATION, "Некорректный адрес сервера в настройках приложения.")
         }
@@ -108,9 +133,9 @@ class BackendOrchestratorRestClient(
                             httpFailure(it.code)
                         } else {
                             try {
-                                val body = it.body?.string().orEmpty()
-                                validate(body)
-                                BackendResult.Success(BackendJson.format.decodeFromString<T>(body))
+                                val responseBody = it.body?.string().orEmpty()
+                                validate(responseBody)
+                                BackendResult.Success(BackendJson.format.decodeFromString<T>(responseBody))
                             } catch (error: IOException) {
                                 networkFailure(error)
                             } catch (error: SerializationException) {

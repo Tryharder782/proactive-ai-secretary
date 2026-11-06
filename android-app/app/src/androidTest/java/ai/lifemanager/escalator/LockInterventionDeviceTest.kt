@@ -410,6 +410,15 @@ class LockInterventionDeviceTest {
             """{"subagent_interaction_id":"study-2","tutor_reply":"Следующий вопрос","is_completed":false,"final_report":null}"""
         val http: OkHttpClient = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
+            if (request.url.encodedPath.contains("/study-session")) {
+                return@addInterceptor Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(409)
+                    .message("No active study session")
+                    .body("""{"detail":"Нет активной сессии"}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
             val body = if (request.url.encodedPath.endsWith("/voice-turn")) {
                 """{"interaction_id":"orchestrator-1","spoken_reply":"Начали","subagent_session":{"subagent_interaction_id":"study-1","task_id":"$task","model":"test-model","opening_question":"Вопрос по задаче А","time_limit_min":45}}"""
             } else {

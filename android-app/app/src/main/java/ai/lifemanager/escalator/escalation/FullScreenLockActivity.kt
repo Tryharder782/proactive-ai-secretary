@@ -134,7 +134,18 @@ class FullScreenLockActivity : ComponentActivity() {
                 ?: restoredQueue.active.ttsKickScript
             voiceNotice.value = savedInstanceState.getString(STATE_VOICE_NOTICE)
             voiceToolFailed.value = savedInstanceState.getBoolean(STATE_VOICE_TOOL_FAILED, false)
-            initialAdmissionDeferred.complete(Unit)
+            val shouldRecoverStudy = studyModel.consumeInitialRestoreNeeded()
+            activityScope.launch {
+                intentMutex.withLock {
+                    try {
+                        if (shouldRecoverStudy) {
+                            syncRecoveredStudyForActiveLocked(restoredQueue.active)
+                        }
+                    } finally {
+                        initialAdmissionDeferred.complete(Unit)
+                    }
+                }
+            }
         } else {
             activityScope.launch {
                 intentMutex.withLock {
@@ -163,7 +174,8 @@ class FullScreenLockActivity : ComponentActivity() {
                     { studyModel.submit() },
                     ::dictateStudyAnswer,
                     { studyModel.submit(finish = true) },
-                    { if (studyModel.sprint.state.value.report != null) releaseLockAndFinish(cancelActiveAlarm = true) }
+                    { if (studyModel.sprint.state.value.report != null) releaseLockAndFinish(cancelActiveAlarm = true) },
+                    { studyModel.recover(active.taskId, silentIfAbsent = false) }
                 )
             } else {
                 FullScreenEscalationLockScreen(
@@ -251,9 +263,53 @@ class FullScreenLockActivity : ComponentActivity() {
         if (queue.active != null) return
         val candidate = LockIntervention.fromIntent(initialIntent)
         val stored = candidate?.let { EscalationAlarmScheduler.current(applicationContext, it.taskId) }
+        if (candidate != null && !candidate.requiresStoredAlarm && stored == null) {
+            if (studyModel.recoverAndAwait(candidate.taskId, silentIfAbsent = true)) {
+                val recoveredIntervention = candidate.copy(autoOpenMic = false)
+                queue.admitRecoveredStudy(recoveredIntervention)
+                applyActiveIntervention(recoveredIntervention, resetStudy = false, startPlaybackIfResumed = false)
+                return
+            }
+            stopVoiceAndMedia()
+            finish()
+            return
+        }
+        if (candidate == null) {
+            if (studyModel.recoverAndAwait(null, silentIfAbsent = true)) {
+                val recoveredTaskId = studyModel.sprint.state.value.session?.taskId
+                if (recoveredTaskId != null) {
+                    val recoveredIntervention = LockIntervention(
+                        taskId = recoveredTaskId,
+                        generation = null,
+                        stage = 0,
+                        escalationLevel = "FULLSCREEN_LOCK",
+                        ttsKickScript = "",
+                        ttsAudioPath = null,
+                        playbackKey = null,
+                        autoOpenMic = false
+                    )
+                    queue.admitRecoveredStudy(recoveredIntervention)
+                    applyActiveIntervention(recoveredIntervention, resetStudy = false, startPlaybackIfResumed = false)
+                    return
+                }
+            }
+            stopVoiceAndMedia()
+            finish()
+            return
+        }
         if (queue.admitInitial(candidate, stored)) {
             val admitted = queue.active!!
-            applyActiveIntervention(admitted, resetStudy = false, startPlaybackIfResumed = true)
+            if (!candidate.requiresStoredAlarm && studyModel.recoverAndAwait(admitted.taskId, silentIfAbsent = true)) {
+                admitted.generation?.let { gen ->
+                    EscalationPlayback.finishGeneration(gen)
+                    EscalationAlarmScheduler.cancel(applicationContext, admitted.taskId, gen)
+                }
+                val studyIntervention = admitted.copy(autoOpenMic = false)
+                queue.replaceActive(studyIntervention)
+                applyActiveIntervention(studyIntervention, resetStudy = false, startPlaybackIfResumed = false)
+            } else {
+                applyActiveIntervention(admitted, resetStudy = false, startPlaybackIfResumed = true)
+            }
         } else {
             val fallback = queue.advanceToNextValid(
                 lookupStored = { taskId -> EscalationAlarmScheduler.current(applicationContext, taskId) },
@@ -268,12 +324,34 @@ class FullScreenLockActivity : ComponentActivity() {
         }
     }
 
+    private suspend fun syncRecoveredStudyForActiveLocked(active: LockIntervention) {
+        if (studyModel.recoverAndAwait(active.taskId, silentIfAbsent = true)) {
+            active.generation?.let { gen ->
+                EscalationPlayback.finishGeneration(gen)
+                EscalationAlarmScheduler.cancel(applicationContext, active.taskId, gen)
+            }
+            val updated = active.copy(autoOpenMic = false)
+            activeInterventionState.value = updated
+            queue.replaceActive(updated)
+            stopVoiceAndMedia()
+        }
+    }
+
     private suspend fun handleNewIntentLocked(newIntent: Intent) {
         val candidate = LockIntervention.fromIntent(newIntent)
         val stored = candidate?.let { EscalationAlarmScheduler.current(applicationContext, it.taskId) }
         val studyState = studyModel.sprint.state.value
         val studyBusy = studyState.session != null || studyState.busy
         val voiceRunning = voiceState.value.isRunning || voiceWasRunningAtPause
+        if (candidate != null && candidate.generation == null && !studyBusy) {
+            if (studyModel.recoverAndAwait(candidate.taskId, silentIfAbsent = true)) {
+                queue.active?.generation?.let(EscalationPlayback::finishGeneration)
+                val recoveredIntervention = candidate.copy(autoOpenMic = false)
+                queue.admitRecoveredStudy(recoveredIntervention)
+                applyActiveIntervention(recoveredIntervention, resetStudy = false, startPlaybackIfResumed = false)
+                return
+            }
+        }
         when (val decision = queue.onNewIntent(candidate, stored, studyBusy, voiceRunning)) {
             is LockInterventionQueue.Decision.Ignored -> {
                 if (voiceWasRunningAtPause) resumeVoiceOnNewIntent = true

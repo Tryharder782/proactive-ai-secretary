@@ -818,7 +818,7 @@ tests and 3 API 37 device tests covering stale cold entry, concurrent tasks acro
 and recreation, stale notification taps, and reschedules during an active lock. All 77 JVM and 41 ordinary API 37
 device tests pass (3 opt-in probes skipped), along with assembleDebug, lintDebug, Ruff and 381 backend tests.
 
-### A-14 — Recover active study sessions and committed reports · todo
+### A-14 — Recover active study sessions and committed reports · done
 Discovered during A-10: each accepted answer advances active_interaction_id, but there is no owner-scoped
 read endpoint for the current tutor session or completed report. A response lost after commit, process death
 after the last saved-state snapshot, or a fresh activity entry can leave the phone with an obsolete/missing ID.
@@ -826,9 +826,27 @@ The server correctly rejects that ID; blindly retrying or restarting must not im
 A-10 retains state and in-flight requests across recreation and restores the last system snapshot without replay,
 but authoritative recovery requires a backend contract. This also needs to cover returning to a sprint started
 from the assistant overlay, whose current UI only displays its opening question.
-- [ ] Add owner-scoped recovery of active session/current question/time and committed completion report
-- [ ] Restore Android study UI from server state after ambiguous failures and fresh entry; never unlock from a local timeout
-- [ ] Tests for commit-then-disconnect, process/state loss, completed-report recovery and cross-owner rejection
+- [x] Add owner-scoped recovery of active session/current question/time and committed completion report
+- [x] Restore Android study UI from server state after ambiguous failures and fresh entry; never unlock from a local timeout
+- [x] Tests for commit-then-disconnect, process/state loss, completed-report recovery and cross-owner rejection
+
+Added migration `007_study_session_recovery.sql` (`tasks_state_machine.study_session_state` JSONB) and updated
+`spawn_isolated_study_subagent` and `_run_study_turn` to atomically persist active tutor metadata (`model`,
+`opening_question`, `last_answer`, `time_limit_min`, `deadline_epoch_ms`) on start/answer turns and clear it on
+completion without touching Orchestrator prompts (0 token impact). Added owner-scoped recovery endpoints
+`GET /api/v1/subagent/study-session/{task_id}` and `GET /api/v1/subagent/study-session` returning
+`StudySessionRecoveryResponse` for `in_progress` sessions (current `ActiveSubagentSession`, `last_answer`,
+`deadline_epoch_ms`, non-negative `remaining_seconds`) or `completed` sprints (strictly validated
+`StudyMasteryReport`), with indistinguishable 404s for missing/foreign/non-`study_exam` tasks and 409 for
+unstarted/snoozed/corrupt states. On Android, added `StudyRecoveryResponse`, `StudyRecoveryContract`, and
+`BackendOrchestratorRestClient.fetchStudySession`, wired `StudySprintController` and `StudySprintViewModel` to
+recover authoritative server state after ambiguous turn/start failures, process/saved-state restoration, manual
+refresh (`Обновить состояние спринта`), and fresh non-alarm `FullScreenLockActivity` entry (including a new
+`Открыть учебный спринт` handoff from `ProactivePowerButtonSession` / `PowerButtonVoiceOverlaySheet`), while
+never unlocking on local or recovered timer expiry (`remaining_seconds == 0`). Added 18 backend tests (15 unit,
+3 PostgreSQL integration), 4 Android JVM unit tests, and 2 API 37 instrumented UI tests. All 81 JVM tests, 44
+ordinary API 37 device tests (3 opt-in probes skipped), `assembleDebug`, `lintDebug`, Ruff and 399 backend tests
+(120 PostgreSQL) pass; local migration `007` applied.
 
 ### A-15 — Setup test navigation after other device scenarios · done
 Discovered while verifying A-10: full API 37 runs intermittently fail to locate assistant/battery setup buttons,
@@ -859,6 +877,7 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-06 | Antigravity | A-14 | Added migration `007_study_session_recovery.sql` and owner-scoped `GET /api/v1/subagent/study-session` (`/{task_id}`) recovery for active sessions (`opening_question`, `last_answer`, `deadline_epoch_ms`, `remaining_seconds`) and validated `StudyMasteryReport` completions with 0 prompt token impact. Restored Android `StudySprintScreen` after ambiguous failures, process/state loss, fresh entry, and assistant overlay handoff (`Открыть учебный спринт`) without unlocking on timer expiry. Added 18 backend, 4 JVM, and 2 API 37 tests; all 81 JVM, 44 ordinary API 37 tests, `assembleDebug`, `lintDebug`, Ruff and 399 backend tests (120 PostgreSQL) pass. |
 | 2026-11-06 | Antigravity | A-13 | Validated task/generation on lock entry and `onNewIntent`, added FIFO `LockInterventionQueue` with saved-state persistence, isolated per-generation playback/alarm cancellation, and fenced Live/REST task/generation ownership across queued tasks. Added 5 JVM and 3 API 37 tests; all 77 JVM, 41 ordinary API 37 tests, `assembleDebug`, `lintDebug`, Ruff and 381 backend tests pass. |
 | 2026-11-04 | Codex | B-11 | Added shared disposable DB fixtures and repository/transaction/concurrency coverage; CI now has a separate pgvector service-backed job. Workflow YAML validated locally. Ruff passed; pytest with PostgreSQL: 105 passed (14 integration). No API calls or hosted CI run. |
 | 2026-11-04 | Codex | B-10 | Rewrote Live bridge with separate runtime input, Live declarations, shared dispatch/model responses and confirmed device results. Added full-duplex lifecycle/replay/error tests and wire contract; real setup with tools returned PCM 24k audio. B-18 records provider cancellation gap. Ruff passed; pytest with PostgreSQL: 96 passed. |
