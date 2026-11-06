@@ -11,15 +11,46 @@ import android.service.voice.VoiceInteractionSession
 import android.view.View
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import org.json.JSONObject
 
-class ProactivePowerButtonSession(context: Context) : VoiceInteractionSession(context) {
+class ProactivePowerButtonSession(
+    context: Context,
+    private val createConnection: ((String) -> Unit, (String, JSONObject) -> Unit) -> VoiceSessionConnection = { onTranscript, onTool ->
+        val client = GeminiLiveAudioClient(
+            backendWsUrl = AppConfig.backendWsUrl,
+            deviceToken = AppConfig.deviceApiToken,
+            onTranscriptUpdate = onTranscript,
+            onToolCallExecuted = onTool
+        )
+        object : VoiceSessionConnection {
+            override fun start() = client.startFullDuplexStream()
+            override fun close() = client.stopFullDuplexStream()
+        }
+    }
+) : VoiceInteractionSession(context) {
 
-    private var liveClient: GeminiLiveAudioClient? = null
+    private val viewLifecycleOwner = VoiceSessionLifecycleOwner()
+    private var contentView: ComposeView? = null
+    private var liveConnection: VoiceSessionConnection? = null
     private val transcriptState = mutableStateOf("Слушаю... Говори без воды.")
     private val lastExecutedToolState = mutableStateOf<String?>(null)
 
     override fun onCreateContentView(): View {
+        check(viewLifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED)
+        contentView?.disposeComposition()
+        // WindowRecomposer searches from the content root, above the ComposeView itself.
+        window.window?.decorView?.apply {
+            setViewTreeLifecycleOwner(viewLifecycleOwner)
+            setViewTreeSavedStateRegistryOwner(viewLifecycleOwner)
+        }
         return ComposeView(context).apply {
+            setViewTreeLifecycleOwner(viewLifecycleOwner)
+            setViewTreeSavedStateRegistryOwner(viewLifecycleOwner)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 PowerButtonVoiceOverlaySheet(
                     transcript = transcriptState.value,
@@ -27,16 +58,19 @@ class ProactivePowerButtonSession(context: Context) : VoiceInteractionSession(co
                     onDismiss = { hide() }
                 )
             }
+            contentView = this
         }
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        liveClient = GeminiLiveAudioClient(
-            backendWsUrl = AppConfig.backendWsUrl,
-            deviceToken = AppConfig.deviceApiToken,
-            onTranscriptUpdate = { text -> transcriptState.value = text },
-            onToolCallExecuted = { name, toolArgs ->
+        if (viewLifecycleOwner.lifecycle.currentState == Lifecycle.State.DESTROYED) return
+        viewLifecycleOwner.show()
+        // The framework may deliver onShow again while this same window is already visible.
+        if (liveConnection != null) return
+        val connection = createConnection(
+            { text -> transcriptState.value = text },
+            { name, toolArgs ->
                 lastExecutedToolState.value = "Выполнено: $name"
                 // If Orchestrator armed an alarm during live voice, schedule it locally on device
                 if (name == "sync_android_alarm_state") {
@@ -46,12 +80,39 @@ class ProactivePowerButtonSession(context: Context) : VoiceInteractionSession(co
                     )
                 }
             }
-        ).also { it.startFullDuplexStream() }
+        )
+        liveConnection = connection
+        try {
+            connection.start()
+        } catch (error: Exception) {
+            closeConnection()
+            throw error
+        }
     }
 
     override fun onHide() {
-        liveClient?.stopFullDuplexStream()
-        liveClient = null
-        super.onHide()
+        try {
+            closeConnection()
+        } finally {
+            viewLifecycleOwner.hide()
+            super.onHide()
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            closeConnection()
+        } finally {
+            viewLifecycleOwner.destroy()
+            contentView?.disposeComposition()
+            contentView = null
+            super.onDestroy()
+        }
+    }
+
+    private fun closeConnection() {
+        val connection = liveConnection
+        liveConnection = null
+        connection?.close()
     }
 }

@@ -49,13 +49,14 @@
 | A-03 | Split Kotlin files, one class per file | done | A-02 |
 | A-04 | `BuildConfig` for backend URLs / token; debug network config | done | A-01 |
 | A-05 | Networking layer: OkHttp 4 API, typed DTOs, error handling | done | A-03, A-04 |
-| A-06 | ComposeView lifecycle inside `VoiceInteractionSession` | todo | A-03 |
+| A-06 | ComposeView lifecycle inside `VoiceInteractionSession` | done | A-03 |
 | A-07 | Onboarding + runtime permissions + Assistant role | todo | A-02 |
 | **Phase 4 — Android correctness & integration** ||||
 | A-08 | Escalation reliability (persisted alarms, boot, FGS rules, auto-escalation) | todo | A-05 |
 | A-09 | Live voice contract with backend; lock release only on confirmed results | todo | A-05, B-10 |
 | A-10 | Study sprint UI (answer tutor, finish sprint) | todo | A-05 |
 | A-11 | AppFunctions aligned with the real `androidx.appfunctions` + KSP | todo | A-03 |
+| A-12 | Fence late Live callbacks after connection shutdown | todo | A-09 |
 | **Phase 5 — product gaps (need owner decisions first)** ||||
 | P-01 | Identity & auth design | owner | — |
 | P-02 | Timezone model | todo | — |
@@ -623,9 +624,20 @@ Verified 15 JVM tests against MockWebServer, assembleDebug and 7 API 37 instrume
 and opt-in airplane-mode UI/Back checks with restored network/audio settings). Ruff passed; 381 backend tests
 passed (117 PostgreSQL). No Gemini calls. ADR-030 records the dependencies and transport boundary.
 
-### A-06 — Compose in VoiceInteractionSession · todo
+### A-06 — Compose in VoiceInteractionSession · done
 `ProactivePowerButtonSession.onCreateContentView` (`voice/ProactivePowerButtonSession.kt`) returns a `ComposeView`
-without `ViewTreeLifecycleOwner` / `SavedStateRegistryOwner` → runtime crash. Implement a session-scoped lifecycle owner.
+without `ViewTreeLifecycleOwner` / `SavedStateRegistryOwner` → runtime crash. Implemented a session-scoped owner
+with attached/restored SavedStateRegistry, installed on both the ComposeView and its window decor before composition.
+Show resumes the lifecycle, hide returns it to CREATED without disposing UI state, and destroy disposes composition
+and cancels lifecycle coroutines. Replaced content is explicitly disposed. A small injectable voice-connection boundary
+closes resources on hide/destroy and prevents duplicate connections on repeated onShow callbacks.
+
+Three new API 37 tests render the actual overlay in a test Activity host, verify both tree owners and show/hide/destroy
+events, exercise rememberSaveable, composition disposal/coroutine cancellation and independent unshown sessions.
+They inject silent voice connections; native assistant selection and real Live streaming remain A-07/A-09.
+assembleDebug, all 10 API 37 tests and 15 JVM tests passed; Ruff and 381 backend tests passed (117 PostgreSQL).
+ADR-031 records ownership and explicit existing AndroidX dependencies. Existing transport shutdown races were
+recorded separately as A-12, without changing the Live protocol here.
 
 ### A-07 — Onboarding & permissions · todo
 There is no launcher activity at all.
@@ -668,6 +680,16 @@ The alpha01 sidecar Service entry is removed in A-02 because its superclass cann
 image. Register the current platform-compatible implementation and generated inventory/invokers here.
 - [ ] Check current `androidx.appfunctions` docs/version, add `appfunctions-service` + KSP compiler as required
 - [ ] Functions compile and are discoverable (verify with `adb shell cmd app_function list-app-functions` or current equivalent)
+
+### A-12 — Late Live callbacks after shutdown · todo
+Discovered during A-06 lifecycle review. `GeminiLiveAudioClient.stopFullDuplexStream()` queues WebSocket.close,
+clears fields and releases audio, but its onOpen callback unconditionally starts microphone capture. A close queued
+while the handshake is pending does not prevent OkHttp 4.12.0 from later delivering onOpen. Late transcript/tool/audio
+callbacks also lack a terminal-session fence. Session owners now invoke close correctly, but the transport must make
+that close terminal. [Verified OkHttp handshake/close ordering](https://github.com/square/okhttp/blob/parent-4.12.0/okhttp/src/main/kotlin/okhttp3/internal/ws/RealWebSocket.kt).
+- [ ] Cancel a pending connection and fence all callbacks after stop; old clients cannot restart audio, mutate UI or schedule alarms
+- [ ] Release audio/jobs exactly once across connect/stop/failure races; each reconnect uses a fresh connection generation
+- [ ] Deterministic delayed-handshake/late-callback tests with local fake transport/audio, never the real Gemini API
 
 ## Phase 5 — product gaps
 
@@ -722,3 +744,4 @@ image. Register the current platform-compatible implementation and generated inv
 | 2026-11-06 | Codex | A-03 | Extracted 11 unchanged Kotlin declarations into live/net/voice/UI/escalation files and updated imports, preserving all Manifest component/provider names and original bodies/comments (SHA-256 checked). Removed both monoliths; every main Kotlin class/object now has its own matching file. Updated repository map/current ticket pointers and ADR-028. assembleDebug and 4 API 37 instrumented tests passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). Restarted the existing emulator/Docker engine for checks without resetting data. |
 | 2026-11-06 | Codex | A-04 | Added variant BuildConfig backend bases and shared AppConfig, scoped generated debug cleartext policy and strict explicit HTTPS/WSS release settings. Preserved bearer wiring and restored temporary test properties byte-for-byte. Real API 37 host health probe exposed ACCESS_LOCAL_NETWORK; declared it only in debug, verified test grant and added onboarding handling to A-07. Final assembleDebug and 6 device tests passed, including host /healthz without Gemini; LAN/TLS/invalid-config and unsigned release policy checks passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-029 documented. |
 | 2026-11-06 | Codex | A-05 | Added kotlinx.serialization DTOs and typed cancellable REST results for voice/study turns. Updated all five voice-turn call sites to Russian failure messages; local alarm exceptions preserve committed server success with a warning. Protected mutations from redirects/replays, including 503/Retry-After: 0. Verified bearer/contracts, invalid responses, HTTP/network/timeouts and cancellation before headers/during body with 15 JVM tests; assembleDebug and all 7 API 37 tests passed, including actual airplane-mode sprint UI and Back retention with restored settings. Ruff passed; pytest: 381 passed (117 PostgreSQL). No Gemini calls; ADR-030 documented. |
+| 2026-11-06 | Codex | A-06 | Added a per-session Lifecycle/SavedState owner on both window decor and ComposeView, with show/hide transitions, retained hidden composition and terminal destruction/disposal. Added an injectable voice resource boundary, duplicate-show protection and close on direct destruction. Three new API 37 tests render actual content in an Activity host, check owner/event isolation, rememberSaveable, effect disposal and lifecycle coroutine cancellation without audio/provider calls. assembleDebug, all 10 device tests and 15 JVM tests passed; Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-031 records existing explicit AndroidX dependencies and test limits; pre-existing Live late-callback races recorded as A-12. |
