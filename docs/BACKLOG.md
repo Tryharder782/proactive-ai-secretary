@@ -50,7 +50,7 @@
 | A-04 | `BuildConfig` for backend URLs / token; debug network config | done | A-01 |
 | A-05 | Networking layer: OkHttp 4 API, typed DTOs, error handling | done | A-03, A-04 |
 | A-06 | ComposeView lifecycle inside `VoiceInteractionSession` | done | A-03 |
-| A-07 | Onboarding + runtime permissions + Assistant role | todo | A-02 |
+| A-07 | Onboarding + runtime permissions + Assistant role | done | A-02 |
 | **Phase 4 — Android correctness & integration** ||||
 | A-08 | Escalation reliability (persisted alarms, boot, FGS rules, auto-escalation) | todo | A-05 |
 | A-09 | Live voice contract with backend; lock release only on confirmed results | todo | A-05, B-10 |
@@ -639,15 +639,30 @@ assembleDebug, all 10 API 37 tests and 15 JVM tests passed; Ruff and 381 backend
 ADR-031 records ownership and explicit existing AndroidX dependencies. Existing transport shutdown races were
 recorded separately as A-12, without changing the Live protocol here.
 
-### A-07 — Onboarding & permissions · todo
-There is no launcher activity at all.
-- [ ] `MainActivity` (launcher) with a checklist: `RECORD_AUDIO`, `POST_NOTIFICATIONS`, exact alarms (`canScheduleExactAlarms`),
+### A-07 — Onboarding & permissions · done
+Previously there was no launcher activity.
+- [x] `MainActivity` (launcher) with a checklist: `RECORD_AUDIO`, `POST_NOTIFICATIONS`, exact alarms (`canScheduleExactAlarms`),
   full-screen intents (`NotificationManager.canUseFullScreenIntent`, Android 14+), Assistant role (`RoleManager.ROLE_ASSISTANT`), battery-optimization exemption
-- [ ] Each item shows status and deep-links to the right settings screen
+- [x] Each item shows status and deep-links to the right settings screen
 
 A-04 verified Android 17's ACCESS_LOCAL_NETWORK runtime requirement for the debug/LAN backend.
 Include that permission in onboarding when declared (debug builds, API 37+), and handle denial/revocation;
 instrumented health checks grant it only for testing. Public release endpoints remain HTTPS-only.
+
+Added a scrollable Russian setup checklist, per-item explicit runtime requests, denial/rationale/settings handling,
+and fresh platform reads on resume/results/manual refresh. Local-network access is requested only on API 37+
+when actually declared. Notification status includes app-wide notification enablement. Assistant selection uses
+the supported system picker and reads RoleManager ownership after return; the generic role request silently
+cancelled on the prepared API 37 image. Voice service settings and the fallback Assist screen open MainActivity.
+Battery setup opens Android's optimization list without adding an exemption-request permission.
+
+Five new API 37 tests cover launcher/recreation, actual capability states, package-scoped settings intents,
+assistant-picker cancellation and battery settings/status refresh with restored exemption state. Manual emulator
+checks covered microphone denial/rationale/second denial/app settings, native notification and local-network grants,
+local-network denial/revocation, microphone grant/revocation, exact/full-screen settings, full-screen revocation and
+actual assistant selection; restored the original Google role and full-screen access. Final assembleDebug,
+all 15 device tests and 15 JVM tests passed; Ruff and 381 backend tests passed (117 PostgreSQL). No Gemini calls
+or audio recording. ADR-032 records the system picker and permission handling decisions.
 
 ## Phase 4 — Android correctness & integration
 
@@ -745,3 +760,4 @@ that close terminal. [Verified OkHttp handshake/close ordering](https://github.c
 | 2026-11-06 | Codex | A-04 | Added variant BuildConfig backend bases and shared AppConfig, scoped generated debug cleartext policy and strict explicit HTTPS/WSS release settings. Preserved bearer wiring and restored temporary test properties byte-for-byte. Real API 37 host health probe exposed ACCESS_LOCAL_NETWORK; declared it only in debug, verified test grant and added onboarding handling to A-07. Final assembleDebug and 6 device tests passed, including host /healthz without Gemini; LAN/TLS/invalid-config and unsigned release policy checks passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-029 documented. |
 | 2026-11-06 | Codex | A-05 | Added kotlinx.serialization DTOs and typed cancellable REST results for voice/study turns. Updated all five voice-turn call sites to Russian failure messages; local alarm exceptions preserve committed server success with a warning. Protected mutations from redirects/replays, including 503/Retry-After: 0. Verified bearer/contracts, invalid responses, HTTP/network/timeouts and cancellation before headers/during body with 15 JVM tests; assembleDebug and all 7 API 37 tests passed, including actual airplane-mode sprint UI and Back retention with restored settings. Ruff passed; pytest: 381 passed (117 PostgreSQL). No Gemini calls; ADR-030 documented. |
 | 2026-11-06 | Codex | A-06 | Added a per-session Lifecycle/SavedState owner on both window decor and ComposeView, with show/hide transitions, retained hidden composition and terminal destruction/disposal. Added an injectable voice resource boundary, duplicate-show protection and close on direct destruction. Three new API 37 tests render actual content in an Activity host, check owner/event isolation, rememberSaveable, effect disposal and lifecycle coroutine cancellation without audio/provider calls. assembleDebug, all 10 device tests and 15 JVM tests passed; Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-031 records existing explicit AndroidX dependencies and test limits; pre-existing Live late-callback races recorded as A-12. |
+| 2026-11-06 | Codex | A-07 | Added launcher MainActivity and Russian permission/capability checklist with user-initiated requests, rationale/denial/settings handling and fresh system status on resume. Conditionally expose API 37 local-network access, read actual alarm/notification/full-screen/assistant/battery capabilities, and route Assist/settings entries to setup. Generic assistant-role requests cancelled on the emulator; verified the system picker, real selection and restored Google. Native grant/denial/revocation and alarm/full-screen settings smoke checks passed without audio/Gemini. Five new device tests added; final assembleDebug, all 15 API 37 tests and 15 JVM tests passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-032 documented; no new dependencies/permissions. |

@@ -3,7 +3,7 @@ package ai.lifemanager.escalator.voice
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
-import android.provider.Settings
+import ai.lifemanager.escalator.MainActivity
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -50,7 +50,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
 
     private fun openAssistantSettings() {
         try {
-            startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            startActivity(Intent(this, MainActivity::class.java))
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, R.string.assist_settings_unavailable, Toast.LENGTH_LONG).show()
         }

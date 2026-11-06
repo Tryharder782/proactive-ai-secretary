@@ -71,7 +71,7 @@ class ComponentWiringTest {
             val settings = xml.getAttributeValue(namespace, "settingsActivity")
             assertEquals(ProactiveVoiceSessionService::class.java.name, session)
             assertEquals(ProactiveRecognitionService::class.java.name, recognition)
-            assertEquals(QuickAssistOverlayActivity::class.java.name, settings)
+            assertEquals(MainActivity::class.java.name, settings)
             assertTrue(RecognitionService::class.java.isAssignableFrom(context.classLoader.loadClass(recognition)))
             val sessionInfo = context.packageManager.getServiceInfo(ComponentName(context.packageName, session), 0)
             assertTrue(sessionInfo.exported)
