@@ -1,0 +1,203 @@
+@file:Suppress("unused", "MemberVisibilityCanBePrivate")
+
+package ai.lifemanager.escalator.escalation
+
+import ai.lifemanager.escalator.BuildConfig
+import ai.lifemanager.escalator.escalation.ui.FullScreenEscalationLockScreen
+import ai.lifemanager.escalator.live.GeminiLiveAudioClient
+import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
+import android.app.KeyguardManager
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.VibratorManager
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.*
+import java.io.File
+
+// =============================================================================
+// 4. UN-SWIPEABLE FULLSCREEN INTERVENTION ACTIVITY (`FullScreenLockActivity`)
+//    Intercepts screen over games/YouTube, plays TTS kick, opens `gemini-3.8-live`
+// =============================================================================
+
+class FullScreenLockActivity : ComponentActivity() {
+
+    private var liveAudioClient: GeminiLiveAudioClient? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private val aiTranscriptState = mutableStateOf("")
+    private val isLiveNegotiatingState = mutableStateOf(false)
+    private val subagentQuestionState = mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Force screen wakeup and display over Keyguard / active games
+        setShowWhenLocked(true)
+        setTurnScreenOn(true)
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
+        )
+        getSystemService(KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
+
+        // Block hardware Back gesture — user CANNOT dismiss without starting sprint or negotiating via voice
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                aiTranscriptState.value = "Смахнуть не выйдет. Либо запускаем спринт, либо объясняй голосом, почему сливаешься."
+                triggerAggressiveVibration()
+            }
+        })
+
+        val taskId = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TASK_ID) ?: "unknown"
+        val escalationLevel = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_ESCALATION_LEVEL) ?: "fullscreen_lock"
+        val ttsKickScript = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TTS_KICK_SCRIPT)
+            ?: "Слышь, тест сам себя не сдаст. Потратим 45 минут сейчас или опять в 4 утра страдать будешь?"
+        val ttsAudioPath = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TTS_AUDIO_PATH)
+        val autoOpenMic = intent.getBooleanExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, true)
+
+        aiTranscriptState.value = ttsKickScript
+        triggerAggressiveVibration()
+
+        // Play pre-cached `gemini-3.8-flash-tts` audio kick over ALARM stream, then auto-open `gemini-3.8-live` mic
+        playTtsKickAndStartLiveStream(
+            ttsAudioPath = ttsAudioPath,
+            autoOpenMic = autoOpenMic,
+            taskId = taskId
+        )
+
+        setContent {
+            FullScreenEscalationLockScreen(
+                escalationLevel = escalationLevel,
+                aiMessage = aiTranscriptState.value,
+                isLiveMicOpen = isLiveNegotiatingState.value,
+                subagentQuestion = subagentQuestionState.value,
+                onStartFullSprint = {
+                    startStudySubagentSprint(taskId = taskId, mode = "express_exam_prep", minutes = 45)
+                },
+                onStartFallbackBlitz = {
+                    startStudySubagentSprint(taskId = taskId, mode = "fallback_15m_blitz", minutes = 15)
+                },
+                onToggleLiveVoiceBargain = {
+                    if (isLiveNegotiatingState.value) {
+                        liveAudioClient?.stopFullDuplexStream()
+                        isLiveNegotiatingState.value = false
+                    } else {
+                        startBidirectionalVoiceNegotiation()
+                    }
+                }
+            )
+        }
+    }
+
+    private fun playTtsKickAndStartLiveStream(
+        ttsAudioPath: String?,
+        autoOpenMic: Boolean,
+        taskId: String
+    ) {
+        // Boost alarm volume to at least 70% so user can't mute the kick while gaming
+        val audioManager = getSystemService(AudioManager::class.java)
+        audioManager?.let { am ->
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+            val curVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
+            if (curVol < (maxVol * 0.7).toInt()) {
+                am.setStreamVolume(AudioManager.STREAM_ALARM, (maxVol * 0.7).toInt(), 0)
+            }
+        }
+
+        if (!ttsAudioPath.isNullOrEmpty() && File(ttsAudioPath).exists()) {
+            mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(ttsAudioPath)
+                setOnCompletionListener {
+                    if (autoOpenMic) startBidirectionalVoiceNegotiation()
+                }
+                prepare()
+                start()
+            }
+        } else if (autoOpenMic) {
+            startBidirectionalVoiceNegotiation()
+        }
+    }
+
+    private fun startBidirectionalVoiceNegotiation() {
+        isLiveNegotiatingState.value = true
+        liveAudioClient = GeminiLiveAudioClient(
+            backendWsUrl = "wss://api.lifemanager.ai",
+            deviceToken = BuildConfig.DEVICE_API_TOKEN,
+            onTranscriptUpdate = { text -> aiTranscriptState.value = text },
+            onToolCallExecuted = { toolName, args ->
+                when (toolName) {
+                    "reschedule_task", "sync_android_alarm_state" -> {
+                        if (toolName == "sync_android_alarm_state") {
+                            EscalationAlarmScheduler.scheduleFromJson(applicationContext, args)
+                        }
+                        // User successfully negotiated a snooze with fallback_action -> release screen lock
+                        releaseLockAndFinish()
+                    }
+                    "spawn_study_subagent" -> {
+                        subagentQuestionState.value = args.optString("opening_question", "Спринт запущен!")
+                    }
+                }
+            }
+        ).also { it.startFullDuplexStream() }
+    }
+
+    private fun startStudySubagentSprint(taskId: String, mode: String, minutes: Int) {
+        liveAudioClient?.stopFullDuplexStream()
+        isLiveNegotiatingState.value = false
+
+        val restClient = BackendOrchestratorRestClient(
+            baseUrl = "https://api.lifemanager.ai",
+            deviceToken = BuildConfig.DEVICE_API_TOKEN
+        )
+
+        activityScope.launch {
+            aiTranscriptState.value = "Поднимаю изолированную сессию gemini-4-argon ($minutes мин, режим $mode)..."
+            val resp = restClient.sendVoiceTurn(
+                context = applicationContext,
+                transcript = "Начинаем подготовку по задаче $taskId, режим $mode на $minutes минут.",
+                triggerSource = "alarm_negotiation"
+            )
+            val subagentObj = resp.optJSONObject("subagent_session")
+            if (subagentObj != null) {
+                subagentQuestionState.value = subagentObj.optString("opening_question")
+            } else {
+                aiTranscriptState.value = resp.optString("spoken_reply", "Спринт активирован.")
+            }
+        }
+    }
+
+    private fun triggerAggressiveVibration() {
+        val vibrator = getSystemService(VibratorManager::class.java)?.defaultVibrator ?: return
+        val timings = longArrayOf(0, 400, 200, 600, 200, 800)
+        val amplitudes = intArrayOf(0, 255, 0, 255, 0, 255)
+        vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1))
+    }
+
+    private fun releaseLockAndFinish() {
+        liveAudioClient?.stopFullDuplexStream()
+        stopService(Intent(this, EscalationForegroundService::class.java))
+        finish()
+    }
+
+    override fun onDestroy() {
+        activityScope.cancel()
+        liveAudioClient?.stopFullDuplexStream()
+        mediaPlayer?.release()
+        super.onDestroy()
+    }
+}

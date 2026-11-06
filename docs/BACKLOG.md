@@ -46,7 +46,7 @@
 | **Phase 3 — Android builds** ||||
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | done | O-04 |
 | A-02 | Manifest ↔ code consistency | done | A-01 |
-| A-03 | Split Kotlin files, one class per file | todo | A-02 |
+| A-03 | Split Kotlin files, one class per file | done | A-02 |
 | A-04 | `BuildConfig` for backend URLs / token; debug network config | todo | A-01 |
 | A-05 | Networking layer: OkHttp 4 API, typed DTOs, error handling | todo | A-03, A-04 |
 | A-06 | ComposeView lifecycle inside `VoiceInteractionSession` | todo | A-03 |
@@ -567,7 +567,7 @@ XML metadata and permissions, Assist launch/recreation, and real SpeechRecognize
 Installed the APK and visually checked the cold-started Assist screen. Ruff passed; 381 backend tests
 passed (117 PostgreSQL). ADR-027 records component choices and test-only dependencies.
 
-### A-03 — File structure · todo
+### A-03 — File structure · done
 Split the two mega-files into one class per file: `live/GeminiLiveAudioClient.kt`, `net/BackendOrchestratorRestClient.kt`,
 `voice/*Service.kt`, `voice/ui/PowerButtonVoiceOverlaySheet.kt`, `mcp/ProactiveMcpAppFunctionService.kt`,
 `escalation/{EscalationAlarmScheduler,EscalationAlarmReceiver,EscalationForegroundService,FullScreenLockActivity}.kt`,
@@ -575,9 +575,17 @@ Split the two mega-files into one class per file: `live/GeminiLiveAudioClient.kt
 
 A-02 already moved the AppFunctions provider into its own mcp/ file; preserve its current namespace.
 
+Extracted all 11 declarations from the two monoliths into the requested live/net/voice/UI/escalation
+files and removed the old files. Kept Android component/provider namespaces and Manifest unchanged;
+only internal transport/UI namespaces and their imports moved. Every main Kotlin file now has at most
+one top-level class/object with a matching filename. Compared all extracted bodies/comments against
+their originals by SHA-256, including FullScreenLockActivity and its exit guards. No behavior,
+dependency or resource changes. assembleDebug and the 4 API 37 instrumented tests passed; backend
+verification and the session log are recorded below. ADR-028 documents the structural boundaries.
+
 ### A-04 — Build config · todo
-URL `https://api.lifemanager.ai` / `wss://...` is hardcoded in 4 places; B-12 removed client-supplied user IDs
-(`PowerButtonAndMcpService.kt:230-231, 354-355`, `EscalationEngineAndFullScreenLock.kt:371-372, 396-397`).
+URL `https://api.lifemanager.ai` / `wss://...` is hardcoded in 4 places in `ProactivePowerButtonSession.kt`,
+`FullScreenLockActivity.kt` and `mcp/ProactiveMcpAppFunctionService.kt`; B-12 removed client-supplied user IDs.
 - [ ] `buildFeatures { buildConfig = true }`; `BACKEND_BASE_URL`, `BACKEND_WS_URL` per build type (debug → `http://10.0.2.2:8000`); values from `local.properties`
 - [ ] Debug-only `network_security_config` allowing cleartext to 10.0.2.2 / LAN
 - [ ] Single `AppConfig` object used everywhere
@@ -588,13 +596,13 @@ Keep that credential wiring while adding build-specific URLs and the eventual pr
 ### A-05 — Networking layer · todo
 `BackendOrchestratorRestClient` originally used OkHttp 3 Java APIs
 (`RequestBody.create(MediaType.parse())`, `resp.body()`). A-01 fixed the syntax required for compilation.
-Coroutines calling it (`EscalationEngineAndFullScreenLock.kt:400-413`) have no error handling → crash on network failure.
+Coroutines calling it (`FullScreenLockActivity.startStudySubagentSprint`) have no error handling → crash on network failure.
 - [ ] OkHttp 4 idioms (`toRequestBody`, `toMediaType`, `body?.string()`), HTTP error → typed result
 - [ ] DTOs (kotlinx.serialization) mirroring backend contracts (`VoiceTurnResponse`, `AndroidAlarmDirective`, `SubagentTurn*`)
 - [ ] All callers handle failure with a user-visible message; no crash in airplane mode
 
 ### A-06 — Compose in VoiceInteractionSession · todo
-`ProactivePowerButtonSession.onCreateContentView` (`PowerButtonAndMcpService.kt:215-225`) returns a `ComposeView`
+`ProactivePowerButtonSession.onCreateContentView` (`voice/ProactivePowerButtonSession.kt`) returns a `ComposeView`
 without `ViewTreeLifecycleOwner` / `SavedStateRegistryOwner` → runtime crash. Implement a session-scoped lifecycle owner.
 
 ### A-07 — Onboarding & permissions · todo
@@ -685,3 +693,4 @@ image. Register the current platform-compatible implementation and generated inv
 | 2026-11-05 | Codex | O-04 | Installed checksum-verified Android Studio Rabbit 2 2026.2.2.8 side by side, command-line tools 23/Android CLI 1.1.16717390, Platform 37.0 r2, Build Tools 37.0.0, Emulator 37.2.13 and Google APIs x86_64 image r8. Preserved existing IDE/SDK/AVD; added versioned Start Menu shortcut. Created AssistantSecretary_API_37 and verified WHPX, ADB device readiness, completed boot, SDK 37/release 17. Ruff passed; pytest: 381 passed (117 PostgreSQL). A-01 is now unblocked. |
 | 2026-11-05 | Codex | A-01 | Added verified Gradle 9.4.1 wrapper, AGP 9.2.1/built-in Kotlin 2.2.10 catalog, JVM 21, AndroidX/build settings and native theme/Russian labels/vector icon. Fixed AppFunctions alpha01 annotation/provider and OkHttp 4 syntax needed to compile without fake SDK classes. assembleDebug passed with refreshed wrapper; verified APK v2 signature, package/API 37 and label. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-026 documents the compatibility baseline; component wiring and function discovery remain A-02/A-11. |
 | 2026-11-05 | Codex | A-02 | Fixed Application/Assist/voice-session/recognizer declarations, moved the plain AppFunctions provider to mcp and removed invalid provider/legacy sidecar Service entries. Added Russian Assist/settings UI and a protected non-default recognition adapter with explicit error responses. assembleDebug and 4 on-device instrumentation tests passed on API 37; installed APK cold-start and native assistant-settings shortcut visually verified. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-027 records component decisions and test-only dependencies; AppFunctions registration remains A-11. |
+| 2026-11-06 | Codex | A-03 | Extracted 11 unchanged Kotlin declarations into live/net/voice/UI/escalation files and updated imports, preserving all Manifest component/provider names and original bodies/comments (SHA-256 checked). Removed both monoliths; every main Kotlin class/object now has its own matching file. Updated repository map/current ticket pointers and ADR-028. assembleDebug and 4 API 37 instrumented tests passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). Restarted the existing emulator/Docker engine for checks without resetting data. |

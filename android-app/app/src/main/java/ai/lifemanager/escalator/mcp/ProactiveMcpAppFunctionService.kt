@@ -1,7 +1,7 @@
 package ai.lifemanager.escalator.mcp
 
 import ai.lifemanager.escalator.BuildConfig
-import ai.lifemanager.escalator.voice.BackendOrchestratorRestClient
+import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import androidx.appfunctions.AppFunctionContext
 import androidx.appfunctions.service.AppFunction
 

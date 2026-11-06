@@ -79,6 +79,11 @@ $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
 & $adb -s emulator-5580 shell am start -W -a android.intent.action.ASSIST -p ai.lifemanager.escalator
 ```
 
+В A-03 Kotlin-код разделён по файлам: `live/` содержит аудиоклиент, `net/` — REST-клиент,
+`voice/` — сервисы и голосовую сессию, `voice/ui/` — оверлей. Планировщик, receiver, foreground service
+и `FullScreenLockActivity` находятся в отдельных файлах `escalation/`, экран блокировки — в `escalation/ui/`.
+Провайдер AppFunctions остаётся в `mcp/`. Имена компонентов в Manifest и поведение сохранены.
+
 ### 2. Переменные окружения и база данных PostgreSQL + `pgvector`
 ```powershell
 Copy-Item .env.example .env
