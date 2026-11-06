@@ -142,6 +142,7 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime)
+    implementation(libs.lifecycle.viewmodel)
     implementation(libs.savedstate)
     implementation(libs.datastore)
     implementation(libs.coroutines.android)

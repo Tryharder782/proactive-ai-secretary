@@ -2,22 +2,20 @@
 
 package ai.lifemanager.escalator.escalation
 
-import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.ui.FullScreenEscalationLockScreen
 import ai.lifemanager.escalator.live.LiveConnection
 import ai.lifemanager.escalator.live.LiveConnectionState
 import ai.lifemanager.escalator.live.LiveConversation
 import ai.lifemanager.escalator.live.LiveToolAction
-import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
-import ai.lifemanager.escalator.net.BackendResult
-import ai.lifemanager.escalator.net.AndroidVoiceTurnClient
-import ai.lifemanager.escalator.net.dto.TriggerSource
-import ai.lifemanager.escalator.net.messageWithWarning
-import ai.lifemanager.escalator.net.userMessage
+import ai.lifemanager.escalator.net.BackendJson
+import ai.lifemanager.escalator.study.StudySprintState
+import ai.lifemanager.escalator.study.StudySprintViewModel
+import ai.lifemanager.escalator.study.ui.StudySprintScreen
 import ai.lifemanager.escalator.R
 import android.Manifest
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
@@ -25,15 +23,22 @@ import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.VibratorManager
+import android.speech.RecognizerIntent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.withResumed
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.encodeToString
 import java.io.File
 
 // =============================================================================
@@ -49,7 +54,19 @@ class FullScreenLockActivity : ComponentActivity() {
 
     private val aiTranscriptState = mutableStateOf("")
     private val isLiveNegotiatingState = mutableStateOf(false)
-    private val subagentQuestionState = mutableStateOf<String?>(null)
+    private lateinit var studyModel: StudySprintViewModel
+    private var dictationSessionId: String? = null
+    private val dictation = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val session = studyModel.sprint.state.value.session
+        if (session != null && session.subagentInteractionId == dictationSessionId) {
+            val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull { it.isNotBlank() }
+            if (result.resultCode == RESULT_OK && text != null) {
+                val draft = studyModel.sprint.state.value.draft
+                studyModel.sprint.edit(listOf(draft, text).filter { it.isNotBlank() }.joinToString("\n"))
+            } else studyModel.sprint.showError("Диктовка отменена или речь не распознана. Можно ввести ответ текстом.")
+        }
+        dictationSessionId = null
+    }
     private var currentTaskId = "unknown"
     private var pendingKickPath: String? = null
     private var autoOpenMicrophone = false
@@ -74,6 +91,9 @@ class FullScreenLockActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 aiTranscriptState.value = "Смахнуть не выйдет. Либо запускаем спринт, либо объясняй голосом, почему сливаешься."
+                if (::studyModel.isInitialized) studyModel.sprint.showError(
+                    if (studyModel.sprint.state.value.session == null) aiTranscriptState.value
+                    else "Сначала завершите спринт и получите подтверждённый отчёт.")
                 triggerAggressiveVibration()
             }
         })
@@ -85,6 +105,15 @@ class FullScreenLockActivity : ComponentActivity() {
         val ttsAudioPath = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TTS_AUDIO_PATH)
         val autoOpenMic = intent.getBooleanExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, true)
         currentTaskId = taskId
+        val restored = savedInstanceState?.getString("study_sprint")?.let { value ->
+            runCatching { BackendJson.format.decodeFromString<StudySprintState>(value) }.getOrNull()
+        }?.takeIf { it.session == null || it.session.taskId == taskId } ?: StudySprintState()
+        studyModel = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                StudySprintViewModel(applicationContext, restored) as T
+        })[StudySprintViewModel::class.java]
+        dictationSessionId = savedInstanceState?.getString("dictation_session")
         pendingKickPath = ttsAudioPath
         autoOpenMicrophone = autoOpenMic
 
@@ -95,32 +124,41 @@ class FullScreenLockActivity : ComponentActivity() {
         // Start only after onResume, when while-in-use microphone permission is usable.
 
         setContent {
-            FullScreenEscalationLockScreen(
-                escalationLevel = escalationLevel,
-                aiMessage = aiTranscriptState.value,
-                isLiveMicOpen = isLiveNegotiatingState.value,
-                subagentQuestion = subagentQuestionState.value,
-                onStartFullSprint = {
-                    startStudySubagentSprint(taskId = taskId, mode = "express_exam_prep", minutes = 45)
-                },
-                onStartFallbackBlitz = {
-                    startStudySubagentSprint(taskId = taskId, mode = "fallback_15m_blitz", minutes = 15)
-                },
-                onToggleLiveVoiceBargain = {
-                    voiceStartJob?.cancel()
-                    if (voiceState.value.isRunning) {
-                        liveAudioClient?.close()
-                        isLiveNegotiatingState.value = false
-                        voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
-                    } else {
-                        startBidirectionalVoiceNegotiation()
-                    }
-                },
-                connectionMessage = listOfNotNull(voiceState.value.takeIf { it.phase != LiveConnectionState.Phase.STOPPED }?.message,
-                    voiceNotice.value).joinToString("\n"),
-                isVoiceRequested = voiceState.value.isRunning,
-                voiceError = voiceState.value.phase == LiveConnectionState.Phase.ERROR || voiceToolFailed.value
-            )
+            val study by studyModel.sprint.state.collectAsState()
+            if (study.session != null) {
+                StudySprintScreen(study, studyModel.sprint::edit, { studyModel.submit() }, ::dictateStudyAnswer,
+                    { studyModel.submit(finish = true) }, {
+                        if (studyModel.sprint.state.value.report != null) releaseLockAndFinish()
+                    })
+            } else {
+                FullScreenEscalationLockScreen(
+                    escalationLevel = escalationLevel,
+                    aiMessage = if (study.busy) "Запускаю подготовку…" else study.error ?: aiTranscriptState.value,
+                    isLiveMicOpen = isLiveNegotiatingState.value,
+                    subagentQuestion = null,
+                    onStartFullSprint = {
+                        startStudySubagentSprint(taskId = taskId, mode = "express_exam_prep", minutes = 45)
+                    },
+                    onStartFallbackBlitz = {
+                        startStudySubagentSprint(taskId = taskId, mode = "fallback_15m_blitz", minutes = 15)
+                    },
+                    onToggleLiveVoiceBargain = {
+                        voiceStartJob?.cancel()
+                        if (voiceState.value.isRunning) {
+                            liveAudioClient?.close()
+                            isLiveNegotiatingState.value = false
+                            voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
+                        } else {
+                            startBidirectionalVoiceNegotiation()
+                        }
+                    },
+                    connectionMessage = listOfNotNull(voiceState.value.takeIf { it.phase != LiveConnectionState.Phase.STOPPED }?.message,
+                        voiceNotice.value).joinToString("\n"),
+                    isVoiceRequested = voiceState.value.isRunning,
+                    voiceError = voiceState.value.phase == LiveConnectionState.Phase.ERROR || voiceToolFailed.value,
+                    actionsEnabled = !study.busy
+                )
+            }
         }
     }
 
@@ -128,7 +166,8 @@ class FullScreenLockActivity : ComponentActivity() {
         super.onResume()
         voiceStartJob = activityScope.launch {
             lifecycle.withResumed {
-                playTtsKickAndStartLiveStream(pendingKickPath, autoOpenMicrophone, currentTaskId)
+                if (studyModel.sprint.state.value.session == null && !studyModel.sprint.state.value.busy)
+                    playTtsKickAndStartLiveStream(pendingKickPath, autoOpenMicrophone, currentTaskId)
             }
         }
     }
@@ -219,7 +258,7 @@ class FullScreenLockActivity : ComponentActivity() {
                         liveAudioClient?.close()
                         voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
                         isLiveNegotiatingState.value = false
-                        subagentQuestionState.value = action.session.openingQuestion
+                        studyModel.sprint.acceptSession(action.session)
                     }
                     is LiveToolAction.Rejected -> voiceNotice.value = action.message
                     is LiveToolAction.Other -> voiceNotice.value = "Команда подтверждена сервером"
@@ -242,27 +281,32 @@ class FullScreenLockActivity : ComponentActivity() {
         isLiveNegotiatingState.value = false
         voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
 
-        val restClient = BackendOrchestratorRestClient(
-            baseUrl = AppConfig.backendBaseUrl,
-            deviceToken = AppConfig.deviceApiToken
-        )
+        studyModel.start(taskId, mode, minutes)
+    }
 
-        activityScope.launch {
-            subagentQuestionState.value = null
-            aiTranscriptState.value = "Запускаю подготовку ($minutes мин)..."
-            val resp = AndroidVoiceTurnClient.send(
-                context = applicationContext,
-                client = restClient,
-                transcript = "Начинаем подготовку по задаче $taskId, режим $mode на $minutes минут.",
-                triggerSource = TriggerSource.ALARM_NEGOTIATION
-            )
-            aiTranscriptState.value = resp.userMessage()
-            if (resp is BackendResult.Success) {
-                subagentQuestionState.value = resp.value.subagentSession?.let {
-                    resp.messageWithWarning(it.openingQuestion)
-                }
-            }
+    private fun dictateStudyAnswer() {
+        val current = studyModel.sprint.state.value
+        if (current.busy || current.report != null || current.session == null) return
+        dictationSessionId = current.session.subagentInteractionId
+        try {
+            dictation.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Продиктуйте ответ преподавателю")
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1))
+        } catch (_: ActivityNotFoundException) {
+            dictationSessionId = null
+            studyModel.sprint.showError("Распознавание речи недоступно. Введите ответ текстом.")
+        } catch (_: SecurityException) {
+            dictationSessionId = null
+            studyModel.sprint.showError("Нет доступа к распознаванию речи. Введите ответ текстом.")
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("study_sprint", BackendJson.format.encodeToString(studyModel.sprint.state.value))
+        outState.putString("dictation_session", dictationSessionId)
+        super.onSaveInstanceState(outState)
     }
 
     private fun triggerAggressiveVibration() {
@@ -285,6 +329,7 @@ class FullScreenLockActivity : ComponentActivity() {
                 throw error
             } catch (_: Exception) {
                 aiTranscriptState.value = getString(R.string.setup_alarm_recovery_failed)
+                studyModel.sprint.showError(aiTranscriptState.value)
             }
         }
     }

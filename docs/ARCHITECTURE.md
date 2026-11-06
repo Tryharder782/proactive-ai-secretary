@@ -169,6 +169,19 @@ report, completes the task and clears the active session; failed commit cannot r
 errors propagate through the shared tool dispatcher without a successful action/subagent_session.
 These errors never authorize Android lock release. No model, prompt, tool declaration or API shape changes.
 
+Android A-10 renders a dedicated scrollable study screen for a confirmed session of the locked task. A retained
+StudySprintViewModel owns start/turn requests; its controller allows one mutation at a time and sends only the
+current task ID, latest interaction ID and one answer. A successful answer replaces the displayed tutor text and
+advances that ID. HTTP/invalid-result failures keep the original ID and draft for an explicit retry; requests are
+never automatically replayed. Dictation uses the system RecognizerIntent activity to append editable Russian text,
+with cancellation/unavailable-provider feedback, and never sends an answer without a separate Send action.
+The timer uses elapsedRealtime within the same boot, with a saved wall deadline as a reboot fallback. Expiry only
+shows a notice, never unlocks. Finishing requires an empty draft, a literal completed flag and the complete strict
+mastery report. Show score, weak spots and summary before a confirmed Close action calls releaseLockAndFinish.
+Save the current session/draft/deadlines/report in system saved state; retain pending requests across recreation.
+Lost responses after server commit and fresh entry without a current session need authoritative recovery (A-14),
+including returning to sessions started by the assistant overlay; a local snapshot is not that recovery contract.
+
 ### 6.3.1 Routine homework (B-14)
 
 The shared dispatcher authorizes the owner/active routine task before creating a homework generation.

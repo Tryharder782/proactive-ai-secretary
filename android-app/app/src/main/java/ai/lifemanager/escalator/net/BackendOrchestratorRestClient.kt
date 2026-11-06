@@ -74,9 +74,15 @@ class BackendOrchestratorRestClient(
     }
 
     suspend fun sendStudyTurn(request: SubagentTurnRequest): BackendResult<SubagentTurnResponse> =
-        post("/api/v1/subagent/study-turn", BackendJson.format.encodeToString(request))
+        post("/api/v1/subagent/study-turn", BackendJson.format.encodeToString(request)) {
+            StudyTurnContract.validate(it, request.finishSprint)
+        }
 
-    private suspend inline fun <reified T> post(path: String, payload: String): BackendResult<T> {
+    private suspend inline fun <reified T> post(
+        path: String,
+        payload: String,
+        crossinline validate: (String) -> Unit = {}
+    ): BackendResult<T> {
         val call = try {
             val request = Request.Builder()
                 .url("${baseUrl.trimEnd('/')}$path")
@@ -102,12 +108,18 @@ class BackendOrchestratorRestClient(
                             httpFailure(it.code)
                         } else {
                             try {
-                                BackendResult.Success(BackendJson.format.decodeFromString<T>(it.body?.string().orEmpty()))
+                                val body = it.body?.string().orEmpty()
+                                validate(body)
+                                BackendResult.Success(BackendJson.format.decodeFromString<T>(body))
                             } catch (error: IOException) {
                                 networkFailure(error)
                             } catch (error: SerializationException) {
                                 invalidResponse()
                             } catch (error: IllegalArgumentException) {
+                                invalidResponse()
+                            } catch (error: IllegalStateException) {
+                                invalidResponse()
+                            } catch (error: ClassCastException) {
                                 invalidResponse()
                             }
                         }

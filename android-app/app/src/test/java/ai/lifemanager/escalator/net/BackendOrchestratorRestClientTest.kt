@@ -249,6 +249,34 @@ class BackendOrchestratorRestClientTest {
     }
 
     @Test
+    fun studyCompletionRejectsMissingMistypedOrInvalidReports() = runBlocking {
+        val report = """{"status":"completed","mastery_score":80,"weak_spots":["Дроби"],"summary_for_orchestrator":"Завершено"}"""
+        val valid = """{"subagent_interaction_id":"study-2","tutor_reply":"Итог","is_completed":true,"final_report":$report}"""
+        val request = SubagentTurnRequest("task-1", "study-1", "", true)
+        val invalid = listOf(
+            valid.replace("\"is_completed\":true", "\"is_completed\":\"true\""),
+            valid.replace("\"is_completed\":true", "\"is_completed\":false"),
+            valid.replace("\"is_completed\":true,", ""),
+            valid.replace(report, "null"), valid.replace(report, "{}"),
+            valid.replace("\"mastery_score\":80", "\"mastery_score\":\"80\""),
+            valid.replace("\"mastery_score\":80", "\"mastery_score\":80.5"),
+            valid.replace("\"mastery_score\":80", "\"mastery_score\":101"),
+            valid.replace("\"completed\"", "\"pending\""),
+            valid.replace("\"Дроби\"", "true"), valid.replace("\"Дроби\"", "\" \""),
+            valid.replace("\"Завершено\"", "\" \""),
+            valid.replace("\"status\":\"completed\"", "\"status\":\"completed\",\"extra\":1"),
+            valid.replace("\"study-2\"", "true"))
+        for (body in invalid) {
+            server.enqueue(MockResponse().setBody(body))
+            assertEquals(body, BackendResult.Kind.INVALID_RESPONSE, (client.sendStudyTurn(request) as BackendResult.Failure).kind)
+        }
+        // Unexpected completion on an answer is not permission to dismiss the lock either.
+        server.enqueue(MockResponse().setBody(valid))
+        assertEquals(BackendResult.Kind.INVALID_RESPONSE,
+            (client.sendStudyTurn(request.copy(finishSprint = false)) as BackendResult.Failure).kind)
+    }
+
+    @Test
     fun malformedConfiguredUrlReturnsTypedFailureWithoutRequest() = runBlocking {
         client = BackendOrchestratorRestClient("not a URL", token, http)
         assertEquals(BackendResult.Kind.CONFIGURATION, (turn() as BackendResult.Failure).kind)

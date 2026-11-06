@@ -54,10 +54,12 @@
 | **Phase 4 — Android correctness & integration** ||||
 | A-08 | Escalation reliability (persisted alarms, boot, FGS rules, auto-escalation) | done | A-05 |
 | A-09 | Live voice contract with backend; lock release only on confirmed results | done | A-05, B-10 |
-| A-10 | Study sprint UI (answer tutor, finish sprint) | todo | A-05 |
+| A-10 | Study sprint UI (answer tutor, finish sprint) | done | A-05 |
 | A-11 | AppFunctions aligned with the real `androidx.appfunctions` + KSP | todo | A-03 |
 | A-12 | Fence late Live callbacks after connection shutdown | todo | A-09 |
 | A-13 | Handle queued and stale full-screen alarm intents | todo | A-08, A-09 |
+| A-14 | Recover study sessions after lost responses or fresh activity entry | todo | A-10 |
+| A-15 | Refresh setup test accessibility state before scrolling | todo | A-07 |
 | **Phase 5 — product gaps (need owner decisions first)** ||||
 | P-01 | Identity & auth design | owner | — |
 | P-02 | Timezone model | todo | — |
@@ -717,9 +719,24 @@ intentionally skipped. assembleDebug, Android lint (0 errors, 17 existing warnin
 pass (117 PostgreSQL). No Gemini calls or microphone recording. ADR-034 documents the contract and fallback.
 Detailed shutdown/audio races remain A-12; concurrent/stale activity intents remain A-13.
 
-### A-10 — Study sprint UI · todo
+### A-10 — Study sprint UI · done
 The lock screen shows the tutor's opening question but there is no way to answer or finish the sprint.
-- [ ] Voice/text answer → `POST /api/v1/subagent/study-turn`; timer; finish → report → `releaseLockAndFinish()`
+- [x] Voice/text answer → `POST /api/v1/subagent/study-turn`; timer; finish → report → `releaseLockAndFinish()`
+
+Added a dedicated scrollable study screen for confirmed REST/Live sessions of the locked task. Text answers go
+directly to study-turn with the latest interaction ID; system dictation appends editable text for explicit sending.
+One retained ViewModel owns start/turn requests, prevents duplicate mutations and preserves pending work across
+activity recreation. Persist the compact session, draft and original timer deadlines in system saved state.
+Errors keep the draft/session; no request is automatically replayed and timer expiry never unlocks. Finish
+requires an empty draft and a literal completed flag with a complete strict report. Display score/weak spots/summary,
+then the confirmed Close action uses releaseLockAndFinish. Wake flags and Back blocking remain intact.
+Eight controller/timer tests and one transport test with malformed-report cases added; all 50 JVM tests pass.
+Four added API 37 tests cover answers/ID chaining, invalid finish and report/close, draft/failure retry, recreation
+during a pending request and after completion, and intercepted dictation/cancellation. All 31 ordinary device tests
+pass after the separate A-15 test-cache repair (one reboot probe intentionally skipped). assembleDebug, Android
+lint (0 errors, 18 non-blocking warnings; the additional warning is a newer ViewModel version notice), Ruff and 381 backend tests pass (117 PostgreSQL). Study/report layouts
+visually checked. No Gemini calls, recognizer service calls or microphone recording. ADR-035 documented.
+Authoritative recovery after a committed-but-lost response and fresh-entry/overlay handoff is tracked as A-14.
 
 ### A-11 — AppFunctions · todo
 The original `ProactiveMcpAppFunctionService` extended a nonexistent `AppFunctionService` and used
@@ -754,6 +771,26 @@ delivery and cancellation by generation; the UI needs the same ownership rules w
 - [ ] Queue concurrent interventions; preserve an unresolved current lock and show the next valid task after server-confirmed resolution
 - [ ] Ignore stale intents and isolate cancellation/playback so resolving one task cannot dismiss another task's intervention
 - [ ] Device tests for concurrent tasks, reused activity, stale notification taps and reschedules during an active lock
+
+### A-14 — Recover active study sessions and committed reports · todo
+Discovered during A-10: each accepted answer advances active_interaction_id, but there is no owner-scoped
+read endpoint for the current tutor session or completed report. A response lost after commit, process death
+after the last saved-state snapshot, or a fresh activity entry can leave the phone with an obsolete/missing ID.
+The server correctly rejects that ID; blindly retrying or restarting must not imply success or unlock.
+A-10 retains state and in-flight requests across recreation and restores the last system snapshot without replay,
+but authoritative recovery requires a backend contract. This also needs to cover returning to a sprint started
+from the assistant overlay, whose current UI only displays its opening question.
+- [ ] Add owner-scoped recovery of active session/current question/time and committed completion report
+- [ ] Restore Android study UI from server state after ambiguous failures and fresh entry; never unlock from a local timeout
+- [ ] Tests for commit-then-disconnect, process/state loss, completed-report recovery and cross-owner rejection
+
+### A-15 — Setup test navigation after other device scenarios · todo
+Discovered while verifying A-10: full API 37 runs intermittently fail to locate assistant/battery setup buttons,
+while isolated setup tests pass. The failure tree remains at an earlier list viewport after repeated scrolls.
+Keep production setup unchanged; refresh the UiAutomation accessibility cache and await the actual setup screen
+before scrolling so preceding lock/network scenarios cannot leave test navigation on cached content.
+- [ ] Test helper refreshes accessibility state and waits for setup readiness
+- [ ] Full API 37 suite passes with real local-health and airplane-mode checks enabled
 
 ## Phase 5 — product gaps
 
@@ -812,3 +849,4 @@ delivery and cancellation by generation; the UI needs the same ownership rules w
 | 2026-11-06 | Codex | A-07 | Added launcher MainActivity and Russian permission/capability checklist with user-initiated requests, rationale/denial/settings handling and fresh system status on resume. Conditionally expose API 37 local-network access, read actual alarm/notification/full-screen/assistant/battery capabilities, and route Assist/settings entries to setup. Generic assistant-role requests cancelled on the emulator; verified the system picker, real selection and restored Google. Native grant/denial/revocation and alarm/full-screen settings smoke checks passed without audio/Gemini. Five new device tests added; final assembleDebug, all 15 API 37 tests and 15 JVM tests passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-032 documented; no new dependencies/permissions. |
 | 2026-11-06 | Codex | A-08 | Added generation-fenced DataStore alarm intent/progress, private atomic WAV storage and independent exact soft/voice deadlines. Recover pending alarms after unlocked boot/update/permission/UI return; ignore stale/duplicate delivery, preserve durable failures and fence confirmed study cancellation to pre-request generations. Replaced the long-lived microphone FGS/timer with notification-mediated entry and bounded mediaPlayback-only TTS, playback handoff and visible/resumed microphone gating. Removed direct boot and microphone/systemExempted FGS claims. Verified 28 JVM tests, 23 ordinary API 37 tests, assembleDebug and Android lint; reboot probe separately passed seed/actual reboot/verify without manual restoration (ordinary probe skip intentional). Ruff passed; pytest: 381 passed (117 PostgreSQL). No Gemini/audio capture; ADR-033 and architecture updated. Recorded existing multi-intent lock UI gap as A-13; preserved other local settings while escaping SDK path for lint. |
 | 2026-11-06 | Codex | A-09 | Replaced raw Live call handling with shared typed server results, strict confirmation validation and generation-checked device effects. Preserve a replacement reminder before confirmed reschedule unlock; standalone sync, cancellation, malformed/wrong-task/failed results never unlock. Validated study sessions show their question. Added bounded reconnects without PCM/command replay, visible errors and manual retry in lock/overlay, injectable audio and local WebSocket tests. assembleDebug, Android lint, 41 JVM and 27 ordinary API 37 tests pass (reboot probe intentionally skipped); Ruff and 381 backend tests pass (117 PostgreSQL). No Gemini calls/audio capture. ADR-034 and architecture updated; detailed shutdown races remain A-12, queued/stale intents A-13. |
+| 2026-11-06 | Codex | A-10 | Added retained study sprint state, direct answer/finish requests with latest session IDs, editable system dictation, original countdown deadlines and strict completed-report validation. Preserve drafts and pending work across errors/recreation, show the report before confirmed lock release, and never unlock on timer expiry. Added 8 controller tests, malformed HTTP report cases and 4 API 37 UI tests with local HTTP/recognizer interception. assembleDebug, lint, 50 JVM and 31 ordinary device tests pass after the separately tracked A-15 setup test-cache repair (reboot probe intentionally skipped); Ruff and 381 backend tests pass (117 PostgreSQL). Layouts visually checked; no Gemini, recognizer service or microphone calls. ADR-035 documented; authoritative lost-response/fresh-entry recovery recorded as A-14. |

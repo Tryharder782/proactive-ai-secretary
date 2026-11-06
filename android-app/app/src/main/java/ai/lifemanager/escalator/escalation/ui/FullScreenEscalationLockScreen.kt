@@ -30,7 +30,8 @@ fun FullScreenEscalationLockScreen(
     onToggleLiveVoiceBargain: () -> Unit,
     connectionMessage: String = "",
     isVoiceRequested: Boolean = isLiveMicOpen,
-    voiceError: Boolean = false
+    voiceError: Boolean = false,
+    actionsEnabled: Boolean = true
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -115,6 +116,7 @@ fun FullScreenEscalationLockScreen(
             ) {
                 Button(
                     onClick = onStartFullSprint,
+                    enabled = actionsEnabled,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22C55E)),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
@@ -131,6 +133,7 @@ fun FullScreenEscalationLockScreen(
 
                 FilledTonalButton(
                     onClick = onStartFallbackBlitz,
+                    enabled = actionsEnabled,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -145,6 +148,7 @@ fun FullScreenEscalationLockScreen(
 
                 OutlinedButton(
                     onClick = onToggleLiveVoiceBargain,
+                    enabled = actionsEnabled,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
