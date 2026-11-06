@@ -16,10 +16,14 @@ class AlarmCoordinator(
 ) {
     private val mutex = Mutex()
 
-    suspend fun schedule(alarm: StoredAlarm) = mutex.withLock {
+    suspend fun schedule(alarm: StoredAlarm, beforeCommit: () -> Unit = {}) = mutex.withLock {
         alarm.stages() // Validate overflow before committing a new directive.
         val previous = store.data.first().alarms[alarm.taskId]
-        store.updateData { it.copy(alarms = it.alarms + (alarm.taskId to alarm)) }
+        store.updateData {
+            currentCoroutineContext().ensureActive()
+            beforeCommit() // Admission linearizes here; closing cannot authorize another mutation afterward.
+            it.copy(alarms = it.alarms + (alarm.taskId to alarm))
+        }
         // If platform registration fails, keep the durable intent for the next recovery attempt.
         previous?.let { try { platform.cancel(it) } finally { platform.dismiss(it) } }
         armPending(alarm)
@@ -52,10 +56,14 @@ class AlarmCoordinator(
         true
     }
 
-    suspend fun cancel(taskId: String, generation: String): Boolean = mutex.withLock {
+    suspend fun cancel(taskId: String, generation: String, beforeCommit: () -> Unit = {}): Boolean = mutex.withLock {
         val alarm = store.data.first().alarms[taskId] ?: return@withLock false
         if (alarm.generation != generation) return@withLock false
-        store.updateData { it.copy(alarms = it.alarms - taskId) }
+        store.updateData {
+            currentCoroutineContext().ensureActive()
+            beforeCommit()
+            it.copy(alarms = it.alarms - taskId)
+        }
         try { platform.cancel(alarm) } finally { platform.dismiss(alarm) }
         true
     }

@@ -25,6 +25,7 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class LiveContractTest {
@@ -112,6 +113,66 @@ class LiveContractTest {
             LiveClientProvider.factory = original
         }
         Unit
+    }
+
+    @Test
+    fun pauseAndReconnectIgnoreOldTranscriptToolAndStateCallbacks() = runBlocking {
+        withLock { task, scenario, fake, old ->
+            val original = EscalationAlarmScheduler.current(context, task)!!
+            scenario.moveToState(Lifecycle.State.CREATED)
+            assertTrue(fake.connections.first().closed.get())
+            old.onEvent(frame("reschedule_task", reschedule(task)))
+            old.onEvent(LiveEvent.Transcript("assistant", "Запоздалый ответ"))
+            old.onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Запоздалое подключение"))
+            assertEquals(original.generation, EscalationAlarmScheduler.current(context, task)!!.generation)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            await { text("Договориться о переносе голосом") != null }
+            click("Договориться о переносе голосом")
+            val fresh = fake.ready(2)
+            old.onEvent(frame("reschedule_task", reschedule(task)))
+            assertNull(text("Запоздалый ответ"))
+            assertNull(text("Запоздалое подключение"))
+            assertOpen(scenario)
+            assertEquals(original.generation, EscalationAlarmScheduler.current(context, task)!!.generation)
+            fresh.onEvent(frame("reschedule_task", reschedule(task)))
+            await { scenario.state == Lifecycle.State.DESTROYED }
+        }
+    }
+
+    @Test
+    fun closingOwnerCancelsAConfirmedToolWaitingForActualAlarmStorage() = runBlocking {
+        withLock { task, _, _, _ ->
+            val original = EscalationAlarmScheduler.current(context, task)!!
+            val lifetime = LiveLifetime()
+            val checking = CompletableDeferred<Unit>()
+            val checks = AtomicInteger()
+            val handler = LiveToolHandler.create(context, task, "Проверка") {
+                if (checks.incrementAndGet() > 1) checking.complete(Unit)
+                lifetime.checkActive()
+            }
+            val locked = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val holding = launch(Dispatchers.IO) {
+                EscalationAlarmScheduler.ifCurrent(context, task, original.generation) { locked.complete(Unit); release.await() }
+            }
+            locked.await()
+            var delivered = false
+            val result = async(Dispatchers.IO) {
+                lifetime.run { handler.handle(frame("reschedule_task", reschedule(task))); delivered = true }
+            }
+            try {
+                withTimeout(5000) { checking.await() }
+                lifetime.close()
+                try { result.await(); fail("Closed owner completed a queued tool") } catch (_: CancellationException) { }
+            } finally {
+                lifetime.close()
+                result.cancel()
+                release.complete(Unit)
+                holding.join()
+            }
+            assertFalse(delivered)
+            assertEquals(original.generation, EscalationAlarmScheduler.current(context, task)!!.generation)
+        }
     }
 
     private fun directive(task: String) = AndroidAlarmDirective(task, System.currentTimeMillis() + 3600000,

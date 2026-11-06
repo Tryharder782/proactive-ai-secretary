@@ -143,8 +143,8 @@ Boot recovery registers alarms instead of starting that service. Full-screen ent
 PendingIntent subject to Android permission/display policy; background services never directly launch activities.
 The lock activity waits for the kick and RESUMED state before microphone use and stops voice on pause. Confirmed
 study responses cancel only pre-request alarm generations, preserving an intervening reschedule. Terminal records
-remain until acknowledged/replaced so delayed playback can still verify its generation. Live result validation and
-late transport callbacks remain A-09/A-12; queued/stale lock-screen intents are tracked separately in A-13.
+remain until acknowledged/replaced so delayed playback can still verify its generation. A-09 validates Live results;
+A-12 fences terminal callbacks and owns audio cleanup. Queued/stale lock-screen intents remain tracked in A-13.
 
 ### 6.3 Study sprint
 `spawn_study_subagent` → opening question → client loops `POST /api/v1/subagent/study-turn` with
@@ -314,8 +314,24 @@ Validated nested subagent_session data opens study UI; tool_cancelled alone neit
 Both Android surfaces show connection/tool errors and offer retry. Transient transport failures get at most three
 reconnects after 1/2/4 seconds, without replaying PCM or commands; authentication/protocol errors and explicit
 session endings are terminal. Audio is acquired only after upgrade with current permission/visibility checks.
-Tests inject silent audio/connections or use local WebSockets, never the real Gemini API. Detailed terminal
-shutdown/resource races remain A-12, and queued/stale lock intents remain A-13.
+Tests inject silent audio/connections or use local WebSockets, never the real Gemini API. A-12 gives each attempt
+its own socket/audio ownership. Closing is terminal even before start, cancels pending handshakes/backoff and
+callback work, discards queued messages and closes each owned device once. Resources returned by a late factory
+are closed without startup. A graceful socket close may drain the two end controls for up to one second, then
+forces cancellation if the peer has not completed it. No later event can restore CONNECTED after STOPPED.
+
+ManagedLiveAudio owns partial acquisition and independent bounded PCM workers. Native adapters use nonblocking
+read/write; zero writes wait and partial writes resume at the exact byte offset. Interruption invalidates queued
+playback before a flush. Closing immediately rejects further admission and cancels workers; PcmResource stops
+admitted I/O to unblock it and waits for native operations to return before releasing once. A start already admitted
+before close is stopped after it returns, with no PCM delivery or late connected notification. Permission loss
+also closes audio without waiting for the WebSocket actor. Cleanup completion awaits worker/resource teardown.
+
+LiveLifetime cancels owner-scoped suspended tool work and gates UI delivery. Scheduler replacements/cancellations
+recheck ownership in the DataStore transform, after any storage wait; closed owners cannot admit a new commit.
+That guard is the local commit admission point: an already admitted write may finish after close and is preserved,
+without rolling back a confirmed reminder. Its late UI result is still discarded. Unreferenced prepared WAVs are
+collected even when admission is cancelled. Queued/stale lock intents remain A-13.
 
 The SDK `receive()` iterator ends after a model turn, so the server creates subsequent iterators for later
 turns. Tool batches are limited by `max_tool_rounds` per model turn, reset on `turn_complete`; excess calls

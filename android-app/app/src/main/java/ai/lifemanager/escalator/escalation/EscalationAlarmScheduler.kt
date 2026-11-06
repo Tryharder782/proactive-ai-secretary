@@ -8,6 +8,7 @@ import android.content.Context
 import android.util.Log
 import androidx.datastore.dataStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,14 +48,17 @@ object EscalationAlarmScheduler {
         }
     }
 
-    suspend fun replaceIfCurrent(context: Context, directive: AndroidAlarmDirective, expectedGeneration: String?): StoredAlarm? = withContext(Dispatchers.IO) {
+    suspend fun replaceIfCurrent(context: Context, directive: AndroidAlarmDirective, expectedGeneration: String?,
+        beforeCommit: () -> Unit = {}): StoredAlarm? = withContext(Dispatchers.IO) {
         storageMutex.withLock {
+            beforeCommit()
             if (coordinator(context).current(directive.taskId)?.generation != expectedGeneration) return@withLock null
-            scheduleLocked(context, directive)
+            scheduleLocked(context, directive, beforeCommit)
         }
     }
 
-    private suspend fun scheduleLocked(context: Context, directive: AndroidAlarmDirective): StoredAlarm {
+    private suspend fun scheduleLocked(context: Context, directive: AndroidAlarmDirective, beforeCommit: () -> Unit = {}): StoredAlarm {
+        beforeCommit()
         val generation = UUID.randomUUID().toString()
         val audio = AlarmAudioFiles(context.applicationContext)
         val audioName = try { audio.save(generation, directive.ttsAudioBase64) } catch (_: Exception) {
@@ -62,8 +66,8 @@ object EscalationAlarmScheduler {
             null
         }
         val alarm = StoredAlarm(directive.copy(ttsAudioBase64 = null), generation, audioName)
-        coordinator(context).schedule(alarm)
-        collectAudio(context)
+        try { coordinator(context).schedule(alarm, beforeCommit) }
+        finally { withContext(NonCancellable) { collectAudio(context) } }
         return alarm
     }
 
@@ -78,9 +82,10 @@ object EscalationAlarmScheduler {
     suspend fun deliver(context: Context, taskId: String, generation: String, stage: Int): Boolean =
         withContext(Dispatchers.IO) { storageMutex.withLock { coordinator(context).deliver(taskId, generation, stage) } }
 
-    suspend fun cancel(context: Context, taskId: String, generation: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun cancel(context: Context, taskId: String, generation: String, beforeCommit: () -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            coordinator(context).cancel(taskId, generation).also { collectAudio(context) }
+            beforeCommit()
+            coordinator(context).cancel(taskId, generation, beforeCommit).also { collectAudio(context) }
         }
     }
 

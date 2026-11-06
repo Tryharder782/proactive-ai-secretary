@@ -2,6 +2,7 @@ package ai.lifemanager.escalator.escalation
 
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.live.LiveLifetime
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
@@ -224,13 +225,77 @@ class AlarmCoordinatorTest {
         assertEquals(AlarmLedger(mapOf(record.taskId to record)), AlarmLedgerSerializer.readFrom(ByteArrayInputStream(output.toByteArray())))
     }
 
+    @Test
+    fun closedLiveOwnerCannotCommitQueuedReplacementOrCancellation() = runBlocking {
+        for (cancel in listOf(false, true)) {
+            val old = alarm()
+            val store = MemoryStore(AlarmLedger(mapOf(old.taskId to old)))
+            val platform = FakePlatform()
+            val coordinator = AlarmCoordinator(store, platform)
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            store.beforeTransform = { entered.complete(Unit); release.await() }
+            val owner = LiveLifetime()
+            val mutation = async(Dispatchers.Default) {
+                // Keep the caller alive to exercise the commit guard independently of coroutine cancellation.
+                if (cancel) coordinator.cancel(old.taskId, old.generation, owner::checkActive)
+                else coordinator.schedule(alarm(), owner::checkActive)
+            }
+            entered.await()
+            owner.close(); release.complete(Unit)
+            try { mutation.await(); fail("A closed owner committed") } catch (_: kotlinx.coroutines.CancellationException) { }
+            assertEquals(old, coordinator.current(old.taskId))
+            assertTrue(platform.armed.isEmpty())
+            assertTrue(platform.cancelled.isEmpty())
+        }
+    }
+
+    @Test
+    fun alreadyAdmittedCommitIsPreservedInsteadOfRollingBackANewReminder() = runBlocking {
+        val old = alarm()
+        val newer = alarm(at = 1000000)
+        val store = MemoryStore(AlarmLedger(mapOf(old.taskId to old)))
+        val platform = FakePlatform()
+        val coordinator = AlarmCoordinator(store, platform)
+        val admitted = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        store.afterTransform = { admitted.complete(Unit); release.await() }
+        val owner = LiveLifetime()
+        val mutation = async(Dispatchers.Default) { coordinator.schedule(newer, owner::checkActive) }
+        admitted.await()
+        owner.close(); release.complete(Unit)
+        mutation.await()
+        assertEquals(newer, coordinator.current(old.taskId))
+        assertEquals(listOf(old), platform.cancelled)
+        assertEquals(newer, platform.armed.single().first)
+    }
+
+    @Test
+    fun closingLiveLifetimeCancelsSuspendedOwnerWorkAndRejectsFurtherAdmission() = runBlocking {
+        val lifetime = LiveLifetime()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var delivered = false
+        val callback = async {
+            lifetime.run { entered.complete(Unit); release.await(); delivered = true }
+        }
+        entered.await()
+        lifetime.close(); release.complete(Unit)
+        try { callback.await(); fail("Closed callback completed") } catch (_: kotlinx.coroutines.CancellationException) { }
+        assertFalse(delivered)
+        assertNull(lifetime.ifActive { delivered = true })
+    }
+
     private class MemoryStore(initial: AlarmLedger = AlarmLedger()) : DataStore<AlarmLedger> {
         private val state = MutableStateFlow(initial)
         var failWrite = false
+        var beforeTransform: suspend () -> Unit = {}
+        var afterTransform: suspend () -> Unit = {}
         override val data: Flow<AlarmLedger> = state
         override suspend fun updateData(transform: suspend (t: AlarmLedger) -> AlarmLedger): AlarmLedger {
             if (failWrite) throw IOException("Simulated disk failure")
-            return transform(state.value).also { state.value = it }
+            beforeTransform()
+            return transform(state.value).also { afterTransform(); state.value = it }
         }
     }
 

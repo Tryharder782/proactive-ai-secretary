@@ -56,7 +56,7 @@
 | A-09 | Live voice contract with backend; lock release only on confirmed results | done | A-05, B-10 |
 | A-10 | Study sprint UI (answer tutor, finish sprint) | done | A-05 |
 | A-11 | AppFunctions aligned with the real `androidx.appfunctions` + KSP | done | A-03 |
-| A-12 | Fence late Live callbacks after connection shutdown | todo | A-09 |
+| A-12 | Fence late Live callbacks after connection shutdown | done | A-09 |
 | A-13 | Handle queued and stale full-screen alarm intents | todo | A-08, A-09 |
 | A-14 | Recover study sessions after lost responses or fresh activity entry | todo | A-10 |
 | A-15 | Refresh setup test accessibility state before scrolling | done | A-07 |
@@ -766,7 +766,7 @@ tests pass (one opt-in reboot probe intentionally skipped). Ruff and 381 backend
 ADR-036, architecture, repository map and docs/sdk-reference/android-appfunctions.md updated.
 External assistant tool selection is not implied by OS discovery; study UI recovery remains A-14.
 
-### A-12 — Late Live callbacks after shutdown · todo
+### A-12 — Late Live callbacks after shutdown · done
 Discovered during A-06 lifecycle review. `GeminiLiveAudioClient.stopFullDuplexStream()` queues WebSocket.close,
 clears fields and releases audio, but its onOpen callback unconditionally starts microphone capture. A close queued
 while the handshake is pending does not prevent OkHttp 4.12.0 from later delivering onOpen. Late transcript/tool/audio
@@ -776,9 +776,25 @@ A-09 added basic terminal flags, serialized events, attempt generations and UI-o
 Audit the remaining close-versus-audio-acquisition and in-flight device-effect races, blocked reads/writes, partial
 AudioTrack writes and sockets whose peers never complete graceful close. These require dedicated deterministic
 race tests before this ticket can close.
-- [ ] Cancel a pending connection and fence all callbacks after stop; old clients cannot restart audio, mutate UI or schedule alarms
-- [ ] Release audio/jobs exactly once across connect/stop/failure races; each reconnect uses a fresh connection generation
-- [ ] Deterministic delayed-handshake/late-callback tests with local fake transport/audio, never the real Gemini API
+- [x] Cancel a pending connection and fence all callbacks after stop; old clients cannot restart audio, mutate UI or schedule alarms
+- [x] Release audio/jobs exactly once across connect/stop/failure races; each reconnect uses a fresh connection generation
+- [x] Deterministic delayed-handshake/late-callback tests with local fake transport/audio, never the real Gemini API
+
+Made Live clients/conversations terminal and single-use, with attempt-owned sockets/audio, immediate admission
+fences, cancelled callback jobs/queues/backoff and a one-second bounded graceful close. Late factory returns are
+disposed without startup; stale attempts cannot publish connected state, deliver PCM or touch a new connection.
+Added ManagedLiveAudio/PcmResource ownership around the native adapter: partial acquisition, nonblocking PCM,
+zero/partial writes, interrupt epochs, stop-before-release and awaiting outstanding native operations/workers.
+Permission revocation closes audio independently of the socket actor. LiveLifetime cancels suspended tool work
+and gates UI callbacks; real alarm replacements/cancellations recheck admission inside the DataStore transform.
+Writes admitted before close remain valid and may finish; no new commit is admitted after close and no late UI
+result is delivered. Cancelled preparation collects unreferenced WAVs without deleting a committed reminder.
+Added 22 JVM tests (9 transport races, 10 PCM ownership cases, 3 lifetime/commit-admission cases) and two API 37
+tests for pause/reconnect/stale callbacks and a confirmed tool waiting on actual alarm storage. All 72 JVM and
+38 ordinary device tests pass (one opt-in reboot probe intentionally skipped), along with assembleDebug,
+Android lint (0 errors, 16 existing warnings), Ruff and 381 backend tests (117 PostgreSQL). No Gemini calls or
+microphone recording; native timing is exercised through injected endpoints. No dependencies added. ADR-037
+and architecture updated. Concurrent/stale activity intents remain A-13; study session recovery remains A-14.
 
 ### A-13 — Queued/stale full-screen alarm intents · todo
 Discovered during A-08 integration review. FullScreenLockActivity is singleTask, captures task/level in onCreate,
@@ -876,3 +892,4 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 | 2026-11-06 | Codex | A-10 | Added retained study sprint state, direct answer/finish requests with latest session IDs, editable system dictation, original countdown deadlines and strict completed-report validation. Preserve drafts and pending work across errors/recreation, show the report before confirmed lock release, and never unlock on timer expiry. Added 8 controller tests, malformed HTTP report cases and 4 API 37 UI tests with local HTTP/recognizer interception. assembleDebug, lint, 50 JVM and 31 ordinary device tests pass after the separately tracked A-15 setup test-cache repair (reboot probe intentionally skipped); Ruff and 381 backend tests pass (117 PostgreSQL). Layouts visually checked; no Gemini, recognizer service or microphone calls. ADR-035 documented; authoritative lost-response/fresh-entry recovery recorded as A-14. |
 | 2026-11-06 | Codex | A-15 | Fixed setup test navigation after repeated full-suite-only assistant/battery failures: clear UiAutomation node cache before text queries and await the setup title before scrolling. Removed temporary tree diagnostics; no production changes, retries or weakened assertions. Full API 37 suite passes all 31 ordinary tests with backendSmoke/networkFailureSmoke enabled (one intentional reboot-probe skip); final assembleDebug, lint and 50 JVM tests pass. Ruff and all 381 backend tests pass. |
 | 2026-11-06 | Codex | A-11 | Migrated AppFunctions to verified rc01 runtime/compiler with KSP 2.3.13, generated platform service/inventory/v2 XML and protected manifest registration. Removed obsolete alpha01 service dependency/context API, added KDoc parameters and input validation, and preserved 45-minute defaults with nullable arguments. OS discovery lists all four functions; real platform executions with injected HTTP verify forwarding, confirmed alarms/study acknowledgement, rejection, failures and cancellation. assembleDebug, lint, 50 JVM and 36 ordinary API 37 tests pass (one intentional reboot-probe skip); Ruff and 381 backend tests pass (117 PostgreSQL). No Gemini/audio capture. ADR-036, architecture, map and verified AppFunctions SDK reference documented; external assistant selection and study UI recovery are not claimed. |
+| 2026-11-06 | Codex | A-12 | Made Live shutdown terminal across delayed handshake/factory/audio/callback work, with attempt-owned close-once resources, cancelled actor/queues/backoff and a one-second forced socket-close deadline. Added leased PCM endpoints/nonblocking workers, exact partial writes, interrupt epochs, independent permission-loss shutdown and stop-before-release. Owner cancellation and DataStore commit-admission guards prevent queued stale effects/UI while preserving already admitted reminders; cancelled WAV preparation is collected. Added 22 JVM and 2 API 37 race tests. assembleDebug, lint, all 72 JVM and 38 ordinary device tests pass (one intentional reboot-probe skip); Ruff and 381 backend tests pass (117 PostgreSQL). No Gemini/audio capture or dependencies; ADR-037 and architecture updated. |

@@ -2,8 +2,11 @@ package ai.lifemanager.escalator.live
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicReference
 
 /** Shares confirmed tool handling between the lock activity and the assistant overlay. */
 class LiveConversation(
@@ -16,24 +19,25 @@ class LiveConversation(
     private val onAction: (LiveToolAction) -> Unit,
     private val createConnection: (LiveCallbacks) -> LiveConnection = { LiveClientProvider.create(context, it, recordingAllowed) }
 ) : LiveConnection {
-    private var connection: LiveConnection? = null
-    private val owner = AtomicLong()
+    private val connection = AtomicReference<LiveConnection?>()
+    private val lifetime = LiveLifetime()
+    private val callbacksMutex = Mutex()
+    private var started = false
 
     override fun start() {
-        close()
-        val token = owner.incrementAndGet()
+        if (lifetime.ifActive { if (started) false else { started = true; true } } != true) return
         var handler: LiveToolHandler? = null
-        connection = createConnection(LiveCallbacks(
+        val created = createConnection(LiveCallbacks(
             onState = { state ->
-                if (owner.get() == token) {
+                owned { callbacksMutex.withLock {
                     if (state.phase in setOf(LiveConnectionState.Phase.CONNECTING, LiveConnectionState.Phase.RECONNECTING)) {
-                        handler = LiveToolHandler.create(context, lockedTaskId, kickScript)
+                        handler = LiveToolHandler.create(context, lockedTaskId, kickScript, lifetime::checkActive)
                     }
-                    withContext(Dispatchers.Main.immediate) { if (owner.get() == token) onState(state) }
-                }
+                    withContext(Dispatchers.Main.immediate) { lifetime.ifActive { onState(state) } }
+                } }
             },
             onEvent = { event ->
-                if (owner.get() == token) {
+                owned { callbacksMutex.withLock {
                     val action = when (event) {
                         is LiveEvent.ToolResult -> handler?.handle(event)
                             ?: LiveToolAction.Rejected("Подтверждение получено до готовности соединения. Подключитесь снова.")
@@ -41,20 +45,25 @@ class LiveConversation(
                         else -> null
                     }
                     withContext(Dispatchers.Main.immediate) {
-                        if (owner.get() == token) {
+                        lifetime.ifActive {
                             if (event is LiveEvent.Transcript && event.text.isNotBlank()) onTranscript(
                                 if (event.source == "user") "Вы: ${event.text}" else event.text)
                             action?.let(onAction)
                         }
                     }
-                }
+                } }
             }
-        )).also { it.start() }
+        ))
+        val installed = lifetime.ifActive { connection.set(created); created.start(); true } == true
+        if (!installed) created.close()
     }
 
     override fun close() {
-        owner.incrementAndGet()
-        connection?.close()
-        connection = null
+        lifetime.close()
+        connection.getAndSet(null)?.close()
+    }
+
+    private suspend fun owned(block: suspend () -> Unit) {
+        try { lifetime.run(block) } catch (error: CancellationException) { if (lifetime.isActive()) throw error }
     }
 }
