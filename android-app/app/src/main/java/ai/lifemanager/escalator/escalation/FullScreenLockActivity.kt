@@ -4,7 +4,10 @@ package ai.lifemanager.escalator.escalation
 
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.ui.FullScreenEscalationLockScreen
-import ai.lifemanager.escalator.live.GeminiLiveAudioClient
+import ai.lifemanager.escalator.live.LiveConnection
+import ai.lifemanager.escalator.live.LiveConnectionState
+import ai.lifemanager.escalator.live.LiveConversation
+import ai.lifemanager.escalator.live.LiveToolAction
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.BackendResult
 import ai.lifemanager.escalator.net.AndroidVoiceTurnClient
@@ -40,7 +43,7 @@ import java.io.File
 
 class FullScreenLockActivity : ComponentActivity() {
 
-    private var liveAudioClient: GeminiLiveAudioClient? = null
+    private var liveAudioClient: LiveConnection? = null
     private var mediaPlayer: MediaPlayer? = null
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -51,6 +54,9 @@ class FullScreenLockActivity : ComponentActivity() {
     private var pendingKickPath: String? = null
     private var autoOpenMicrophone = false
     private var voiceStartJob: Job? = null
+    private val voiceState = mutableStateOf(LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен"))
+    private val voiceNotice = mutableStateOf<String?>(null)
+    private val voiceToolFailed = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,13 +107,19 @@ class FullScreenLockActivity : ComponentActivity() {
                     startStudySubagentSprint(taskId = taskId, mode = "fallback_15m_blitz", minutes = 15)
                 },
                 onToggleLiveVoiceBargain = {
-                    if (isLiveNegotiatingState.value) {
-                        liveAudioClient?.stopFullDuplexStream()
+                    voiceStartJob?.cancel()
+                    if (voiceState.value.isRunning) {
+                        liveAudioClient?.close()
                         isLiveNegotiatingState.value = false
+                        voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
                     } else {
                         startBidirectionalVoiceNegotiation()
                     }
-                }
+                },
+                connectionMessage = listOfNotNull(voiceState.value.takeIf { it.phase != LiveConnectionState.Phase.STOPPED }?.message,
+                    voiceNotice.value).joinToString("\n"),
+                isVoiceRequested = voiceState.value.isRunning,
+                voiceError = voiceState.value.phase == LiveConnectionState.Phase.ERROR || voiceToolFailed.value
             )
         }
     }
@@ -123,9 +135,10 @@ class FullScreenLockActivity : ComponentActivity() {
 
     override fun onPause() {
         voiceStartJob?.cancel()
-        liveAudioClient?.stopFullDuplexStream()
+        liveAudioClient?.close()
         liveAudioClient = null
         isLiveNegotiatingState.value = false
+        voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
         mediaPlayer?.release()
         mediaPlayer = null
         super.onPause()
@@ -173,40 +186,51 @@ class FullScreenLockActivity : ComponentActivity() {
     }
 
     private fun startBidirectionalVoiceNegotiation() {
-        if (isLiveNegotiatingState.value) return
+        if (voiceState.value.isRunning) return
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             aiTranscriptState.value = getString(R.string.alarm_microphone_permission_needed)
+            voiceState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, getString(R.string.alarm_microphone_permission_needed))
             return
         }
-        isLiveNegotiatingState.value = true
-        liveAudioClient = GeminiLiveAudioClient(
-            backendWsUrl = AppConfig.backendWsUrl,
-            deviceToken = AppConfig.deviceApiToken,
-            onTranscriptUpdate = { text -> aiTranscriptState.value = text },
-            onToolCallExecuted = { toolName, args ->
-                when (toolName) {
-                    "reschedule_task", "sync_android_alarm_state" -> {
-                        activityScope.launch {
-                            try {
-                                if (toolName == "sync_android_alarm_state") {
-                                    EscalationAlarmScheduler.scheduleFromJson(applicationContext, args)
-                                }
-                                // User successfully negotiated a snooze with fallback_action -> release screen lock
-                                releaseLockAndFinish()
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (_: Exception) {
-                                aiTranscriptState.value = getString(R.string.setup_alarm_recovery_failed)
-                            }
-                        }
+        voiceState.value = LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Подключаю голосовую связь…")
+        voiceNotice.value = null
+        voiceToolFailed.value = false
+        val allowed = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
+        liveAudioClient?.close()
+        liveAudioClient = LiveConversation(applicationContext, currentTaskId,
+            intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TTS_KICK_SCRIPT) ?: "Пора вернуться к задаче.", allowed,
+            onTranscript = { aiTranscriptState.value = it },
+            onState = { voiceState.value = it; isLiveNegotiatingState.value = it.phase == LiveConnectionState.Phase.CONNECTED },
+            onAction = { action ->
+                voiceToolFailed.value = action is LiveToolAction.Rejected
+                when (action) {
+                    is LiveToolAction.Rescheduled -> {
+                        voiceNotice.value = "Перенос подтверждён. Минимум: ${action.confirmation.fallbackAction}"
+                        // User successfully negotiated a snooze with fallback_action -> release screen lock.
+                        // LiveToolHandler has already persisted the server-confirmed replacement reminder.
+                        releaseLockAndFinish()
                     }
-                    "spawn_study_subagent" -> {
-                        subagentQuestionState.value = args.optString("opening_question", "Спринт запущен!")
+                    is LiveToolAction.AlarmSynced -> voiceNotice.value = "Будильник сохранён. Для переноса требуется подтверждение сервера с минимальным действием."
+                    is LiveToolAction.StudyStarted -> {
+                        autoOpenMicrophone = false
+                        voiceStartJob?.cancel()
+                        liveAudioClient?.close()
+                        voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
+                        isLiveNegotiatingState.value = false
+                        subagentQuestionState.value = action.session.openingQuestion
                     }
+                    is LiveToolAction.Rejected -> voiceNotice.value = action.message
+                    is LiveToolAction.Other -> voiceNotice.value = "Команда подтверждена сервером"
                 }
             }
-        ).also { it.startFullDuplexStream() }
+        ).also {
+            try { it.start() } catch (_: Exception) {
+                it.close()
+                voiceState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, "Голосовая связь недоступна. Подключитесь снова.")
+            }
+        }
     }
 
     private fun startStudySubagentSprint(taskId: String, mode: String, minutes: Int) {
@@ -214,8 +238,9 @@ class FullScreenLockActivity : ComponentActivity() {
         voiceStartJob?.cancel()
         mediaPlayer?.release()
         mediaPlayer = null
-        liveAudioClient?.stopFullDuplexStream()
+        liveAudioClient?.close()
         isLiveNegotiatingState.value = false
+        voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
 
         val restClient = BackendOrchestratorRestClient(
             baseUrl = AppConfig.backendBaseUrl,
@@ -224,7 +249,7 @@ class FullScreenLockActivity : ComponentActivity() {
 
         activityScope.launch {
             subagentQuestionState.value = null
-            aiTranscriptState.value = "Поднимаю изолированную сессию gemini-4-argon ($minutes мин, режим $mode)..."
+            aiTranscriptState.value = "Запускаю подготовку ($minutes мин)..."
             val resp = AndroidVoiceTurnClient.send(
                 context = applicationContext,
                 client = restClient,
@@ -253,7 +278,7 @@ class FullScreenLockActivity : ComponentActivity() {
                 intent.getStringExtra(EscalationAlarmScheduler.EXTRA_GENERATION)?.let { generation ->
                     EscalationAlarmScheduler.cancel(applicationContext, currentTaskId, generation)
                 }
-                liveAudioClient?.stopFullDuplexStream()
+                liveAudioClient?.close()
                 stopService(Intent(this@FullScreenLockActivity, EscalationForegroundService::class.java))
                 finish()
             } catch (error: CancellationException) {
@@ -266,7 +291,7 @@ class FullScreenLockActivity : ComponentActivity() {
 
     override fun onDestroy() {
         activityScope.cancel()
-        liveAudioClient?.stopFullDuplexStream()
+        liveAudioClient?.close()
         mediaPlayer?.release()
         super.onDestroy()
     }

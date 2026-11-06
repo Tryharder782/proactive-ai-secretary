@@ -27,7 +27,10 @@ fun FullScreenEscalationLockScreen(
     subagentQuestion: String?,
     onStartFullSprint: () -> Unit,
     onStartFallbackBlitz: () -> Unit,
-    onToggleLiveVoiceBargain: () -> Unit
+    onToggleLiveVoiceBargain: () -> Unit,
+    connectionMessage: String = "",
+    isVoiceRequested: Boolean = isLiveMicOpen,
+    voiceError: Boolean = false
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -65,7 +68,7 @@ fun FullScreenEscalationLockScreen(
                 modifier = Modifier.padding(horizontal = 8.dp)
             ) {
                 Text(
-                    text = if (subagentQuestion != null) "СУБАГЕНТ GEMINI-4-ARGON (ЧИСТЫЙ КОНТЕКСТ)" else "ОРКЕСТРАТОР ЖИЗНИ",
+                    text = if (subagentQuestion != null) "ПОДГОТОВКА К ЭКЗАМЕНУ" else "ОРКЕСТРАТОР ЖИЗНИ",
                     color = Color(0xFF94A3B8),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
@@ -83,6 +86,10 @@ fun FullScreenEscalationLockScreen(
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
+                if (connectionMessage.isNotBlank()) {
+                    Text(connectionMessage, color = if (voiceError) Color(0xFFFCA5A5) else Color(0xFFCBD5E1),
+                        fontSize = 14.sp, textAlign = TextAlign.Center)
+                }
 
                 if (isLiveMicOpen) {
                     Surface(
@@ -90,7 +97,7 @@ fun FullScreenEscalationLockScreen(
                         shape = RoundedCornerShape(20.dp)
                     ) {
                         Text(
-                            text = "Микрофон открыт (gemini-3.8-live) — говори прямо сейчас",
+                            text = "Микрофон включён — можно говорить",
                             color = Color(0xFF38BDF8),
                             fontSize = 14.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -144,7 +151,7 @@ fun FullScreenEscalationLockScreen(
                         .height(52.dp)
                 ) {
                     Text(
-                        text = if (isLiveMicOpen) "Остановить голосовой стрим" else "Договориться о переносе голосом",
+                        text = if (isVoiceRequested) "Остановить голосовой стрим" else "Договориться о переносе голосом",
                         color = Color(0xFFE2E8F0),
                         fontSize = 15.sp
                     )

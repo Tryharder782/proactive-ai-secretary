@@ -53,7 +53,7 @@
 | A-07 | Onboarding + runtime permissions + Assistant role | done | A-02 |
 | **Phase 4 — Android correctness & integration** ||||
 | A-08 | Escalation reliability (persisted alarms, boot, FGS rules, auto-escalation) | done | A-05 |
-| A-09 | Live voice contract with backend; lock release only on confirmed results | todo | A-05, B-10 |
+| A-09 | Live voice contract with backend; lock release only on confirmed results | done | A-05, B-10 |
 | A-10 | Study sprint UI (answer tutor, finish sprint) | todo | A-05 |
 | A-11 | AppFunctions aligned with the real `androidx.appfunctions` + KSP | todo | A-03 |
 | A-12 | Fence late Live callbacks after connection shutdown | todo | A-09 |
@@ -697,11 +697,25 @@ calling restore/opening MainActivity; it cleans up afterward and is intentionall
 assembleDebug and Android lint passed (17 non-blocking warnings); escaped the ignored local SDK property for lint.
 Ruff passed; 381 backend tests passed (117 PostgreSQL). No Gemini calls or microphone recording. ADR-033 documented.
 
-### A-09 — Live contract & lock release · todo
+### A-09 — Live contract & lock release · done
 `FullScreenLockActivity` releases the lock as soon as a `reschedule_task` tool call *appears* (`:375-382`), before the
 server executed it, and reads `opening_question` from tool *args* (`:384`) where it never exists.
-- [ ] Consume B-10 `tool_result` messages; release only on `ok=true` for `reschedule_task`/`sync_android_alarm_state` with `fallback_action`
-- [ ] Reconnect/backoff and visible error state
+- [x] Consume B-10 `tool_result` messages; release only on `ok=true` for `reschedule_task`/`sync_android_alarm_state` with `fallback_action`
+- [x] Reconnect/backoff and visible error state
+
+Replaced legacy raw-call handling with shared typed Live events, strict confirmation validation and local effects
+for the assistant overlay and lock activity. A reschedule must match the locked task, include a nonblank fallback
+and a timezone-aware timestamp, and persist its replacement reminder before release. The actual sync payload has
+no fallback_action, so sync alone never unlocks. Confirmed nested study sessions show their opening question;
+cancellation notifications alone cannot unlock or claim rollback. Generation checks protect intervening alarms.
+Added bounded 1/2/4-second reconnects without replaying audio/commands, terminal authentication/protocol/server
+errors, visible connection/tool status and manual retry. Microphone acquisition is injectable and visibility-gated.
+Thirteen new JVM tests cover JSON/tool policy and actual local WebSocket framing, auth, retry limits and errors;
+four new API 37 tests exercise actual lock/overlay UI with silent injected connections, replacement alarms, stale
+generations and study confirmation. All 41 JVM and 27 ordinary device tests pass; the separate reboot probe remains
+intentionally skipped. assembleDebug, Android lint (0 errors, 17 existing warnings), Ruff and 381 backend tests
+pass (117 PostgreSQL). No Gemini calls or microphone recording. ADR-034 documents the contract and fallback.
+Detailed shutdown/audio races remain A-12; concurrent/stale activity intents remain A-13.
 
 ### A-10 — Study sprint UI · todo
 The lock screen shows the tutor's opening question but there is no way to answer or finish the sprint.
@@ -723,6 +737,10 @@ clears fields and releases audio, but its onOpen callback unconditionally starts
 while the handshake is pending does not prevent OkHttp 4.12.0 from later delivering onOpen. Late transcript/tool/audio
 callbacks also lack a terminal-session fence. Session owners now invoke close correctly, but the transport must make
 that close terminal. [Verified OkHttp handshake/close ordering](https://github.com/square/okhttp/blob/parent-4.12.0/okhttp/src/main/kotlin/okhttp3/internal/ws/RealWebSocket.kt).
+A-09 added basic terminal flags, serialized events, attempt generations and UI-owner tokens as part of reconnects.
+Audit the remaining close-versus-audio-acquisition and in-flight device-effect races, blocked reads/writes, partial
+AudioTrack writes and sockets whose peers never complete graceful close. These require dedicated deterministic
+race tests before this ticket can close.
 - [ ] Cancel a pending connection and fence all callbacks after stop; old clients cannot restart audio, mutate UI or schedule alarms
 - [ ] Release audio/jobs exactly once across connect/stop/failure races; each reconnect uses a fresh connection generation
 - [ ] Deterministic delayed-handshake/late-callback tests with local fake transport/audio, never the real Gemini API
@@ -793,3 +811,4 @@ delivery and cancellation by generation; the UI needs the same ownership rules w
 | 2026-11-06 | Codex | A-06 | Added a per-session Lifecycle/SavedState owner on both window decor and ComposeView, with show/hide transitions, retained hidden composition and terminal destruction/disposal. Added an injectable voice resource boundary, duplicate-show protection and close on direct destruction. Three new API 37 tests render actual content in an Activity host, check owner/event isolation, rememberSaveable, effect disposal and lifecycle coroutine cancellation without audio/provider calls. assembleDebug, all 10 device tests and 15 JVM tests passed; Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-031 records existing explicit AndroidX dependencies and test limits; pre-existing Live late-callback races recorded as A-12. |
 | 2026-11-06 | Codex | A-07 | Added launcher MainActivity and Russian permission/capability checklist with user-initiated requests, rationale/denial/settings handling and fresh system status on resume. Conditionally expose API 37 local-network access, read actual alarm/notification/full-screen/assistant/battery capabilities, and route Assist/settings entries to setup. Generic assistant-role requests cancelled on the emulator; verified the system picker, real selection and restored Google. Native grant/denial/revocation and alarm/full-screen settings smoke checks passed without audio/Gemini. Five new device tests added; final assembleDebug, all 15 API 37 tests and 15 JVM tests passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-032 documented; no new dependencies/permissions. |
 | 2026-11-06 | Codex | A-08 | Added generation-fenced DataStore alarm intent/progress, private atomic WAV storage and independent exact soft/voice deadlines. Recover pending alarms after unlocked boot/update/permission/UI return; ignore stale/duplicate delivery, preserve durable failures and fence confirmed study cancellation to pre-request generations. Replaced the long-lived microphone FGS/timer with notification-mediated entry and bounded mediaPlayback-only TTS, playback handoff and visible/resumed microphone gating. Removed direct boot and microphone/systemExempted FGS claims. Verified 28 JVM tests, 23 ordinary API 37 tests, assembleDebug and Android lint; reboot probe separately passed seed/actual reboot/verify without manual restoration (ordinary probe skip intentional). Ruff passed; pytest: 381 passed (117 PostgreSQL). No Gemini/audio capture; ADR-033 and architecture updated. Recorded existing multi-intent lock UI gap as A-13; preserved other local settings while escaping SDK path for lint. |
+| 2026-11-06 | Codex | A-09 | Replaced raw Live call handling with shared typed server results, strict confirmation validation and generation-checked device effects. Preserve a replacement reminder before confirmed reschedule unlock; standalone sync, cancellation, malformed/wrong-task/failed results never unlock. Validated study sessions show their question. Added bounded reconnects without PCM/command replay, visible errors and manual retry in lock/overlay, injectable audio and local WebSocket tests. assembleDebug, Android lint, 41 JVM and 27 ordinary API 37 tests pass (reboot probe intentionally skipped); Ruff and 381 backend tests pass (117 PostgreSQL). No Gemini calls/audio capture. ADR-034 and architecture updated; detailed shutdown races remain A-12, queued/stale intents A-13. |

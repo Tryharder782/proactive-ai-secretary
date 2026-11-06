@@ -1,0 +1,173 @@
+package ai.lifemanager.escalator.live
+
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class LiveSocketClientTest {
+    private lateinit var server: MockWebServer
+    private lateinit var http: OkHttpClient
+    private var client: GeminiLiveAudioClient? = null
+    private val devices = CopyOnWriteArrayList<FakeAudio>()
+    private val received = CopyOnWriteArrayList<LiveEvent>()
+    private val sockets = CopyOnWriteArrayList<WebSocket>()
+
+    @Before
+    fun setup() { server = MockWebServer(); server.start(); http = OkHttpClient.Builder().build() }
+
+    @After
+    fun cleanup() {
+        client?.close()
+        sockets.forEach { it.cancel() }
+        http.dispatcher.cancelAll()
+        http.connectionPool.evictAll()
+        http.dispatcher.executorService.shutdown()
+        server.shutdown()
+    }
+
+    private fun start(retries: List<Long> = listOf(20, 40)): GeminiLiveAudioClient = GeminiLiveAudioClient(
+        server.url("/prefix/").toString(), "test-token", LiveCallbacks(onEvent = { received.add(it) }),
+        { FakeAudio().also(devices::add) }, WebSocket.Factory { request, listener ->
+            http.newWebSocket(request, listener).also(sockets::add)
+        }, retries
+    ).also { client = it; it.start() }
+
+    private suspend fun await(condition: () -> Boolean) = withTimeout(5000) { while (!condition()) delay(10) }
+
+    @Test
+    fun websocketUsesBearerRawPcmAndHandlesTranscriptAndPlaybackInterruption() = runBlocking {
+        val inbound = CopyOnWriteArrayList<ByteString>()
+        val socket = arrayOfNulls<WebSocket>(1)
+        val stopped = CountDownLatch(1)
+        val controls = CopyOnWriteArrayList<String>()
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { socket[0] = webSocket }
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) { inbound.add(bytes) }
+            override fun onMessage(webSocket: WebSocket, text: String) { controls.add(text); if (text.contains("session_end")) stopped.countDown() }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
+        }))
+        val live = start()
+        withTimeout(5000) { live.isConnected.first { it } }
+        val request = server.takeRequest(3, TimeUnit.SECONDS)!!
+        assertEquals("/prefix/ws/v1/live-voice", request.path)
+        assertEquals("Bearer test-token", request.getHeader("Authorization"))
+        val pcm = byteArrayOf(1, 0, 2, 0, 3, 0)
+        devices.single().input!!(pcm)
+        await { inbound.isNotEmpty() }
+        assertEquals(pcm.toByteString(), inbound.single())
+        socket[0]!!.send(pcm.toByteString())
+        socket[0]!!.send("""{"type":"transcript","source":"assistant","text":"Ответ","finished":true}""")
+        socket[0]!!.send("""{"type":"transcript","source":"assistant","text":"","interrupted":true}""")
+        await { devices.single().interruptions == 1 && received.size == 2 }
+        assertArrayEquals(pcm, devices.single().played.single())
+        assertEquals("Ответ", (received.first() as LiveEvent.Transcript).text)
+        live.close()
+        assertTrue(stopped.await(3, TimeUnit.SECONDS))
+        assertTrue(controls.any { it.contains("audio_stream_end") })
+        await { devices.single().closed == 1 }
+        assertFalse(live.isConnected.value)
+    }
+
+    @Test
+    fun authenticationFailureDoesNotOpenMicrophoneOrRetry() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403))
+        val live = start()
+        withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertTrue(live.state.value.message.contains("доступ"))
+        assertFalse(live.state.value.message.contains("test-token"))
+        assertTrue(devices.isEmpty())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun retryBudgetIsBoundedEvenWhenEveryHandshakeTemporarilyFails() = runBlocking {
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(503)) }
+        val live = start()
+        withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertEquals(3, server.requestCount)
+        assertTrue(devices.isEmpty())
+        assertTrue(live.state.value.message.contains("попытки закончились"))
+    }
+
+    @Test
+    fun reconnectAfterEstablishedSocketFailureDoesNotResetBudgetOrReplayAudio() = runBlocking {
+        repeat(3) {
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.close(1011, "Temporary") }
+            }))
+        }
+        val live = start()
+        withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        await { devices.all { it.closed == 1 } }
+        assertEquals(3, server.requestCount)
+        assertEquals(3, devices.size)
+    }
+
+    @Test
+    fun serverErrorAndNormalSessionEndAreVisibleAndNeverRetried() = runBlocking {
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send("""{"type":"error","code":"tool_round_limit","message":"Лимит команд исчерпан."}""")
+            }
+        }))
+        val live = start()
+        withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertEquals("Лимит команд исчерпан.", live.state.value.message)
+        assertEquals(1, server.requestCount)
+        await { devices.single().closed == 1 }
+    }
+
+    @Test
+    fun malformedFrameIsControlledErrorAndReleasesAudio() = runBlocking {
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send("{") }
+        }))
+        val live = start()
+        withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        await { devices.single().closed == 1 }
+        assertTrue(live.state.value.message.contains("Некорректный"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun explicitServerEndRemainsTerminal() = runBlocking {
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send("""{"type":"session_end","reason":"server_closed"}""") }
+        }))
+        val live = start()
+        withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ENDED } }
+        assertEquals(1, server.requestCount)
+        await { devices.single().closed == 1 }
+    }
+
+    private open class ReplyingListener : WebSocketListener() {
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
+    }
+
+    private class FakeAudio : LiveAudioDevice {
+        @Volatile var input: ((ByteArray) -> Unit)? = null
+        @Volatile var interruptions = 0
+        @Volatile var closed = 0
+        val played = CopyOnWriteArrayList<ByteArray>()
+        override fun start(onInput: (ByteArray) -> Unit, onFailure: () -> Unit) { input = onInput }
+        override fun play(pcm: ByteArray) { played.add(pcm) }
+        override fun interruptPlayback() { interruptions++ }
+        override fun close() { closed++ }
+    }
+}

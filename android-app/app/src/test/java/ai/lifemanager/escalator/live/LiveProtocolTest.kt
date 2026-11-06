@@ -1,0 +1,78 @@
+package ai.lifemanager.escalator.live
+
+import ai.lifemanager.escalator.net.BackendJson
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class LiveProtocolTest {
+    private val task = "0468d782-b171-493a-b416-ed36f9b88e32"
+    private val reschedule = """{"status":"rescheduled","task_id":"$task","new_scheduled_at":"2030-01-01T12:00:00+09:00","snooze_count":1,"next_escalation_level":"fullscreen_lock","fallback_action":"15 минут учёбы"}"""
+    private fun event(result: String, name: String = "reschedule_task", ok: Boolean = true) =
+        LiveEvent.ToolResult("call-1", name, ok, BackendJson.format.parseToJsonElement(result).jsonObject)
+
+    @Test
+    fun rawAndLegacyCallsCannotProduceConfirmedToolResults() {
+        for (type in listOf("tool_call_executed", "function_call", "tool_call", "future_event")) {
+            assertEquals(LiveEvent.Ignored, LiveProtocol.decode("""{"type":"$type","name":"reschedule_task","ok":true,"args":$reschedule}"""))
+        }
+    }
+
+    @Test
+    fun onlyCommittedMatchingRescheduleWithNonemptyFallbackAuthorizesRelease() {
+        val action = LiveToolAction.parse(event(reschedule), task) as LiveToolAction.Rescheduled
+        assertEquals("15 минут учёбы", action.confirmation.fallbackAction)
+        assertEquals(1893466800000L, action.confirmation.triggerAtEpochMs)
+        assertTrue(LiveToolAction.parse(event(reschedule, ok = false), task) is LiveToolAction.Rejected)
+        assertTrue(LiveToolAction.parse(event(reschedule), "another-task") is LiveToolAction.Rejected)
+        for (bad in listOf(
+            reschedule.replace("15 минут учёбы", " "),
+            reschedule.replace("\"fallback_action\":\"15 минут учёбы\"", "\"unused\":true"),
+            reschedule.replace("rescheduled", "pending"),
+            reschedule.replace("+09:00", ""),
+            reschedule.replace("fullscreen_lock", "invented_level"),
+            reschedule.replace("\"snooze_count\":1", "\"snooze_count\":-1"),
+            reschedule.replace("\"fallback_action\":\"15 минут учёбы\"", "\"fallback_action\":true")
+        )) assertTrue(bad, LiveToolAction.parse(event(bad), task) is LiveToolAction.Rejected)
+    }
+
+    @Test
+    fun alarmSyncIsTypedButNeverARescheduleConfirmation() {
+        val payload = """{"status":"alarm_synced_to_device","trigger_at_epoch_ms":1800000000000,"alarm_directive":{"task_id":"$task","trigger_at_epoch_ms":1800000000000,"escalation_level":"voice_nag","tts_kick_script":"Пора"}}"""
+        val action = LiveToolAction.parse(event(payload, "sync_android_alarm_state"), task)
+        assertTrue(action is LiveToolAction.AlarmSynced)
+        assertFalse(action is LiveToolAction.Rescheduled)
+        assertTrue(LiveToolAction.parse(event(payload.replace("1800000000000", "0"), "sync_android_alarm_state"), task) is LiveToolAction.Rejected)
+        assertTrue(LiveToolAction.parse(event("{}", "sync_android_alarm_state"), task) is LiveToolAction.Rejected)
+    }
+
+    @Test
+    fun studyQuestionComesFromValidatedSessionInsteadOfRawArguments() {
+        val session = """{"task_id":"$task","subagent_interaction_id":"study-1","model":"test-model","opening_question":"Вопрос?","time_limit_min":15}"""
+        val payload = """{"status":"subagent_spawned","subagent_interaction_id":"study-1","opening_question":"Вопрос?","subagent_session":$session}"""
+        val action = LiveToolAction.parse(event(payload, "spawn_study_subagent"), task) as LiveToolAction.StudyStarted
+        assertEquals("Вопрос?", action.session.openingQuestion)
+        assertTrue(LiveToolAction.parse(event(payload, "spawn_study_subagent"), "other") is LiveToolAction.Rejected)
+        assertTrue(LiveToolAction.parse(event("""{"opening_question":"Не подтверждено"}""", "spawn_study_subagent"), task) is LiveToolAction.Rejected)
+    }
+
+    @Test
+    fun cancellationNotificationIsNotRollbackAndLaterCommittedResultRemainsAuthoritative() {
+        val cancelled = LiveProtocol.decode("""{"type":"tool_cancelled","calls":[{"call_id":"call-1","execution_state":"running"}]}""")
+        assertTrue(cancelled is LiveEvent.ToolCancelled)
+        val committed = LiveProtocol.decode("""{"type":"tool_result","call_id":"call-1","name":"reschedule_task","ok":true,"cancel_requested":true,"result":$reschedule}""") as LiveEvent.ToolResult
+        assertTrue(committed.cancelRequested)
+        assertTrue(LiveToolAction.parse(committed, task) is LiveToolAction.Rescheduled)
+    }
+
+    @Test
+    fun malformedAndMistypedKnownFramesAreRejected() {
+        for (text in listOf("{", "[]", """{"type":"tool_result","name":"reschedule_task","ok":"true","result":{}}""",
+            """{"type":"tool_result","name":"reschedule_task","result":{}}""",
+            """{"type":"transcript","source":"unknown","text":"text"}""")) {
+            try { LiveProtocol.decode(text); fail("Malformed frame accepted: $text") } catch (_: Exception) { }
+        }
+        val transcript = LiveProtocol.decode("""{"type":"transcript","source":"assistant","text":"","interrupted":true}""") as LiveEvent.Transcript
+        assertTrue(transcript.interrupted)
+    }
+}

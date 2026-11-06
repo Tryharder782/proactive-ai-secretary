@@ -292,7 +292,17 @@ Server → client:
 successful alarm synchronization additionally includes `alarm_directive`, and tutor creation includes
 `subagent_session`. Reschedule payloads retain the server-confirmed `fallback_action`. Audio is sent only to
 the device, not echoed into the model's tool response. UUIDs/timestamps are JSON-encoded explicitly.
-Android consumes this contract in A-09; raw model arguments are never a success signal.
+Android consumes typed events through LiveProtocol/LiveConversation (A-09); raw model arguments are never a
+success signal. A matching reschedule requires literal boolean ok=true, nonempty fallback_action and an aware
+new_scheduled_at. LiveToolHandler persists a generation-checked text-capable replacement alarm before authorizing
+lock release, so closing the conversation cannot lose a reminder while waiting for a later optional TTS sync.
+sync_android_alarm_state has no fallback_action and only updates its typed alarm directive; it never unlocks.
+Validated nested subagent_session data opens study UI; tool_cancelled alone neither unlocks nor claims rollback.
+Both Android surfaces show connection/tool errors and offer retry. Transient transport failures get at most three
+reconnects after 1/2/4 seconds, without replaying PCM or commands; authentication/protocol errors and explicit
+session endings are terminal. Audio is acquired only after upgrade with current permission/visibility checks.
+Tests inject silent audio/connections or use local WebSockets, never the real Gemini API. Detailed terminal
+shutdown/resource races remain A-12, and queued/stale lock intents remain A-13.
 
 The SDK `receive()` iterator ends after a model turn, so the server creates subsequent iterators for later
 turns. Tool batches are limited by `max_tool_rounds` per model turn, reset on `turn_complete`; excess calls

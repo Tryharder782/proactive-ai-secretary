@@ -41,7 +41,7 @@ class VoiceSessionLifecycleTest {
                 lateinit var view: ComposeView
                 val events = mutableListOf<Lifecycle.Event>()
                 scenario.onActivity { host ->
-                    session = ProactivePowerButtonSession(host) { _, _ ->
+                    session = ProactivePowerButtonSession(host) { _ ->
                         object : VoiceSessionConnection {
                             override fun start() { started.incrementAndGet() }
                             override fun close() { closed.incrementAndGet() }
@@ -65,7 +65,7 @@ class VoiceSessionLifecycleTest {
                     assertEquals(1, started.get())
                     assertEquals(Lifecycle.State.RESUMED, owner.lifecycle.currentState)
                 }
-                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Слушаю... Говори без воды.") }
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Голосовой разговор") }
                 scenario.onActivity {
                     assertTrue(view.hasComposition)
                     session!!.onHide()
@@ -169,7 +169,7 @@ class VoiceSessionLifecycleTest {
         }
     }
 
-    private fun silentSession(sessionContext: android.content.Context) = ProactivePowerButtonSession(sessionContext) { _, _ ->
+    private fun silentSession(sessionContext: android.content.Context) = ProactivePowerButtonSession(sessionContext) { _ ->
         object : VoiceSessionConnection {
             override fun start() = Unit
             override fun close() = Unit

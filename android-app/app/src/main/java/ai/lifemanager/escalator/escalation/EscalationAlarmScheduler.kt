@@ -43,15 +43,28 @@ object EscalationAlarmScheduler {
 
     suspend fun scheduleFromDirective(context: Context, directive: AndroidAlarmDirective) = withContext(Dispatchers.IO) {
         storageMutex.withLock {
-            val generation = UUID.randomUUID().toString()
-            val audio = AlarmAudioFiles(context.applicationContext)
-            val audioName = try { audio.save(generation, directive.ttsAudioBase64) } catch (_: Exception) {
-                Log.w("Escalation", "Alarm audio unavailable; retaining a text reminder")
-                null
-            }
-            coordinator(context).schedule(StoredAlarm(directive.copy(ttsAudioBase64 = null), generation, audioName))
-            collectAudio(context)
+            scheduleLocked(context, directive)
         }
+    }
+
+    suspend fun replaceIfCurrent(context: Context, directive: AndroidAlarmDirective, expectedGeneration: String?): StoredAlarm? = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            if (coordinator(context).current(directive.taskId)?.generation != expectedGeneration) return@withLock null
+            scheduleLocked(context, directive)
+        }
+    }
+
+    private suspend fun scheduleLocked(context: Context, directive: AndroidAlarmDirective): StoredAlarm {
+        val generation = UUID.randomUUID().toString()
+        val audio = AlarmAudioFiles(context.applicationContext)
+        val audioName = try { audio.save(generation, directive.ttsAudioBase64) } catch (_: Exception) {
+            Log.w("Escalation", "Alarm audio unavailable; retaining a text reminder")
+            null
+        }
+        val alarm = StoredAlarm(directive.copy(ttsAudioBase64 = null), generation, audioName)
+        coordinator(context).schedule(alarm)
+        collectAudio(context)
+        return alarm
     }
 
     suspend fun scheduleFromJson(context: Context, directiveJson: JSONObject) = scheduleFromDirective(

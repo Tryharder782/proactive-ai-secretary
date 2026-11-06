@@ -26,7 +26,10 @@ import androidx.compose.ui.unit.sp
 fun PowerButtonVoiceOverlaySheet(
     transcript: String,
     lastToolBadge: String?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    connectionMessage: String? = null,
+    toolFailed: Boolean = false,
+    onRetry: (() -> Unit)? = null
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
@@ -72,13 +75,14 @@ fun PowerButtonVoiceOverlaySheet(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "GEMINI 3.8 LIVE • ОРКЕСТРАТОР",
+                    text = "ГОЛОСОВОЙ АССИСТЕНТ",
                     color = Color(0xFF8E929F),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
+                connectionMessage?.let { Text(it, color = Color(0xFFCBD5E1), fontSize = 14.sp) }
 
                 Text(
                     text = transcript,
@@ -95,7 +99,7 @@ fun PowerButtonVoiceOverlaySheet(
                     ) {
                         Text(
                             text = lastToolBadge,
-                            color = Color(0xFF4ADE80),
+                            color = if (toolFailed) Color(0xFFFCA5A5) else Color(0xFF4ADE80),
                             fontSize = 13.sp,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
@@ -103,6 +107,12 @@ fun PowerButtonVoiceOverlaySheet(
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
+
+                onRetry?.let { retry ->
+                    OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) {
+                        Text("Подключиться снова", color = Color.White)
+                    }
+                }
 
                 OutlinedButton(
                     onClick = onDismiss,
