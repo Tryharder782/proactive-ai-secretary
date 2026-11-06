@@ -2,15 +2,31 @@
 
 package ai.lifemanager.escalator.net
 
-import android.content.Context
+import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
+import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
+import ai.lifemanager.escalator.net.dto.SubagentTurnResponse
+import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.dto.VoiceTurnRequest
+import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
+import okhttp3.Response
+import okio.BufferedSink
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 // =============================================================================
 // 4. REST BRIDGE TO FASTAPI ORCHESTRATOR (`/api/v1/orchestrator/voice-turn`)
@@ -18,44 +34,118 @@ import java.util.concurrent.TimeUnit
 
 class BackendOrchestratorRestClient(
     private val baseUrl: String,
-    private val deviceToken: String
-) {
-    private val httpClient = OkHttpClient.Builder()
+    private val deviceToken: String,
+    private val callFactory: Call.Factory = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        // Mutation requests must never be automatically replayed or redirected.
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
-
+) {
     suspend fun sendVoiceTurn(
-        context: Context,
         transcript: String,
-        triggerSource: String,
-        previousInteractionId: String? = null
-    ): JSONObject = withContext(Dispatchers.IO) {
-        val payload = JSONObject().apply {
-            put("voice_transcript", transcript)
-            put("trigger_source", triggerSource)
-            if (previousInteractionId != null) {
-                put("previous_interaction_id", previousInteractionId)
+        triggerSource: TriggerSource,
+        previousInteractionId: String? = null,
+        onAlarmDirective: (AndroidAlarmDirective) -> Unit
+    ): BackendResult<VoiceTurnResponse> {
+        val result = post<VoiceTurnResponse>(
+            "/api/v1/orchestrator/voice-turn",
+            BackendJson.format.encodeToString(VoiceTurnRequest(transcript, triggerSource, previousInteractionId))
+        )
+        if (result !is BackendResult.Success) return result
+        val directive = result.value.alarmDirective ?: return result
+        // Automatically arm Android AlarmManager if backend returned an `alarm_directive`.
+        // The server has already committed: a local failure must not masquerade as a failed request.
+        return withContext(Dispatchers.IO) {
+            try {
+                onAlarmDirective(directive)
+                result
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                result.copy(warning = BackendResult.Failure(
+                    BackendResult.Kind.LOCAL_ALARM,
+                    "Сервер подтвердил действие, но будильник на телефоне не установлен. Проверьте разрешение на точные будильники."
+                ))
             }
         }
+    }
 
-        val req = Request.Builder()
-            .url("$baseUrl/api/v1/orchestrator/voice-turn")
-            .header("Authorization", "Bearer $deviceToken")
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
+    suspend fun sendStudyTurn(request: SubagentTurnRequest): BackendResult<SubagentTurnResponse> =
+        post("/api/v1/subagent/study-turn", BackendJson.format.encodeToString(request))
 
-        httpClient.newCall(req).execute().use { resp ->
-            val bodyStr = resp.body?.string() ?: "{}"
-            val json = JSONObject(bodyStr)
-            // Automatically arm Android AlarmManager if backend returned an `alarm_directive`
-            json.optJSONObject("alarm_directive")?.let { directive ->
-                ai.lifemanager.escalator.escalation.EscalationAlarmScheduler.scheduleFromJson(
-                    context = context,
-                    directiveJson = directive
-                )
-            }
-            json
+    private suspend inline fun <reified T> post(path: String, payload: String): BackendResult<T> {
+        val call = try {
+            val request = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}$path")
+                .header("Authorization", "Bearer $deviceToken")
+                .post(MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())))
+                .build()
+            callFactory.newCall(request)
+        } catch (error: IllegalArgumentException) {
+            return BackendResult.Failure(BackendResult.Kind.CONFIGURATION, "Некорректный адрес сервера в настройках приложения.")
         }
+
+        return suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resume(networkFailure(e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    // Keep cancellation linked to the Call until the entire body is read and closed.
+                    val result = response.use {
+                        if (!it.isSuccessful) {
+                            httpFailure(it.code)
+                        } else {
+                            try {
+                                BackendResult.Success(BackendJson.format.decodeFromString<T>(it.body?.string().orEmpty()))
+                            } catch (error: IOException) {
+                                networkFailure(error)
+                            } catch (error: SerializationException) {
+                                invalidResponse()
+                            } catch (error: IllegalArgumentException) {
+                                invalidResponse()
+                            }
+                        }
+                    }
+                    continuation.resume(result)
+                }
+            })
+        }
+    }
+
+    private fun networkFailure(error: IOException): BackendResult.Failure =
+        if (error is InterruptedIOException) {
+            BackendResult.Failure(BackendResult.Kind.TIMEOUT, "Сервер не ответил вовремя. Результат действия пока неизвестен.")
+        } else {
+            BackendResult.Failure(BackendResult.Kind.NETWORK, "Не удалось получить ответ сервера. Проверьте интернет и доступ приложения к локальной сети.")
+        }
+
+    private fun invalidResponse() = BackendResult.Failure(
+        BackendResult.Kind.INVALID_RESPONSE,
+        "Сервер прислал некорректный ответ. Результат действия не удалось подтвердить."
+    )
+
+    private fun httpFailure(status: Int): BackendResult.Failure {
+        val message = when (status) {
+            401, 403 -> "Сервер отклонил доступ. Проверьте токен устройства в настройках подключения."
+            409 -> "Состояние задачи изменилось или запрос уже выполняется. Дождитесь завершения и обновите состояние."
+            422 -> "Сервер не принял параметры запроса. Проверьте данные задачи."
+            429 -> "Лимит запросов исчерпан. Попробуйте позже."
+            else -> "Не удалось получить подтверждение от сервера (HTTP $status)."
+        }
+        return BackendResult.Failure(BackendResult.Kind.HTTP, message, status)
+    }
+
+    // OkHttp can repeat a 503/Retry-After: 0 even with connection recovery disabled.
+    private class MutationBody(private val delegate: RequestBody) : RequestBody() {
+        override fun contentType() = delegate.contentType()
+        override fun contentLength() = delegate.contentLength()
+        override fun isOneShot() = true
+        override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
     }
 }

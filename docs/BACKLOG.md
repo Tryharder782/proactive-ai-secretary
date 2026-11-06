@@ -48,7 +48,7 @@
 | A-02 | Manifest ↔ code consistency | done | A-01 |
 | A-03 | Split Kotlin files, one class per file | done | A-02 |
 | A-04 | `BuildConfig` for backend URLs / token; debug network config | done | A-01 |
-| A-05 | Networking layer: OkHttp 4 API, typed DTOs, error handling | todo | A-03, A-04 |
+| A-05 | Networking layer: OkHttp 4 API, typed DTOs, error handling | done | A-03, A-04 |
 | A-06 | ComposeView lifecycle inside `VoiceInteractionSession` | todo | A-03 |
 | A-07 | Onboarding + runtime permissions + Assistant role | todo | A-02 |
 | **Phase 4 — Android correctness & integration** ||||
@@ -606,13 +606,22 @@ and an unsigned synthetic-HTTPS release's packaged policy/permission. Test prope
 byte-for-byte, and the final debug artifact was rebuilt/retested with normal settings. Ruff passed;
 381 backend tests passed (117 PostgreSQL). ADR-029 records the configuration/network decisions.
 
-### A-05 — Networking layer · todo
+### A-05 — Networking layer · done
 `BackendOrchestratorRestClient` originally used OkHttp 3 Java APIs
 (`RequestBody.create(MediaType.parse())`, `resp.body()`). A-01 fixed the syntax required for compilation.
-Coroutines calling it (`FullScreenLockActivity.startStudySubagentSprint`) have no error handling → crash on network failure.
-- [ ] OkHttp 4 idioms (`toRequestBody`, `toMediaType`, `body?.string()`), HTTP error → typed result
-- [ ] DTOs (kotlinx.serialization) mirroring backend contracts (`VoiceTurnResponse`, `AndroidAlarmDirective`, `SubagentTurn*`)
-- [ ] All callers handle failure with a user-visible message; no crash in airplane mode
+Coroutines calling it (`FullScreenLockActivity.startStudySubagentSprint`) had no error handling → crash on network failure.
+- [x] OkHttp 4 idioms (`toRequestBody`, `toMediaType`, `body?.string()`), HTTP error → typed result
+- [x] DTOs (kotlinx.serialization) mirroring backend contracts (`VoiceTurnResponse`, `AndroidAlarmDirective`, `SubagentTurn*`)
+- [x] All callers handle failure with a user-visible message; no crash in airplane mode
+
+Added serializable request/response DTOs, cancellable HTTP callbacks, typed HTTP/network/timeout/invalid-response
+failures and shared Russian result messages across all four AppFunctions and the study-start activity.
+Only valid 2xx responses can schedule alarms; a local scheduler exception preserves server success with a visible
+warning. Disable automatic redirects/recovery and mark mutation bodies one-shot, including 503/Retry-After handling.
+Study-turn transport is ready for A-10; no new lock exit or Live protocol change is introduced.
+Verified 15 JVM tests against MockWebServer, assembleDebug and 7 API 37 instrumented tests (including host health
+and opt-in airplane-mode UI/Back checks with restored network/audio settings). Ruff passed; 381 backend tests
+passed (117 PostgreSQL). No Gemini calls. ADR-030 records the dependencies and transport boundary.
 
 ### A-06 — Compose in VoiceInteractionSession · todo
 `ProactivePowerButtonSession.onCreateContentView` (`voice/ProactivePowerButtonSession.kt`) returns a `ComposeView`
@@ -712,3 +721,4 @@ image. Register the current platform-compatible implementation and generated inv
 | 2026-11-05 | Codex | A-02 | Fixed Application/Assist/voice-session/recognizer declarations, moved the plain AppFunctions provider to mcp and removed invalid provider/legacy sidecar Service entries. Added Russian Assist/settings UI and a protected non-default recognition adapter with explicit error responses. assembleDebug and 4 on-device instrumentation tests passed on API 37; installed APK cold-start and native assistant-settings shortcut visually verified. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-027 records component decisions and test-only dependencies; AppFunctions registration remains A-11. |
 | 2026-11-06 | Codex | A-03 | Extracted 11 unchanged Kotlin declarations into live/net/voice/UI/escalation files and updated imports, preserving all Manifest component/provider names and original bodies/comments (SHA-256 checked). Removed both monoliths; every main Kotlin class/object now has its own matching file. Updated repository map/current ticket pointers and ADR-028. assembleDebug and 4 API 37 instrumented tests passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). Restarted the existing emulator/Docker engine for checks without resetting data. |
 | 2026-11-06 | Codex | A-04 | Added variant BuildConfig backend bases and shared AppConfig, scoped generated debug cleartext policy and strict explicit HTTPS/WSS release settings. Preserved bearer wiring and restored temporary test properties byte-for-byte. Real API 37 host health probe exposed ACCESS_LOCAL_NETWORK; declared it only in debug, verified test grant and added onboarding handling to A-07. Final assembleDebug and 6 device tests passed, including host /healthz without Gemini; LAN/TLS/invalid-config and unsigned release policy checks passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-029 documented. |
+| 2026-11-06 | Codex | A-05 | Added kotlinx.serialization DTOs and typed cancellable REST results for voice/study turns. Updated all five voice-turn call sites to Russian failure messages; local alarm exceptions preserve committed server success with a warning. Protected mutations from redirects/replays, including 503/Retry-After: 0. Verified bearer/contracts, invalid responses, HTTP/network/timeouts and cancellation before headers/during body with 15 JVM tests; assembleDebug and all 7 API 37 tests passed, including actual airplane-mode sprint UI and Back retention with restored settings. Ruff passed; pytest: 381 passed (117 PostgreSQL). No Gemini calls; ADR-030 documented. |

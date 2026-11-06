@@ -1,0 +1,19 @@
+package ai.lifemanager.escalator.net.dto
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class AndroidAlarmDirective(
+    @SerialName("task_id") val taskId: String,
+    @SerialName("trigger_at_epoch_ms") val triggerAtEpochMs: Long,
+    @SerialName("escalation_level") val escalationLevel: EscalationLevel,
+    @SerialName("tts_kick_script") val ttsKickScript: String,
+    @SerialName("tts_audio_base64") val ttsAudioBase64: String? = null,
+    @SerialName("auto_open_live_mic") val autoOpenLiveMic: Boolean = true
+) {
+    init {
+        require(taskId.isNotBlank())
+        require(triggerAtEpochMs > 0)
+    }
+}

@@ -6,6 +6,10 @@ import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.ui.FullScreenEscalationLockScreen
 import ai.lifemanager.escalator.live.GeminiLiveAudioClient
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
+import ai.lifemanager.escalator.net.BackendResult
+import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.messageWithWarning
+import ai.lifemanager.escalator.net.userMessage
 import android.app.KeyguardManager
 import android.content.Intent
 import android.media.AudioAttributes
@@ -166,17 +170,18 @@ class FullScreenLockActivity : ComponentActivity() {
         )
 
         activityScope.launch {
+            subagentQuestionState.value = null
             aiTranscriptState.value = "Поднимаю изолированную сессию gemini-4-argon ($minutes мин, режим $mode)..."
             val resp = restClient.sendVoiceTurn(
-                context = applicationContext,
                 transcript = "Начинаем подготовку по задаче $taskId, режим $mode на $minutes минут.",
-                triggerSource = "alarm_negotiation"
+                triggerSource = TriggerSource.ALARM_NEGOTIATION,
+                onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(applicationContext, it) }
             )
-            val subagentObj = resp.optJSONObject("subagent_session")
-            if (subagentObj != null) {
-                subagentQuestionState.value = subagentObj.optString("opening_question")
-            } else {
-                aiTranscriptState.value = resp.optString("spoken_reply", "Спринт активирован.")
+            aiTranscriptState.value = resp.userMessage()
+            if (resp is BackendResult.Success) {
+                subagentQuestionState.value = resp.value.subagentSession?.let {
+                    resp.messageWithWarning(it.openingQuestion)
+                }
             }
         }
     }

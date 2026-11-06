@@ -1,0 +1,257 @@
+package ai.lifemanager.escalator.net
+
+import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
+import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+class BackendOrchestratorRestClientTest {
+    private lateinit var server: MockWebServer
+    private lateinit var http: OkHttpClient
+    private lateinit var client: BackendOrchestratorRestClient
+    private val token = "test-device-token"
+    private val valid = """{"interaction_id":"turn-2","spoken_reply":"Готово"}"""
+    private val alarm = """{"task_id":"task-1","trigger_at_epoch_ms":1800000000000,"escalation_level":"fullscreen_lock","tts_kick_script":"Пора"}"""
+    private val withAlarm get() = valid.dropLast(1) + ",\"alarm_directive\":$alarm}"
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        http = OkHttpClient.Builder().retryOnConnectionFailure(false).followRedirects(false).build()
+        client = BackendOrchestratorRestClient(server.url("/prefix/").toString(), token, http)
+    }
+
+    @After
+    fun tearDown() {
+        http.dispatcher.cancelAll()
+        http.connectionPool.evictAll()
+        http.dispatcher.executorService.shutdown()
+        server.shutdown()
+    }
+
+    private suspend fun turn(onAlarm: (ai.lifemanager.escalator.net.dto.AndroidAlarmDirective) -> Unit = {}): BackendResult<VoiceTurnResponse> =
+        client.sendVoiceTurn("Перенеси задачу", TriggerSource.ALARM_NEGOTIATION, "turn-1", onAlarm)
+
+    @Test
+    fun voiceRequestHasBearerAndOnlyContractFieldsAndAcceptsOptionalDefaults() = runBlocking {
+        server.enqueue(MockResponse().setBody(valid.dropLast(1) + ",\"future_field\":true}"))
+        val result = turn() as BackendResult.Success
+        assertEquals("turn-2", result.value.interactionId)
+        assertTrue(result.value.executedActions.isEmpty())
+        assertNull(result.value.alarmDirective)
+        assertNull(result.value.ttsAudioBase64)
+        assertNull(result.warning)
+        assertEquals("Готово", result.userMessage())
+        val request = server.takeRequest(3, TimeUnit.SECONDS)!!
+        assertEquals("POST", request.method)
+        assertEquals("/prefix/api/v1/orchestrator/voice-turn", request.path)
+        assertEquals("Bearer $token", request.getHeader("Authorization"))
+        assertTrue(request.getHeader("Content-Type")!!.startsWith("application/json"))
+        val payload = BackendJson.format.parseToJsonElement(request.body.readUtf8()).jsonObject
+        assertEquals(setOf("voice_transcript", "trigger_source", "previous_interaction_id"), payload.keys)
+        assertEquals("Перенеси задачу", payload["voice_transcript"]!!.jsonPrimitive.content)
+        assertEquals("alarm_negotiation", payload["trigger_source"]!!.jsonPrimitive.content)
+        assertEquals("turn-1", payload["previous_interaction_id"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun firstTurnDoesNotSendSessionOrHistory() = runBlocking {
+        server.enqueue(MockResponse().setBody(valid))
+        client.sendVoiceTurn("Привет", TriggerSource.POWER_BUTTON, onAlarmDirective = {})
+        val payload = BackendJson.format.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals(setOf("voice_transcript"), payload.keys)
+    }
+
+    @Test
+    fun fullResponseDecodesNestedContractsBeforeArmingAlarmExactlyOnce() = runBlocking {
+        val session = """{"subagent_interaction_id":"study-1","task_id":"task-1","model":"server-model","opening_question":"Вопрос?","time_limit_min":15}"""
+        server.enqueue(MockResponse().setBody(withAlarm.dropLast(1) + ",\"subagent_session\":$session,\"executed_actions\":[{\"name\":\"sync_android_alarm_state\",\"ok\":true}],\"tts_audio_base64\":null}"))
+        var armed = 0
+        val result = turn {
+            armed++
+            assertEquals("task-1", it.taskId)
+            assertEquals(1800000000000, it.triggerAtEpochMs)
+            assertEquals(EscalationLevel.FULLSCREEN_LOCK, it.escalationLevel)
+            assertTrue(it.autoOpenLiveMic)
+            assertNull(it.ttsAudioBase64)
+        } as BackendResult.Success
+        assertEquals(1, armed)
+        assertEquals("Вопрос?", result.value.subagentSession!!.openingQuestion)
+        assertEquals("server-model", result.value.subagentSession!!.model)
+        assertEquals(1, result.value.executedActions.size)
+    }
+
+    @Test
+    fun httpErrorsCannotArmAlarmsOrLeakResponseBodies() = runBlocking {
+        for (code in listOf(307, 401, 403, 408, 409, 422, 429, 500, 503)) {
+            server.enqueue(MockResponse().setResponseCode(code).setHeader("Location", server.url("/elsewhere"))
+                .setHeader("Retry-After", "0")
+                .setBody(withAlarm.dropLast(1) + ",\"secret\":\"private-provider-detail\"}"))
+            val result = turn { fail("An HTTP error must not schedule an alarm") } as BackendResult.Failure
+            assertEquals(BackendResult.Kind.HTTP, result.kind)
+            assertEquals(code, result.httpStatus)
+            assertFalse(result.userMessage().contains("private-provider-detail"))
+            assertFalse(result.message.contains(token))
+        }
+        assertEquals(9, server.requestCount)
+    }
+
+    @Test
+    fun invalidSuccessfulBodiesNeverProduceSuccessOrSideEffects() = runBlocking {
+        val bodies = listOf("", "{}", "null", "<html>Oops</html>", valid.dropLast(1),
+            """{"interaction_id":"","spoken_reply":"Готово"}""",
+            """{"interaction_id":"turn-2","spoken_reply":null}""",
+            withAlarm.replace("fullscreen_lock", "unknown_level"),
+            withAlarm.replace("1800000000000", "0"),
+            withAlarm.dropLast(1) + ",\"subagent_session\":{}}")
+        for (body in bodies) {
+            server.enqueue(MockResponse().setBody(body))
+            val result = turn { fail("Invalid response must not arm alarms") } as BackendResult.Failure
+            assertEquals(body, BackendResult.Kind.INVALID_RESPONSE, result.kind)
+            assertTrue(result.userMessage().contains("некорректный ответ"))
+        }
+    }
+
+    @Test
+    fun connectionFailureIsTypedAndUserVisible() = runBlocking {
+        server.shutdown()
+        val result = turn() as BackendResult.Failure
+        assertEquals(BackendResult.Kind.NETWORK, result.kind)
+        assertTrue(result.userMessage().contains("Проверьте интернет"))
+    }
+
+    @Test
+    fun timeoutDoesNotClaimTheActionFailedOrRetryIt() = runBlocking {
+        client = BackendOrchestratorRestClient(server.url("/").toString(), token,
+            http.newBuilder().readTimeout(100, TimeUnit.MILLISECONDS).build())
+        server.enqueue(MockResponse().setHeadersDelay(1, TimeUnit.SECONDS).setBody(valid))
+        val result = turn() as BackendResult.Failure
+        assertEquals(BackendResult.Kind.TIMEOUT, result.kind)
+        assertTrue(result.message.contains("неизвестен"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun disconnectedBodyIsNetworkFailureWithoutArmingAlarm() = runBlocking {
+        server.enqueue(MockResponse().setBody(withAlarm).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        assertEquals(BackendResult.Kind.NETWORK,
+            (turn { fail("Truncated body") } as BackendResult.Failure).kind)
+    }
+
+    @Test
+    fun localPermissionFailurePreservesConfirmedActionAndAddsWarning() = runBlocking {
+        server.enqueue(MockResponse().setBody(withAlarm))
+        val result = turn { throw SecurityException("private-platform-detail") } as BackendResult.Success
+        assertEquals("turn-2", result.value.interactionId)
+        assertEquals(BackendResult.Kind.LOCAL_ALARM, result.warning!!.kind)
+        assertTrue(result.userMessage().startsWith("Готово\n\n"))
+        assertTrue(result.userMessage().contains("будильник на телефоне не установлен"))
+        assertTrue(result.messageWithWarning("Вопрос?").contains(result.warning!!.message))
+        assertFalse(result.userMessage().contains("private-platform-detail"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun alarmCallbackCancellationIsNotConvertedToWarning() = runBlocking {
+        server.enqueue(MockResponse().setBody(withAlarm))
+        try {
+            turn { throw CancellationException("Caller cancelled") }
+            fail("Cancellation must propagate")
+        } catch (_: CancellationException) {
+            // Expected; no synthetic success or error message.
+        }
+    }
+
+    @Test
+    fun cancellingBeforeHeadersCancelsActualHttpCall() = runBlocking {
+        val call = AtomicReference<Call>()
+        client = BackendOrchestratorRestClient(server.url("/").toString(), token,
+            Call.Factory { http.newCall(it).also(call::set) })
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val request = async(Dispatchers.Default) { turn { fail("Cancelled request") } }
+        assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
+        request.cancelAndJoin()
+        assertTrue(call.get().isCanceled())
+        assertTrue(request.isCancelled)
+    }
+
+    @Test
+    fun cancellingDuringBodyReadCancelsCallAndCannotScheduleAlarm() = runBlocking {
+        val bodyStarted = CountDownLatch(1)
+        val call = AtomicReference<Call>()
+        val observed = http.newBuilder().eventListener(object : EventListener() {
+            override fun responseBodyStart(call: Call) { bodyStarted.countDown() }
+        }).build()
+        client = BackendOrchestratorRestClient(server.url("/").toString(), token,
+            Call.Factory { observed.newCall(it).also(call::set) })
+        // MockWebServer throttles the incoming request too; let it through in one chunk.
+        val slowBody = withAlarm.dropLast(1) + ",\"padding\":\"${"x".repeat(8192)}\"}"
+        server.enqueue(MockResponse().setBody(slowBody).throttleBody(512, 100, TimeUnit.MILLISECONDS))
+        val request = async(Dispatchers.Default) { turn { fail("Cancelled body must not arm alarms") } }
+        assertTrue(bodyStarted.await(3, TimeUnit.SECONDS))
+        request.cancelAndJoin()
+        assertTrue(call.get().isCanceled())
+        assertTrue(request.isCancelled)
+    }
+
+    @Test
+    fun studyTurnSendsTaskSessionAndAnswerAndDecodesReport() = runBlocking {
+        val report = """{"status":"completed","mastery_score":80,"weak_spots":["Дроби"],"summary_for_orchestrator":"Завершено"}"""
+        server.enqueue(MockResponse().setBody("""{"subagent_interaction_id":"study-2","tutor_reply":"Отлично","is_completed":true,"final_report":$report}"""))
+        val taskId = "9af8cb4d-b7c3-4078-9b85-3799633097aa"
+        val result = client.sendStudyTurn(SubagentTurnRequest(taskId, "study-1", "Ответ", true)) as BackendResult.Success
+        assertTrue(result.value.isCompleted)
+        assertEquals("study-2", result.value.subagentInteractionId)
+        assertEquals(BackendJson.format.parseToJsonElement(report), result.value.finalReport)
+        val request = server.takeRequest()
+        assertEquals("/prefix/api/v1/subagent/study-turn", request.path)
+        assertEquals("Bearer $token", request.getHeader("Authorization"))
+        val payload = BackendJson.format.parseToJsonElement(request.body.readUtf8()).jsonObject
+        assertEquals(setOf("task_id", "subagent_interaction_id", "user_answer", "finish_sprint"), payload.keys)
+        assertEquals(taskId, payload["task_id"]!!.jsonPrimitive.content)
+        assertEquals("study-1", payload["subagent_interaction_id"]!!.jsonPrimitive.content)
+        assertEquals("Ответ", payload["user_answer"]!!.jsonPrimitive.content)
+        assertEquals("true", payload["finish_sprint"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun studyDefaultsAndErrorsUseSameTransportRules() = runBlocking {
+        val request = SubagentTurnRequest("task-1", "study-1", "Ответ")
+        server.enqueue(MockResponse().setBody("""{"subagent_interaction_id":"study-2","tutor_reply":"Дальше"}"""))
+        val result = client.sendStudyTurn(request) as BackendResult.Success
+        assertFalse(result.value.isCompleted)
+        assertNull(result.value.finalReport)
+        server.enqueue(MockResponse().setBody("{}"))
+        assertEquals(BackendResult.Kind.INVALID_RESPONSE, (client.sendStudyTurn(request) as BackendResult.Failure).kind)
+        server.enqueue(MockResponse().setResponseCode(409))
+        assertEquals(409, (client.sendStudyTurn(request) as BackendResult.Failure).httpStatus)
+    }
+
+    @Test
+    fun malformedConfiguredUrlReturnsTypedFailureWithoutRequest() = runBlocking {
+        client = BackendOrchestratorRestClient("not a URL", token, http)
+        assertEquals(BackendResult.Kind.CONFIGURATION, (turn() as BackendResult.Failure).kind)
+        assertEquals(0, server.requestCount)
+    }
+}

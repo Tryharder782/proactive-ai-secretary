@@ -7,6 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.util.Base64
+import ai.lifemanager.escalator.net.BackendJson
+import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
+import kotlinx.serialization.encodeToString
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -23,6 +26,10 @@ object EscalationAlarmScheduler {
     const val EXTRA_TTS_KICK_SCRIPT = "extra_tts_kick_script"
     const val EXTRA_TTS_AUDIO_PATH = "extra_tts_audio_path"
     const val EXTRA_AUTO_OPEN_MIC = "extra_auto_open_mic"
+
+    fun scheduleFromDirective(context: Context, directive: AndroidAlarmDirective) {
+        scheduleFromJson(context, JSONObject(BackendJson.format.encodeToString(directive)))
+    }
 
     fun scheduleFromJson(context: Context, directiveJson: JSONObject) {
         val taskId = directiveJson.optString("task_id")

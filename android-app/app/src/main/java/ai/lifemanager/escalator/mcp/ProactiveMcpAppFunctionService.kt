@@ -2,6 +2,9 @@ package ai.lifemanager.escalator.mcp
 
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
+import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.userMessage
+import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import androidx.appfunctions.AppFunctionContext
 import androidx.appfunctions.service.AppFunction
 
@@ -28,11 +31,11 @@ class ProactiveMcpAppFunctionService {
     ): String {
         val voicePrompt = "Поставь задачу '$title' (категория $category) на $scheduledAtIso длительностью $durationMin мин."
         val response = backendRestClient.sendVoiceTurn(
-            context = appFunctionContext.context,
             transcript = voicePrompt,
-            triggerSource = "power_button"
+            triggerSource = TriggerSource.POWER_BUTTON,
+            onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(appFunctionContext.context, it) }
         )
-        return response.optString("spoken_reply", "Задача поставлена.")
+        return response.userMessage()
     }
 
     /** Reschedules an active task via freeform excuse, raising escalation level and locking in a fallback action. */
@@ -42,11 +45,11 @@ class ProactiveMcpAppFunctionService {
         freeformVoiceExcuse: String
     ): String {
         val response = backendRestClient.sendVoiceTurn(
-            context = appFunctionContext.context,
             transcript = freeformVoiceExcuse,
-            triggerSource = "alarm_negotiation"
+            triggerSource = TriggerSource.ALARM_NEGOTIATION,
+            onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(appFunctionContext.context, it) }
         )
-        return response.optString("spoken_reply", "Перенос зафиксирован под жесткий контроль.")
+        return response.userMessage()
     }
 
     /** Delegates routine homework to the background AI worker so the user only spends 5 minutes reviewing. */
@@ -59,11 +62,11 @@ class ProactiveMcpAppFunctionService {
     ): String {
         val voicePrompt = "Сделай в фоне домашку по предмету '$subject': $assignmentDetails. К $readyByIso должен быть черновик."
         val response = backendRestClient.sendVoiceTurn(
-            context = appFunctionContext.context,
             transcript = voicePrompt,
-            triggerSource = "power_button"
+            triggerSource = TriggerSource.POWER_BUTTON,
+            onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(appFunctionContext.context, it) }
         )
-        return response.optString("spoken_reply", "Фоновый воркер запущен.")
+        return response.userMessage()
     }
 
     /** Spawns an isolated zero-context study subagent for live exam preparation. */
@@ -76,10 +79,10 @@ class ProactiveMcpAppFunctionService {
     ): String {
         val voicePrompt = "Запускай спринт подготовки к экзамену по теме '$topic' (task_id=$taskId) на $timeLimitMin минут."
         val response = backendRestClient.sendVoiceTurn(
-            context = appFunctionContext.context,
             transcript = voicePrompt,
-            triggerSource = "power_button"
+            triggerSource = TriggerSource.POWER_BUTTON,
+            onAlarmDirective = { EscalationAlarmScheduler.scheduleFromDirective(appFunctionContext.context, it) }
         )
-        return response.optString("spoken_reply", "Субагент gemini-4-argon инициализирован.")
+        return response.userMessage()
     }
 }
