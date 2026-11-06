@@ -144,8 +144,10 @@ class OnboardingTest {
         instrumentation.uiAutomation.executeShellCommand(command)
     ).bufferedReader().use { it.readText() }
 
-    private fun findText(text: String): AccessibilityNodeInfo? = findNode(instrumentation.uiAutomation.rootInActiveWindow) {
-        it.text?.toString() == text
+    private fun findText(text: String): AccessibilityNodeInfo? {
+        // Refresh recycled Compose nodes instead of scrolling against a cached viewport.
+        instrumentation.uiAutomation.clearCache()
+        return findNode(instrumentation.uiAutomation.rootInActiveWindow) { it.text?.toString() == text }
     }
 
     private fun findNode(node: AccessibilityNodeInfo?, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
@@ -156,6 +158,7 @@ class OnboardingTest {
     }
 
     private fun scrollToAndClick(text: String) {
+        waitUntil { findText(context.getString(R.string.setup_title)) != null }
         for (attempt in 0 until 12) {
             var node = findText(text)
             if (node != null) {

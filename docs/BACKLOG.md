@@ -59,7 +59,7 @@
 | A-12 | Fence late Live callbacks after connection shutdown | todo | A-09 |
 | A-13 | Handle queued and stale full-screen alarm intents | todo | A-08, A-09 |
 | A-14 | Recover study sessions after lost responses or fresh activity entry | todo | A-10 |
-| A-15 | Refresh setup test accessibility state before scrolling | todo | A-07 |
+| A-15 | Refresh setup test accessibility state before scrolling | done | A-07 |
 | **Phase 5 — product gaps (need owner decisions first)** ||||
 | P-01 | Identity & auth design | owner | — |
 | P-02 | Timezone model | todo | — |
@@ -784,13 +784,19 @@ from the assistant overlay, whose current UI only displays its opening question.
 - [ ] Restore Android study UI from server state after ambiguous failures and fresh entry; never unlock from a local timeout
 - [ ] Tests for commit-then-disconnect, process/state loss, completed-report recovery and cross-owner rejection
 
-### A-15 — Setup test navigation after other device scenarios · todo
+### A-15 — Setup test navigation after other device scenarios · done
 Discovered while verifying A-10: full API 37 runs intermittently fail to locate assistant/battery setup buttons,
 while isolated setup tests pass. The failure tree remains at an earlier list viewport after repeated scrolls.
 Keep production setup unchanged; refresh the UiAutomation accessibility cache and await the actual setup screen
 before scrolling so preceding lock/network scenarios cannot leave test navigation on cached content.
-- [ ] Test helper refreshes accessibility state and waits for setup readiness
-- [ ] Full API 37 suite passes with real local-health and airplane-mode checks enabled
+- [x] Test helper refreshes accessibility state and waits for setup readiness
+- [x] Full API 37 suite passes with real local-health and airplane-mode checks enabled
+
+UiAutomation.clearCache() now precedes each text lookup, and scrolling waits for the setup title first.
+No production changes, skipped assertions or test retries added. After repeated full-suite failures and isolated
+success, the final complete API 37 run passes all 31 ordinary tests (one opt-in reboot probe intentionally skipped),
+including system assistant/battery round trips, local backend health and temporary airplane mode. Temporary tree
+diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; Ruff and 381 backend tests pass.
 
 ## Phase 5 — product gaps
 
@@ -850,3 +856,4 @@ before scrolling so preceding lock/network scenarios cannot leave test navigatio
 | 2026-11-06 | Codex | A-08 | Added generation-fenced DataStore alarm intent/progress, private atomic WAV storage and independent exact soft/voice deadlines. Recover pending alarms after unlocked boot/update/permission/UI return; ignore stale/duplicate delivery, preserve durable failures and fence confirmed study cancellation to pre-request generations. Replaced the long-lived microphone FGS/timer with notification-mediated entry and bounded mediaPlayback-only TTS, playback handoff and visible/resumed microphone gating. Removed direct boot and microphone/systemExempted FGS claims. Verified 28 JVM tests, 23 ordinary API 37 tests, assembleDebug and Android lint; reboot probe separately passed seed/actual reboot/verify without manual restoration (ordinary probe skip intentional). Ruff passed; pytest: 381 passed (117 PostgreSQL). No Gemini/audio capture; ADR-033 and architecture updated. Recorded existing multi-intent lock UI gap as A-13; preserved other local settings while escaping SDK path for lint. |
 | 2026-11-06 | Codex | A-09 | Replaced raw Live call handling with shared typed server results, strict confirmation validation and generation-checked device effects. Preserve a replacement reminder before confirmed reschedule unlock; standalone sync, cancellation, malformed/wrong-task/failed results never unlock. Validated study sessions show their question. Added bounded reconnects without PCM/command replay, visible errors and manual retry in lock/overlay, injectable audio and local WebSocket tests. assembleDebug, Android lint, 41 JVM and 27 ordinary API 37 tests pass (reboot probe intentionally skipped); Ruff and 381 backend tests pass (117 PostgreSQL). No Gemini calls/audio capture. ADR-034 and architecture updated; detailed shutdown races remain A-12, queued/stale intents A-13. |
 | 2026-11-06 | Codex | A-10 | Added retained study sprint state, direct answer/finish requests with latest session IDs, editable system dictation, original countdown deadlines and strict completed-report validation. Preserve drafts and pending work across errors/recreation, show the report before confirmed lock release, and never unlock on timer expiry. Added 8 controller tests, malformed HTTP report cases and 4 API 37 UI tests with local HTTP/recognizer interception. assembleDebug, lint, 50 JVM and 31 ordinary device tests pass after the separately tracked A-15 setup test-cache repair (reboot probe intentionally skipped); Ruff and 381 backend tests pass (117 PostgreSQL). Layouts visually checked; no Gemini, recognizer service or microphone calls. ADR-035 documented; authoritative lost-response/fresh-entry recovery recorded as A-14. |
+| 2026-11-06 | Codex | A-15 | Fixed setup test navigation after repeated full-suite-only assistant/battery failures: clear UiAutomation node cache before text queries and await the setup title before scrolling. Removed temporary tree diagnostics; no production changes, retries or weakened assertions. Full API 37 suite passes all 31 ordinary tests with backendSmoke/networkFailureSmoke enabled (one intentional reboot-probe skip); final assembleDebug, lint and 50 JVM tests pass. Ruff and all 381 backend tests pass. |
