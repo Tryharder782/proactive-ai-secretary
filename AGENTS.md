@@ -105,6 +105,7 @@ Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass onc
 - `backend/migrations/002_database_hygiene.sql` — idempotent schema repairs and persona defaults; applied SQL stays immutable
 - `backend/tests/` — pytest suite (`xfail` tests mark known bugs; flip them when fixing the ticket)
 - `android-app/.../live/GeminiLiveAudioClient.kt` — Live audio transport
+- `android-app/.../config/AppConfig.kt` — variant-specific backend URLs and device token from BuildConfig
 - `android-app/.../net/BackendOrchestratorRestClient.kt` — backend HTTP bridge
 - `android-app/.../voice/` — assistant services, session and Assist entry point; `voice/ui/` contains the overlay
 - `android-app/.../mcp/ProactiveMcpAppFunctionService.kt` — annotated AppFunctions provider; registration remains A-11

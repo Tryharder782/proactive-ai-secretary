@@ -56,6 +56,30 @@ cd android-app
 Build Tools 37.0.0; Gradle 9.4.1 закреплён в wrapper с контрольной суммой. Используется встроенный
 Kotlin AGP, поэтому отдельный `org.jetbrains.kotlin.android` не применяется. Java и Kotlin целятся в JVM 21.
 
+Адреса задаются в `local.properties` и попадают в BuildConfig через A-04. По умолчанию debug использует
+`http://10.0.2.2:8000` и `ws://10.0.2.2:8000` для доступа из эмулятора к серверу на компьютере.
+Для своего адреса можно добавить:
+
+```properties
+DEBUG_BACKEND_BASE_URL=http://192.168.1.20:8000
+# Необязательно: по умолчанию WS-адрес выводится из HTTP/HTTPS.
+# DEBUG_BACKEND_WS_URL=ws://192.168.1.20:8000
+
+# Заполняется после выбора публичного сервера в P-06.
+# RELEASE_BACKEND_BASE_URL=https://your-server.example
+# RELEASE_BACKEND_WS_URL=wss://your-server.example
+```
+
+Это базовые адреса: клиент добавляет пути API/Live сам. Префикс обратного прокси поддерживается,
+завершающий `/` убирается; логин/пароль, query и fragment в адресе отклоняются. Release требует
+явный HTTPS-адрес и WSS; без настройки сборка release завершится понятной ошибкой. `AppConfig`
+используется всеми клиентами, токен по-прежнему передаётся заголовком Bearer.
+
+Debug разрешает незашифрованный трафик только к хостам настроенных HTTP/WS-адресов; XML генерируется
+для этого варианта. Release использует строгую политику без debug-исключений. Android 17 требует
+`ACCESS_LOCAL_NETWORK` для LAN: разрешение объявлено только в debug, запрос в интерфейсе относится
+к A-07. [Требование Android](https://developer.android.com/privacy-and-security/local-network-permission).
+
 Результат: `android-app/app/build/outputs/apk/debug/app-debug.apk`. Подпись и параметры API 37 проверены.
 Компоненты исправлены в A-02: экран Assist запускается на Android 17 и открывает системные настройки.
 Главный экран запуска и разрешения остаются в A-07; жизненный цикл голосовой сессии — в A-06.
@@ -70,6 +94,16 @@ AppFunctions пока компилируются с API alpha01; актуаль�
 $env:ANDROID_SERIAL = 'emulator-5580'
 .\gradlew.bat connectedDebugAndroidTest
 ```
+
+A-04 добавляет проверку сетевой политики и необязательный запрос `/healthz` из эмулятора. При
+работающем локальном бэкенде включите его так (без вызова Gemini и без передачи токена):
+
+```powershell
+.\gradlew.bat connectedDebugAndroidTest '-Pandroid.testInstrumentationRunnerArguments.backendSmoke=true'
+```
+
+Эта проверка выдаёт тестовому приложению разрешение на LAN. Без флага проверка доступности сервера
+пропускается, остальные пять тестов выполняются.
 
 После тестов Gradle может удалить установленные тестовые пакеты. Для отдельного запуска экрана Assist:
 

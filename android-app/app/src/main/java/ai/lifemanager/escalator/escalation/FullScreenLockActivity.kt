@@ -2,7 +2,7 @@
 
 package ai.lifemanager.escalator.escalation
 
-import ai.lifemanager.escalator.BuildConfig
+import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.ui.FullScreenEscalationLockScreen
 import ai.lifemanager.escalator.live.GeminiLiveAudioClient
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
@@ -136,8 +136,8 @@ class FullScreenLockActivity : ComponentActivity() {
     private fun startBidirectionalVoiceNegotiation() {
         isLiveNegotiatingState.value = true
         liveAudioClient = GeminiLiveAudioClient(
-            backendWsUrl = "wss://api.lifemanager.ai",
-            deviceToken = BuildConfig.DEVICE_API_TOKEN,
+            backendWsUrl = AppConfig.backendWsUrl,
+            deviceToken = AppConfig.deviceApiToken,
             onTranscriptUpdate = { text -> aiTranscriptState.value = text },
             onToolCallExecuted = { toolName, args ->
                 when (toolName) {
@@ -161,8 +161,8 @@ class FullScreenLockActivity : ComponentActivity() {
         isLiveNegotiatingState.value = false
 
         val restClient = BackendOrchestratorRestClient(
-            baseUrl = "https://api.lifemanager.ai",
-            deviceToken = BuildConfig.DEVICE_API_TOKEN
+            baseUrl = AppConfig.backendBaseUrl,
+            deviceToken = AppConfig.deviceApiToken
         )
 
         activityScope.launch {

@@ -2,7 +2,7 @@
 
 package ai.lifemanager.escalator.voice
 
-import ai.lifemanager.escalator.BuildConfig
+import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.live.GeminiLiveAudioClient
 import ai.lifemanager.escalator.voice.ui.PowerButtonVoiceOverlaySheet
 import android.content.Context
@@ -33,8 +33,8 @@ class ProactivePowerButtonSession(context: Context) : VoiceInteractionSession(co
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         liveClient = GeminiLiveAudioClient(
-            backendWsUrl = "wss://api.lifemanager.ai",
-            deviceToken = BuildConfig.DEVICE_API_TOKEN,
+            backendWsUrl = AppConfig.backendWsUrl,
+            deviceToken = AppConfig.deviceApiToken,
             onTranscriptUpdate = { text -> transcriptState.value = text },
             onToolCallExecuted = { name, toolArgs ->
                 lastExecutedToolState.value = "Выполнено: $name"

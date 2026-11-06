@@ -1,6 +1,6 @@
 package ai.lifemanager.escalator.mcp
 
-import ai.lifemanager.escalator.BuildConfig
+import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import androidx.appfunctions.AppFunctionContext
 import androidx.appfunctions.service.AppFunction
@@ -13,8 +13,8 @@ import androidx.appfunctions.service.AppFunction
 class ProactiveMcpAppFunctionService {
 
     private val backendRestClient = BackendOrchestratorRestClient(
-        baseUrl = "https://api.lifemanager.ai",
-        deviceToken = BuildConfig.DEVICE_API_TOKEN
+        baseUrl = AppConfig.backendBaseUrl,
+        deviceToken = AppConfig.deviceApiToken
     )
 
     /** Schedules a smart task or exam sprint with Pareto 20/80 filtering and Escalation Engine. */

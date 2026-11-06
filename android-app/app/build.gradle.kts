@@ -1,4 +1,11 @@
+import java.net.URI
 import java.util.Properties
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -12,6 +19,77 @@ val deviceProperties = Properties().apply {
 }
 val deviceApiToken = deviceProperties.getProperty("DEVICE_API_TOKEN", "")
 require(deviceApiToken.matches(Regex("[A-Za-z0-9_-]*"))) { "DEVICE_API_TOKEN must be URL-safe" }
+
+fun endpoint(key: String, value: String, schemes: Set<String>): String {
+    val normalized = value.trim().trimEnd('/')
+    val uri = runCatching { URI(normalized) }.getOrNull()
+    require(uri != null && uri.scheme?.lowercase() in schemes && !uri.host.isNullOrBlank() &&
+        uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+        (uri.port == -1 || uri.port in 1..65535)) {
+        "$key must be an absolute ${schemes.sorted().joinToString("/")} base URL without credentials, query or fragment"
+    }
+    return normalized
+}
+
+fun websocketBase(httpBase: String): String =
+    (if (URI(httpBase).scheme.equals("https", ignoreCase = true)) "wss:" else "ws:") + httpBase.substringAfter(':')
+
+fun javaString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+val debugBaseUrl = endpoint(
+    "DEBUG_BACKEND_BASE_URL", deviceProperties.getProperty("DEBUG_BACKEND_BASE_URL", "http://10.0.2.2:8000"),
+    setOf("http", "https")
+)
+val debugWsUrl = endpoint(
+    "DEBUG_BACKEND_WS_URL", deviceProperties.getProperty("DEBUG_BACKEND_WS_URL", websocketBase(debugBaseUrl)),
+    setOf("ws", "wss")
+)
+val releaseBaseUrl = deviceProperties.getProperty("RELEASE_BACKEND_BASE_URL", "").trim().let {
+    if (it.isEmpty()) "" else endpoint("RELEASE_BACKEND_BASE_URL", it, setOf("https"))
+}
+val releaseWsUrl = deviceProperties.getProperty(
+    "RELEASE_BACKEND_WS_URL", if (releaseBaseUrl.isEmpty()) "" else websocketBase(releaseBaseUrl)
+).trim().let { if (it.isEmpty()) "" else endpoint("RELEASE_BACKEND_WS_URL", it, setOf("wss")) }
+
+abstract class GenerateDebugNetworkConfig : DefaultTask() {
+    @get:Input abstract val cleartextHosts: ListProperty<String>
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val domains = cleartextHosts.get().joinToString("\n") { host ->
+            val escaped = host.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            "        <domain includeSubdomains=\"false\">$escaped</domain>"
+        }
+        val domainConfig = if (domains.isEmpty()) "" else
+            "    <domain-config cleartextTrafficPermitted=\"true\">\n$domains\n    </domain-config>\n"
+        val xml = outputDirectory.file("xml/network_security_config.xml").get().asFile
+        xml.parentFile.mkdirs()
+        xml.writeText(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<network-security-config>\n" +
+                "    <base-config cleartextTrafficPermitted=\"false\" />\n$domainConfig</network-security-config>\n"
+        )
+    }
+}
+
+val debugNetworkConfig = tasks.register<GenerateDebugNetworkConfig>("generateDebugNetworkSecurityConfig") {
+    cleartextHosts.set(listOf(debugBaseUrl, debugWsUrl).map(::URI)
+        .filter { it.scheme.lowercase() in setOf("http", "ws") }
+        .map { it.host.removeSurrounding("[", "]").lowercase() }.distinct().sorted())
+    outputDirectory.set(layout.buildDirectory.dir("generated/debugNetworkSecurity/res"))
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.sources.res?.addGeneratedSourceDirectory(debugNetworkConfig, GenerateDebugNetworkConfig::outputDirectory)
+}
+
+val validateReleaseBackendConfig = tasks.register("validateReleaseBackendConfig") {
+    doLast {
+        require(releaseBaseUrl.isNotEmpty() && releaseWsUrl.isNotEmpty()) {
+            "Configure RELEASE_BACKEND_BASE_URL (HTTPS) in local.properties before building release"
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(validateReleaseBackendConfig) }
 
 android {
     namespace = "ai.lifemanager.escalator"
@@ -31,6 +109,17 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    buildTypes {
+        debug {
+            buildConfigField("String", "BACKEND_BASE_URL", javaString(debugBaseUrl))
+            buildConfigField("String", "BACKEND_WS_URL", javaString(debugWsUrl))
+        }
+        release {
+            buildConfigField("String", "BACKEND_BASE_URL", javaString(releaseBaseUrl))
+            buildConfigField("String", "BACKEND_WS_URL", javaString(releaseWsUrl))
+        }
     }
 
     compileOptions {

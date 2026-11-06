@@ -319,7 +319,21 @@ behind BIND_VOICE_INTERACTION so the framework can bind across UIDs. Full sessio
 onboarding and Live correctness remain A-06/A-07/A-09. Instrumented API 37 tests verify declared types,
 attached metadata/permissions, Assist launch/recreation and the actual recognition callback.
 
-### 7.1 Minimal authentication (B-12)
+### 7.1 Android connection configuration (A-04)
+
+AppConfig is the sole runtime source of backend bases and the device bearer token. Variant BuildConfig
+fields come from ignored local.properties: DEBUG_BACKEND_BASE_URL defaults to the emulator host alias
+http://10.0.2.2:8000; WS is derived unless explicitly overridden. Release requires explicit HTTPS/WSS
+bases before preReleaseBuild, with no invented production hostname. Bases may include a proxy prefix;
+reject user info, query, fragment, invalid hosts/ports and incompatible schemes, and strip trailing slashes.
+
+The main/release network policy denies cleartext. An AGP-generated debug-only resource allows exact
+configured HTTP/WS hosts, supporting independent LAN endpoints without global cleartext or TLS bypass.
+The debug manifest declares API 37 ACCESS_LOCAL_NETWORK; test setup grants it for readiness, while
+interactive permission/denial handling is tracked in A-07/A-05. Release has no LAN permission or debug
+network exceptions. The optional device health smoke test uses only the public DB readiness endpoint.
+
+### 7.2 Minimal authentication (B-12)
 
 `Settings.device_tokens` maps owner UUIDs to distinct per-device secrets. REST derives identity from
 the bearer header; request models reject a supplied `user_id`. Empty configuration denies access.

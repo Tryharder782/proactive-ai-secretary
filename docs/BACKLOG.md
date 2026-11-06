@@ -47,7 +47,7 @@
 | A-01 | Gradle bootstrap: wrapper, properties, AGP/Kotlin for API 37, resources | done | O-04 |
 | A-02 | Manifest ↔ code consistency | done | A-01 |
 | A-03 | Split Kotlin files, one class per file | done | A-02 |
-| A-04 | `BuildConfig` for backend URLs / token; debug network config | todo | A-01 |
+| A-04 | `BuildConfig` for backend URLs / token; debug network config | done | A-01 |
 | A-05 | Networking layer: OkHttp 4 API, typed DTOs, error handling | todo | A-03, A-04 |
 | A-06 | ComposeView lifecycle inside `VoiceInteractionSession` | todo | A-03 |
 | A-07 | Onboarding + runtime permissions + Assistant role | todo | A-02 |
@@ -583,15 +583,28 @@ their originals by SHA-256, including FullScreenLockActivity and its exit guards
 dependency or resource changes. assembleDebug and the 4 API 37 instrumented tests passed; backend
 verification and the session log are recorded below. ADR-028 documents the structural boundaries.
 
-### A-04 — Build config · todo
+### A-04 — Build config · done
 URL `https://api.lifemanager.ai` / `wss://...` is hardcoded in 4 places in `ProactivePowerButtonSession.kt`,
 `FullScreenLockActivity.kt` and `mcp/ProactiveMcpAppFunctionService.kt`; B-12 removed client-supplied user IDs.
-- [ ] `buildFeatures { buildConfig = true }`; `BACKEND_BASE_URL`, `BACKEND_WS_URL` per build type (debug → `http://10.0.2.2:8000`); values from `local.properties`
-- [ ] Debug-only `network_security_config` allowing cleartext to 10.0.2.2 / LAN
-- [ ] Single `AppConfig` object used everywhere
+- [x] `buildFeatures { buildConfig = true }`; `BACKEND_BASE_URL`, `BACKEND_WS_URL` per build type (debug → `http://10.0.2.2:8000`); values from `local.properties`
+- [x] Debug-only `network_security_config` allowing cleartext to 10.0.2.2 / LAN
+- [x] Single `AppConfig` object used everywhere
 
 B-12 already enables BuildConfig and reads the development device token from local.properties.
 Keep that credential wiring while adding build-specific URLs and the eventual provisioning/storage design.
+
+All four hardcoded backend bases now use AppConfig/variant BuildConfig; preserve the existing bearer
+token field. Debug defaults to emulator host port 8000, supports LAN/proxy-prefix overrides and derives
+WS unless supplied independently. Release requires explicit HTTPS/WSS settings; reject malformed URLs,
+credentials/query/fragment and invalid ports. Generate exact-host cleartext exceptions only for debug;
+the packaged release policy stays strict. API 37 local-network permission is declared only in debug;
+its interactive flow is tracked in A-07 after a real device timeout exposed the requirement.
+
+Verified 6 API 37 instrumented tests including actual policy enforcement and a public DB-only health
+request to the host backend, plus LAN/TLS configuration changes, negative release configuration checks,
+and an unsigned synthetic-HTTPS release's packaged policy/permission. Test properties were restored
+byte-for-byte, and the final debug artifact was rebuilt/retested with normal settings. Ruff passed;
+381 backend tests passed (117 PostgreSQL). ADR-029 records the configuration/network decisions.
 
 ### A-05 — Networking layer · todo
 `BackendOrchestratorRestClient` originally used OkHttp 3 Java APIs
@@ -610,6 +623,10 @@ There is no launcher activity at all.
 - [ ] `MainActivity` (launcher) with a checklist: `RECORD_AUDIO`, `POST_NOTIFICATIONS`, exact alarms (`canScheduleExactAlarms`),
   full-screen intents (`NotificationManager.canUseFullScreenIntent`, Android 14+), Assistant role (`RoleManager.ROLE_ASSISTANT`), battery-optimization exemption
 - [ ] Each item shows status and deep-links to the right settings screen
+
+A-04 verified Android 17's ACCESS_LOCAL_NETWORK runtime requirement for the debug/LAN backend.
+Include that permission in onboarding when declared (debug builds, API 37+), and handle denial/revocation;
+instrumented health checks grant it only for testing. Public release endpoints remain HTTPS-only.
 
 ## Phase 4 — Android correctness & integration
 
@@ -694,3 +711,4 @@ image. Register the current platform-compatible implementation and generated inv
 | 2026-11-05 | Codex | A-01 | Added verified Gradle 9.4.1 wrapper, AGP 9.2.1/built-in Kotlin 2.2.10 catalog, JVM 21, AndroidX/build settings and native theme/Russian labels/vector icon. Fixed AppFunctions alpha01 annotation/provider and OkHttp 4 syntax needed to compile without fake SDK classes. assembleDebug passed with refreshed wrapper; verified APK v2 signature, package/API 37 and label. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-026 documents the compatibility baseline; component wiring and function discovery remain A-02/A-11. |
 | 2026-11-05 | Codex | A-02 | Fixed Application/Assist/voice-session/recognizer declarations, moved the plain AppFunctions provider to mcp and removed invalid provider/legacy sidecar Service entries. Added Russian Assist/settings UI and a protected non-default recognition adapter with explicit error responses. assembleDebug and 4 on-device instrumentation tests passed on API 37; installed APK cold-start and native assistant-settings shortcut visually verified. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-027 records component decisions and test-only dependencies; AppFunctions registration remains A-11. |
 | 2026-11-06 | Codex | A-03 | Extracted 11 unchanged Kotlin declarations into live/net/voice/UI/escalation files and updated imports, preserving all Manifest component/provider names and original bodies/comments (SHA-256 checked). Removed both monoliths; every main Kotlin class/object now has its own matching file. Updated repository map/current ticket pointers and ADR-028. assembleDebug and 4 API 37 instrumented tests passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). Restarted the existing emulator/Docker engine for checks without resetting data. |
+| 2026-11-06 | Codex | A-04 | Added variant BuildConfig backend bases and shared AppConfig, scoped generated debug cleartext policy and strict explicit HTTPS/WSS release settings. Preserved bearer wiring and restored temporary test properties byte-for-byte. Real API 37 host health probe exposed ACCESS_LOCAL_NETWORK; declared it only in debug, verified test grant and added onboarding handling to A-07. Final assembleDebug and 6 device tests passed, including host /healthz without Gemini; LAN/TLS/invalid-config and unsigned release policy checks passed. Ruff passed; pytest: 381 passed (117 PostgreSQL). ADR-029 documented. |
