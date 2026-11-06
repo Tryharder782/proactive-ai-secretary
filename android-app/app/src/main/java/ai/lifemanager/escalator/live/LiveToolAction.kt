@@ -10,7 +10,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 sealed interface LiveToolAction {
     data class Rescheduled(val confirmation: RescheduleConfirmation) : LiveToolAction
-    data class AlarmSynced(val directive: AndroidAlarmDirective) : LiveToolAction
+    data class AlarmSynced(val directive: AndroidAlarmDirective, val generation: String? = null) : LiveToolAction
     data class StudyStarted(val session: ActiveSubagentSession) : LiveToolAction
     data class Other(val name: String) : LiveToolAction
     data class Rejected(val message: String) : LiveToolAction
@@ -31,6 +31,7 @@ sealed interface LiveToolAction {
                         strings(event.result, "status")
                         require(event.result["status"]?.jsonPrimitive?.content == "alarm_synced_to_device")
                         val directive = BackendJson.format.decodeFromJsonElement<AndroidAlarmDirective>(event.result.getValue("alarm_directive"))
+                        require(lockedTaskId == null || directive.taskId == lockedTaskId)
                         require(event.result["trigger_at_epoch_ms"]?.jsonPrimitive?.content?.toLong() == directive.triggerAtEpochMs)
                         AlarmSynced(directive) // Sync has no fallback_action in the backend contract and cannot unlock.
                     }

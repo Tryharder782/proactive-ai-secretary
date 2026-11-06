@@ -42,6 +42,8 @@ class LiveProtocolTest {
         val action = LiveToolAction.parse(event(payload, "sync_android_alarm_state"), task)
         assertTrue(action is LiveToolAction.AlarmSynced)
         assertFalse(action is LiveToolAction.Rescheduled)
+        assertTrue(LiveToolAction.parse(event(payload, "sync_android_alarm_state"), "other-task") is LiveToolAction.Rejected)
+        assertTrue(LiveToolAction.parse(event(payload, "sync_android_alarm_state"), null) is LiveToolAction.AlarmSynced)
         assertTrue(LiveToolAction.parse(event(payload.replace("1800000000000", "0"), "sync_android_alarm_state"), task) is LiveToolAction.Rejected)
         assertTrue(LiveToolAction.parse(event("{}", "sync_android_alarm_state"), task) is LiveToolAction.Rejected)
     }

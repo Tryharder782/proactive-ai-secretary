@@ -11,16 +11,23 @@ import kotlinx.coroutines.*
 
 class StudySprintViewModel(context: Context, restored: StudySprintState) : ViewModel() {
     private val appContext = context.applicationContext
-    private val client = StudyClientProvider.createClient()
-    private val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val sprint = StudySprintController(client::sendStudyTurn, SystemClock::elapsedRealtime, System::currentTimeMillis,
+    private var client = StudyClientProvider.createClient()
+    private var workJob = SupervisorJob()
+    private var work = CoroutineScope(workJob + Dispatchers.Main.immediate)
+    val sprint = StudySprintController({ request -> client.sendStudyTurn(request) }, SystemClock::elapsedRealtime, System::currentTimeMillis,
         { Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT, -1) }, restored)
 
-    fun start(taskId: String, mode: String, minutes: Int) {
+    fun start(taskId: String, mode: String, minutes: Int, expectedGeneration: String? = null) {
         work.launch {
             sprint.start(taskId) {
-                when (val result = AndroidVoiceTurnClient.send(appContext, client,
-                    "Начинаем подготовку по задаче $taskId, режим $mode на $minutes минут.", TriggerSource.ALARM_NEGOTIATION)) {
+                when (val result = AndroidVoiceTurnClient.send(
+                    appContext,
+                    client,
+                    "Начинаем подготовку по задаче $taskId, режим $mode на $minutes минут.",
+                    TriggerSource.ALARM_NEGOTIATION,
+                    expectedTaskId = taskId,
+                    expectedGeneration = expectedGeneration
+                )) {
                     is BackendResult.Failure -> result
                     is BackendResult.Success -> result.value.subagentSession?.let { BackendResult.Success(it, result.warning) }
                         ?: BackendResult.Failure(BackendResult.Kind.INVALID_RESPONSE,
@@ -30,6 +37,14 @@ class StudySprintViewModel(context: Context, restored: StudySprintState) : ViewM
         }
     }
 
+    fun reset(newState: StudySprintState = StudySprintState()) {
+        workJob.cancel()
+        workJob = SupervisorJob()
+        work = CoroutineScope(workJob + Dispatchers.Main.immediate)
+        client = StudyClientProvider.createClient()
+        sprint.reset(newState)
+    }
+
     fun submit(finish: Boolean = false) { work.launch { sprint.submit(finish) } }
-    override fun onCleared() { work.cancel() }
+    override fun onCleared() { workJob.cancel() }
 }

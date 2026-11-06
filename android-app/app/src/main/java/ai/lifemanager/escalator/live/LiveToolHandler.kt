@@ -1,6 +1,7 @@
 package ai.lifemanager.escalator.live
 
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
+import ai.lifemanager.escalator.escalation.StoredAlarm
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import android.content.Context
 import kotlinx.coroutines.CancellationException
@@ -24,25 +25,32 @@ class LiveToolHandler private constructor(
         if (key in applied) return@withLock LiveToolAction.Other("Повтор подтверждения")
         val action = LiveToolAction.parse(event, lockedTaskId)
         try {
-            when (action) {
+            val completed = when (action) {
                 is LiveToolAction.Rescheduled -> {
                     val confirmation = action.confirmation
                     val directive = AndroidAlarmDirective(confirmation.taskId, confirmation.triggerAtEpochMs,
                         confirmation.nextEscalationLevel, kickScript, autoOpenLiveMic = true)
                     // Persist a text-capable reminder before unlocking, even if a subsequent TTS sync never arrives.
                     replace(directive)
+                    action
                 }
-                is LiveToolAction.AlarmSynced -> replace(action.directive)
-                is LiveToolAction.StudyStarted -> expected[action.session.taskId]?.let { generation ->
-                    if (!EscalationAlarmScheduler.cancel(context, action.session.taskId, generation, checkActive)) {
-                        error("Superseded alarm generation")
+                is LiveToolAction.AlarmSynced -> {
+                    val updated = replace(action.directive)
+                    action.copy(generation = updated.generation)
+                }
+                is LiveToolAction.StudyStarted -> {
+                    expected[action.session.taskId]?.let { generation ->
+                        if (!EscalationAlarmScheduler.cancel(context, action.session.taskId, generation, checkActive)) {
+                            error("Superseded alarm generation")
+                        }
+                        expected.remove(action.session.taskId)
                     }
-                    expected.remove(action.session.taskId)
+                    action
                 }
-                else -> Unit
+                else -> action
             }
-            if (action !is LiveToolAction.Rejected) applied.add(key)
-            action
+            if (completed !is LiveToolAction.Rejected) applied.add(key)
+            completed
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -50,16 +58,27 @@ class LiveToolHandler private constructor(
         }
     }
 
-    private suspend fun replace(directive: AndroidAlarmDirective) {
+    private suspend fun replace(directive: AndroidAlarmDirective): StoredAlarm {
         val updated = EscalationAlarmScheduler.replaceIfCurrent(context, directive, expected[directive.taskId], checkActive)
             ?: error("Superseded alarm generation")
         expected[directive.taskId] = updated.generation
+        return updated
     }
 
     companion object {
-        suspend fun create(context: Context, lockedTaskId: String?, kickScript: String,
-            checkActive: () -> Unit = {}): LiveToolHandler =
-            LiveToolHandler(context.applicationContext, lockedTaskId, kickScript,
-                EscalationAlarmScheduler.snapshotGenerations(context).toMutableMap(), checkActive).also { checkActive() }
+        suspend fun create(
+            context: Context,
+            lockedTaskId: String?,
+            kickScript: String,
+            lockedGeneration: String? = null,
+            checkActive: () -> Unit = {}
+        ): LiveToolHandler {
+            val snapshot = EscalationAlarmScheduler.snapshotGenerations(context).toMutableMap()
+            if (lockedTaskId != null && lockedGeneration != null) {
+                snapshot[lockedTaskId] = lockedGeneration
+            }
+            return LiveToolHandler(context.applicationContext, lockedTaskId, kickScript, snapshot, checkActive)
+                .also { checkActive() }
+        }
     }
 }

@@ -16,7 +16,13 @@ class StudySprintController(
 ) {
     private val mutableState = MutableStateFlow(if (restored.busy) restored.copy(busy = false, finishing = false,
         error = "Приложение перезапущено во время запроса. Его результат неизвестен; автоматической повторной отправки нет.") else restored)
+    private var epoch = 0
     val state = mutableState.asStateFlow()
+
+    fun reset(newState: StudySprintState = StudySprintState()) {
+        epoch += 1
+        mutableState.value = newState
+    }
 
     fun edit(text: String) {
         val current = mutableState.value
@@ -34,18 +40,21 @@ class StudySprintController(
 
     suspend fun start(taskId: String, request: suspend () -> BackendResult<ActiveSubagentSession>) {
         if (state.value.busy || state.value.session != null) return
+        val activeEpoch = epoch
         mutableState.value = state.value.copy(busy = true, error = null)
         try {
             when (val result = request()) {
-                is BackendResult.Failure -> mutableState.value = state.value.copy(error = result.message)
-                is BackendResult.Success -> {
+                is BackendResult.Failure -> if (epoch == activeEpoch) {
+                    mutableState.value = state.value.copy(error = result.message)
+                }
+                is BackendResult.Success -> if (epoch == activeEpoch) {
                     if (result.value.taskId != taskId) showError("Сервер подтвердил другую задачу. Блокировка остаётся.")
                     else acceptSession(result.value, result.warning?.message)
                 }
             }
         } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { showError("Не удалось подтвердить запуск спринта. Попробуйте ещё раз.") }
-        finally { mutableState.value = state.value.copy(busy = false) }
+        catch (_: Exception) { if (epoch == activeEpoch) showError("Не удалось подтвердить запуск спринта. Попробуйте ещё раз.") }
+        finally { if (epoch == activeEpoch) mutableState.value = state.value.copy(busy = false) }
     }
 
     suspend fun submit(finish: Boolean) {
@@ -54,12 +63,13 @@ class StudySprintController(
         if (initial.busy || initial.report != null) return
         if (!finish && initial.draft.isBlank()) { showError("Введите или продиктуйте ответ."); return }
         if (finish && initial.draft.isNotBlank()) { showError("Сначала отправьте ответ или очистите поле."); return }
+        val activeEpoch = epoch
         mutableState.value = initial.copy(busy = true, finishing = finish, error = null)
         try {
             val answer = initial.draft.trim()
             when (val result = sendTurn(SubagentTurnRequest(session.taskId, session.subagentInteractionId, answer, finish))) {
-                is BackendResult.Failure -> showError(result.message)
-                is BackendResult.Success -> {
+                is BackendResult.Failure -> if (epoch == activeEpoch) showError(result.message)
+                is BackendResult.Success -> if (epoch == activeEpoch) {
                     val response = result.value
                     // Recheck injected results as well as the HTTP transport boundary.
                     require(response.isCompleted == finish)
@@ -71,7 +81,7 @@ class StudySprintController(
                 }
             }
         } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { showError("Сервер не подтвердил корректный результат спринта. Блокировка остаётся.") }
-        finally { mutableState.value = state.value.copy(busy = false, finishing = false) }
+        catch (_: Exception) { if (epoch == activeEpoch) showError("Сервер не подтвердил корректный результат спринта. Блокировка остаётся.") }
+        finally { if (epoch == activeEpoch) mutableState.value = state.value.copy(busy = false, finishing = false) }
     }
 }

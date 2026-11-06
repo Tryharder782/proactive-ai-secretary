@@ -17,12 +17,14 @@ class LiveConversation(
     private val onTranscript: (String) -> Unit,
     private val onState: (LiveConnectionState) -> Unit,
     private val onAction: (LiveToolAction) -> Unit,
-    private val createConnection: (LiveCallbacks) -> LiveConnection = { LiveClientProvider.create(context, it, recordingAllowed) }
+    private val createConnection: (LiveCallbacks) -> LiveConnection = { LiveClientProvider.create(context, it, recordingAllowed) },
+    lockedGeneration: String? = null
 ) : LiveConnection {
     private val connection = AtomicReference<LiveConnection?>()
     private val lifetime = LiveLifetime()
     private val callbacksMutex = Mutex()
     private var started = false
+    private var expectedLockedGeneration: String? = lockedGeneration
 
     override fun start() {
         if (lifetime.ifActive { if (started) false else { started = true; true } } != true) return
@@ -31,7 +33,13 @@ class LiveConversation(
             onState = { state ->
                 owned { callbacksMutex.withLock {
                     if (state.phase in setOf(LiveConnectionState.Phase.CONNECTING, LiveConnectionState.Phase.RECONNECTING)) {
-                        handler = LiveToolHandler.create(context, lockedTaskId, kickScript, lifetime::checkActive)
+                        handler = LiveToolHandler.create(
+                            context,
+                            lockedTaskId,
+                            kickScript,
+                            expectedLockedGeneration,
+                            lifetime::checkActive
+                        )
                     }
                     withContext(Dispatchers.Main.immediate) { lifetime.ifActive { onState(state) } }
                 } }
@@ -43,6 +51,9 @@ class LiveConversation(
                             ?: LiveToolAction.Rejected("Подтверждение получено до готовности соединения. Подключитесь снова.")
                         is LiveEvent.ToolCancelled -> LiveToolAction.Rejected("Запрошена отмена команды. Уже выполненные действия не отменяются; ожидаю результат сервера.")
                         else -> null
+                    }
+                    if (action is LiveToolAction.AlarmSynced && action.generation != null) {
+                        expectedLockedGeneration = action.generation
                     }
                     withContext(Dispatchers.Main.immediate) {
                         lifetime.ifActive {

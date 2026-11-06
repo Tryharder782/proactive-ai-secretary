@@ -331,7 +331,11 @@ LiveLifetime cancels owner-scoped suspended tool work and gates UI delivery. Sch
 recheck ownership in the DataStore transform, after any storage wait; closed owners cannot admit a new commit.
 That guard is the local commit admission point: an already admitted write may finish after close and is preserved,
 without rolling back a confirmed reminder. Its late UI result is still discarded. Unreferenced prepared WAVs are
-collected even when admission is cancelled. Queued/stale lock intents remain A-13.
+collected even when admission is cancelled. A-13 validates `task`/`generation` on `FullScreenLockActivity` entry
+and `onNewIntent`, queues concurrent task interventions in `LockInterventionQueue` across activity recreation without
+mixing tutor or Live voice state, isolates playback/alarm cancellation by `(taskId, generation)` via
+`EscalationPlayback.finishGeneration`, and transitions in-place to the next still-current queued task before
+finishing. Study session recovery remains A-14.
 
 The SDK `receive()` iterator ends after a model turn, so the server creates subsequent iterators for later
 turns. Tool batches are limited by `max_tool_rounds` per model turn, reset on `turn_complete`; excess calls

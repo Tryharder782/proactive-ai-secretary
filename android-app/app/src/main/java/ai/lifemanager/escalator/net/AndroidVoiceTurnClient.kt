@@ -13,7 +13,9 @@ object AndroidVoiceTurnClient {
         client: BackendOrchestratorRestClient,
         transcript: String,
         triggerSource: TriggerSource,
-        previousInteractionId: String? = null
+        previousInteractionId: String? = null,
+        expectedTaskId: String? = null,
+        expectedGeneration: String? = null
     ): BackendResult<VoiceTurnResponse> {
         val snapshot = try {
             EscalationAlarmScheduler.snapshotGenerations(context)
@@ -22,12 +24,20 @@ object AndroidVoiceTurnClient {
         } catch (_: Exception) {
             return BackendResult.Failure(BackendResult.Kind.LOCAL_ALARM, "Не удалось прочитать сохранённые напоминания. Откройте приложение и повторите попытку.")
         }
-        val result = client.sendVoiceTurn(transcript, triggerSource, previousInteractionId) {
-            EscalationAlarmScheduler.scheduleFromDirective(context, it)
+        val result = client.sendVoiceTurn(transcript, triggerSource, previousInteractionId) { directive ->
+            require(expectedTaskId == null || directive.taskId == expectedTaskId)
+            EscalationAlarmScheduler.scheduleFromDirective(context, directive)
         }
         if (result is BackendResult.Success) {
             val session = result.value.subagentSession
-            val generation = session?.taskId?.let { snapshot[it] }
+            val taskMatches = session != null && (expectedTaskId == null || session.taskId == expectedTaskId)
+            val generation = if (!taskMatches) {
+                null
+            } else if (expectedGeneration != null) {
+                expectedGeneration
+            } else {
+                session?.taskId?.let { snapshot[it] }
+            }
             if (session != null && generation != null) {
                 try {
                     EscalationAlarmScheduler.cancel(context, session.taskId, generation)

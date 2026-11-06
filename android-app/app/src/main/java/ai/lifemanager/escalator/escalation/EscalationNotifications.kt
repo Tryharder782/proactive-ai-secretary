@@ -32,6 +32,7 @@ internal object EscalationNotifications {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             .putExtra(EscalationAlarmScheduler.EXTRA_TASK_ID, alarm.taskId)
             .putExtra(EscalationAlarmScheduler.EXTRA_GENERATION, alarm.generation)
+            .putExtra(EscalationAlarmScheduler.EXTRA_STAGE, stage.index)
             .putExtra(EscalationAlarmScheduler.EXTRA_ESCALATION_LEVEL, when (stage.level) {
                 EscalationLevel.SOFT_PUSH -> "soft_push"
                 EscalationLevel.VOICE_NAG -> "voice_nag"
@@ -77,7 +78,7 @@ internal object EscalationNotifications {
 
     fun dismiss(context: Context, alarm: StoredAlarm) {
         context.getSystemService(NotificationManager::class.java)?.cancel(alarm.taskId, ALERT_ID)
-        alarm.stages().forEach { EscalationPlayback.finish("${alarm.generation}:${it.index}") }
+        EscalationPlayback.finishGeneration(alarm.generation)
     }
 
     fun playbackNotification(context: Context): Notification {

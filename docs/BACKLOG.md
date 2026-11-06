@@ -796,15 +796,27 @@ Android lint (0 errors, 16 existing warnings), Ruff and 381 backend tests (117 P
 microphone recording; native timing is exercised through injected endpoints. No dependencies added. ADR-037
 and architecture updated. Concurrent/stale activity intents remain A-13; study session recovery remains A-14.
 
-### A-13 — Queued/stale full-screen alarm intents · todo
+### A-13 — Queued/stale full-screen alarm intents · done
 Discovered during A-08 integration review. FullScreenLockActivity is singleTask, captures task/level in onCreate,
 and has no onNewIntent handler. A second notification can therefore reuse the existing activity while its controls
 still operate on the previous task. Old notification PendingIntents may also race a reschedule. A-08 fences alarm
 delivery and cancellation by generation; the UI needs the same ownership rules without opening a new lock exit.
-- [ ] Validate task/generation on notification entry and process onNewIntent without mixing tutor/voice state between tasks
-- [ ] Queue concurrent interventions; preserve an unresolved current lock and show the next valid task after server-confirmed resolution
-- [ ] Ignore stale intents and isolate cancellation/playback so resolving one task cannot dismiss another task's intervention
-- [ ] Device tests for concurrent tasks, reused activity, stale notification taps and reschedules during an active lock
+- [x] Validate task/generation on notification entry and process onNewIntent without mixing tutor/voice state between tasks
+- [x] Queue concurrent interventions; preserve an unresolved current lock and show the next valid task after server-confirmed resolution
+- [x] Ignore stale intents and isolate cancellation/playback so resolving one task cannot dismiss another task's intervention
+- [x] Device tests for concurrent tasks, reused activity, stale notification taps and reschedules during an active lock
+
+Added LockIntervention and LockInterventionQueue to validate cold entry and onNewIntent against the current
+StoredAlarm generation in EscalationAlarmScheduler, serialize active/queued task interventions across activity
+recreation, and preserve unresolved tutor/voice state when concurrent task notifications or full-screen intents
+arrive. EscalationNotifications now includes stage index extras and finishes playback by generation prefix via
+EscalationPlayback.finishGeneration; resolving a lock cancels only its owned task/generation and transitions
+in-place to the next still-valid queued task instead of calling blanket stopService or finish(). LiveToolAction,
+LiveToolHandler, LiveConversation, AndroidVoiceTurnClient and StudySprintController/StudySprintViewModel now
+fence task/generation ownership across tasks and reset cleanly between queued interventions. Added 5 JVM unit
+tests and 3 API 37 device tests covering stale cold entry, concurrent tasks across a reused singleTask activity
+and recreation, stale notification taps, and reschedules during an active lock. All 77 JVM and 41 ordinary API 37
+device tests pass (3 opt-in probes skipped), along with assembleDebug, lintDebug, Ruff and 381 backend tests.
 
 ### A-14 — Recover active study sessions and committed reports · todo
 Discovered during A-10: each accepted answer advances active_interaction_id, but there is no owner-scoped
@@ -847,6 +859,7 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-06 | Antigravity | A-13 | Validated task/generation on lock entry and `onNewIntent`, added FIFO `LockInterventionQueue` with saved-state persistence, isolated per-generation playback/alarm cancellation, and fenced Live/REST task/generation ownership across queued tasks. Added 5 JVM and 3 API 37 tests; all 77 JVM, 41 ordinary API 37 tests, `assembleDebug`, `lintDebug`, Ruff and 381 backend tests pass. |
 | 2026-11-04 | Codex | B-11 | Added shared disposable DB fixtures and repository/transaction/concurrency coverage; CI now has a separate pgvector service-backed job. Workflow YAML validated locally. Ruff passed; pytest with PostgreSQL: 105 passed (14 integration). No API calls or hosted CI run. |
 | 2026-11-04 | Codex | B-10 | Rewrote Live bridge with separate runtime input, Live declarations, shared dispatch/model responses and confirmed device results. Added full-duplex lifecycle/replay/error tests and wire contract; real setup with tools returned PCM 24k audio. B-18 records provider cancellation gap. Ruff passed; pytest with PostgreSQL: 96 passed. |
 | 2026-11-04 | Codex | B-09 | Added immutable/checksummed migration runner, idempotent 002 repairs and asyncpg pgvector codec; adopted project legacy schema and verified repeat no-op. Real disposable-DB checks passed; Ruff passed, pytest with TEST_DATABASE_URL: 83 passed, no xfails. README and ADR-011 updated. |

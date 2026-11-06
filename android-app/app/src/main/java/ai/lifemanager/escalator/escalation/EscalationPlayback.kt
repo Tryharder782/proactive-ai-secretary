@@ -10,4 +10,8 @@ object EscalationPlayback {
     val active = pending.asStateFlow()
     fun begin(key: String) { pending.update { it + key } }
     fun finish(key: String) { pending.update { it - key } }
+    fun finishGeneration(generation: String) {
+        val prefix = "$generation:"
+        pending.update { keys -> keys.filterNot { it.startsWith(prefix) }.toSet() }
+    }
 }

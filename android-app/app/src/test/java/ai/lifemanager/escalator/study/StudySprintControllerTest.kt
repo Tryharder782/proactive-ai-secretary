@@ -156,4 +156,28 @@ class StudySprintControllerTest {
         assertEquals(500, state.remainingMs(2, state.deadlineEpochMs - 500, 6))
         assertNull(sprint.state.value.report)
     }
+
+    @Test
+    fun resetClearsCompletedTaskStateAndFencesLateResponseFromPreviousTask() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val sprint = controller {
+            entered.complete(Unit)
+            release.await()
+            BackendResult.Success(SubagentTurnResponse("study-late", "Запоздалый ответ первой задачи"))
+        }
+        sprint.acceptSession(session)
+        sprint.edit("Черновик первой задачи")
+        val inFlight = launch { sprint.submit(false) }
+        entered.await()
+        sprint.reset()
+        assertNull(sprint.state.value.session)
+        assertEquals("", sprint.state.value.draft)
+        assertFalse(sprint.state.value.busy)
+        release.complete(Unit)
+        inFlight.join()
+        assertNull(sprint.state.value.session)
+        assertEquals("", sprint.state.value.draft)
+        assertFalse(sprint.state.value.busy)
+    }
 }
