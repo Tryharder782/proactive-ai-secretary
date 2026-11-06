@@ -55,7 +55,7 @@
 | A-08 | Escalation reliability (persisted alarms, boot, FGS rules, auto-escalation) | done | A-05 |
 | A-09 | Live voice contract with backend; lock release only on confirmed results | done | A-05, B-10 |
 | A-10 | Study sprint UI (answer tutor, finish sprint) | done | A-05 |
-| A-11 | AppFunctions aligned with the real `androidx.appfunctions` + KSP | todo | A-03 |
+| A-11 | AppFunctions aligned with the real `androidx.appfunctions` + KSP | done | A-03 |
 | A-12 | Fence late Live callbacks after connection shutdown | todo | A-09 |
 | A-13 | Handle queued and stale full-screen alarm intents | todo | A-08, A-09 |
 | A-14 | Recover study sessions after lost responses or fresh activity entry | todo | A-10 |
@@ -738,15 +738,33 @@ lint (0 errors, 18 non-blocking warnings; the additional warning is a newer View
 visually checked. No Gemini calls, recognizer service calls or microphone recording. ADR-035 documented.
 Authoritative recovery after a committed-but-lost response and fresh-entry/overlay handoff is tracked as A-14.
 
-### A-11 — AppFunctions · todo
+### A-11 — AppFunctions · done
 The original `ProactiveMcpAppFunctionService` extended a nonexistent `AppFunctionService` and used
 unsupported annotation arguments. A-01 retained alpha01 and made the plain provider compile with
 `appfunctions-service` / `@AppFunction(isEnabled=true)` after inspecting the published sources.
 KSP is still absent; the real Jetpack API/discovery must be checked against current releases.
 The alpha01 sidecar Service entry is removed in A-02 because its superclass cannot load on the test
 image. Register the current platform-compatible implementation and generated inventory/invokers here.
-- [ ] Check current `androidx.appfunctions` docs/version, add `appfunctions-service` + KSP compiler as required
-- [ ] Functions compile and are discoverable (verify with `adb shell cmd app_function list-app-functions` or current equivalent)
+- [x] Check current `androidx.appfunctions` docs/version, add `appfunctions-service` + KSP compiler as required
+- [x] Functions compile and are discoverable (verify with `adb shell cmd app_function list-app-functions` or current equivalent)
+
+Migrated to verified appfunctions/appfunctions-compiler 1.0.0-rc01 and KSP 2.3.13 with the existing
+AGP/Kotlin/Gradle/JDK stack. The current runtime replaces the separate obsolete service artifact.
+An abstract AppFunctionServiceEntryPoint uses AppFunctionDeclaration and service applicationContext;
+KSP generates the protected concrete service, IDs, inventory and v2 XML. Registered schema/app metadata
+and an API-qualified enabled resource, with no legacy sidecar service or committed generated stubs.
+All four functions have parameter descriptions and pre-network validation. Nullable minute parameters
+preserve an actual 45-minute default through the generated dispatcher; ordinary non-null primitive
+Kotlin defaults are not honored by the rc01 runtime. Shared REST forwarding/confirmed alarm effects remain.
+Verified the APK schema/XML assets and all four OS-indexed IDs through cmd app_function list-app-functions.
+Native execution with missing required arguments returns code 1001 before network access. Five new device
+tests exercise actual AppFunctionManager discovery/execution, all four forwarding paths/defaults, confirmed
+alarm persistence/study acknowledgement, invalid input, backend failure without replay and caller cancellation
+through HTTP without a late alarm. Use an injected HTTP client, never Gemini or microphone recording.
+assembleDebug, Android lint (0 errors, 16 non-blocking warnings), 50 JVM tests and all 36 ordinary API 37
+tests pass (one opt-in reboot probe intentionally skipped). Ruff and 381 backend tests pass (117 PostgreSQL).
+ADR-036, architecture, repository map and docs/sdk-reference/android-appfunctions.md updated.
+External assistant tool selection is not implied by OS discovery; study UI recovery remains A-14.
 
 ### A-12 — Late Live callbacks after shutdown · todo
 Discovered during A-06 lifecycle review. `GeminiLiveAudioClient.stopFullDuplexStream()` queues WebSocket.close,
@@ -857,3 +875,4 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 | 2026-11-06 | Codex | A-09 | Replaced raw Live call handling with shared typed server results, strict confirmation validation and generation-checked device effects. Preserve a replacement reminder before confirmed reschedule unlock; standalone sync, cancellation, malformed/wrong-task/failed results never unlock. Validated study sessions show their question. Added bounded reconnects without PCM/command replay, visible errors and manual retry in lock/overlay, injectable audio and local WebSocket tests. assembleDebug, Android lint, 41 JVM and 27 ordinary API 37 tests pass (reboot probe intentionally skipped); Ruff and 381 backend tests pass (117 PostgreSQL). No Gemini calls/audio capture. ADR-034 and architecture updated; detailed shutdown races remain A-12, queued/stale intents A-13. |
 | 2026-11-06 | Codex | A-10 | Added retained study sprint state, direct answer/finish requests with latest session IDs, editable system dictation, original countdown deadlines and strict completed-report validation. Preserve drafts and pending work across errors/recreation, show the report before confirmed lock release, and never unlock on timer expiry. Added 8 controller tests, malformed HTTP report cases and 4 API 37 UI tests with local HTTP/recognizer interception. assembleDebug, lint, 50 JVM and 31 ordinary device tests pass after the separately tracked A-15 setup test-cache repair (reboot probe intentionally skipped); Ruff and 381 backend tests pass (117 PostgreSQL). Layouts visually checked; no Gemini, recognizer service or microphone calls. ADR-035 documented; authoritative lost-response/fresh-entry recovery recorded as A-14. |
 | 2026-11-06 | Codex | A-15 | Fixed setup test navigation after repeated full-suite-only assistant/battery failures: clear UiAutomation node cache before text queries and await the setup title before scrolling. Removed temporary tree diagnostics; no production changes, retries or weakened assertions. Full API 37 suite passes all 31 ordinary tests with backendSmoke/networkFailureSmoke enabled (one intentional reboot-probe skip); final assembleDebug, lint and 50 JVM tests pass. Ruff and all 381 backend tests pass. |
+| 2026-11-06 | Codex | A-11 | Migrated AppFunctions to verified rc01 runtime/compiler with KSP 2.3.13, generated platform service/inventory/v2 XML and protected manifest registration. Removed obsolete alpha01 service dependency/context API, added KDoc parameters and input validation, and preserved 45-minute defaults with nullable arguments. OS discovery lists all four functions; real platform executions with injected HTTP verify forwarding, confirmed alarms/study acknowledgement, rejection, failures and cancellation. assembleDebug, lint, 50 JVM and 36 ordinary API 37 tests pass (one intentional reboot-probe skip); Ruff and 381 backend tests pass (117 PostgreSQL). No Gemini/audio capture. ADR-036, architecture, map and verified AppFunctions SDK reference documented; external assistant selection and study UI recovery are not claimed. |

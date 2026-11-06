@@ -108,7 +108,7 @@ Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass onc
 - `android-app/.../config/AppConfig.kt` — variant-specific backend URLs and device token from BuildConfig
 - `android-app/.../net/BackendOrchestratorRestClient.kt` — backend HTTP bridge
 - `android-app/.../voice/` — assistant services, session and Assist entry point; `voice/ui/` contains the overlay
-- `android-app/.../mcp/ProactiveMcpAppFunctionService.kt` — annotated AppFunctions provider; registration remains A-11
+- `android-app/.../mcp/BaseProactiveMcpAppFunctionService.kt` — AppFunctions entry point; KSP generates the protected service/inventory (see `docs/sdk-reference/android-appfunctions.md`)
 - `android-app/.../escalation/` — separate alarm scheduler, receiver, FGS and `FullScreenLockActivity`; lock UI in `escalation/ui/`
 - `docs/` — `BACKLOG.md` (work queue), `ARCHITECTURE.md`, `DECISIONS.md`, `sdk-reference/`
 - `.agents/skills/` — on-demand skills: `gemini-interactions-api`, `android17-escalation-mcp`, `token-budget-audit`

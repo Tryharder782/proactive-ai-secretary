@@ -1,0 +1,141 @@
+package ai.lifemanager.escalator.mcp
+
+import ai.lifemanager.escalator.net.AndroidVoiceTurnClient
+import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.userMessage
+import androidx.annotation.RequiresApi
+import androidx.appfunctions.AppFunctionDeclaration
+import androidx.appfunctions.AppFunctionService
+import androidx.appfunctions.AppFunctionServiceEntryPoint
+import androidx.appfunctions.AppFunctionInvalidArgumentException
+import java.time.OffsetDateTime
+import java.util.UUID
+
+// =============================================================================
+// 3. PATH B: ANDROID 17 NATIVE MCP & APPFUNCTIONS INTEGRATION
+//    Exposes on-device MCP tools to the Android 17 OS System Agent
+// =============================================================================
+
+@RequiresApi(36)
+@AppFunctionServiceEntryPoint(
+    serviceName = "ProactiveMcpAppFunctionService",
+    appFunctionXmlFileName = "proactive_app_functions"
+)
+abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
+
+    private val backendRestClient get() = AppFunctionClientProvider.createClient()
+
+    /**
+     * Schedules a smart task or exam sprint with Pareto 20/80 filtering and Escalation Engine.
+     * @param title Concise task title.
+     * @param category One of study_exam, study_routine, life or project.
+     * @param scheduledAtIso ISO-8601 scheduled time including a UTC offset.
+     * @param durationMin Planned minutes, 5-240; omit or pass null for 45 minutes.
+     * @return Russian backend confirmation or failure message, including local alarm warnings.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun schedule_smart_task(
+        title: String,
+        category: String,
+        scheduledAtIso: String,
+        durationMin: Int? = null
+    ): String {
+        nonblank(title, "Название задачи")
+        if (category !in setOf("study_exam", "study_routine", "life", "project")) invalid("Неизвестная категория задачи.")
+        timestamp(scheduledAtIso)
+        val minutes = durationMin ?: 45
+        if (minutes !in 5..240) invalid("Длительность должна быть от 5 до 240 минут.")
+        val voicePrompt = "Поставь задачу '$title' (категория $category) на $scheduledAtIso длительностью $minutes мин."
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = voicePrompt,
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Reschedules an active task via freeform excuse, raising escalation level and locking in a fallback action.
+     * @param freeformVoiceExcuse User request identifying the task and explaining the requested change.
+     * @return Russian backend confirmation or failure message; an error does not confirm a reschedule.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun reschedule_freeform(
+        freeformVoiceExcuse: String
+    ): String {
+        nonblank(freeformVoiceExcuse, "Причина переноса")
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = freeformVoiceExcuse,
+            triggerSource = TriggerSource.ALARM_NEGOTIATION
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Delegates routine homework to the background AI worker so the user only spends 5 minutes reviewing.
+     * @param subject School subject.
+     * @param assignmentDetails Assignment requirements and source information.
+     * @param readyByIso Draft deadline in ISO-8601 format including a UTC offset.
+     * @return Russian backend confirmation or failure message; a confirmed draft request is not a finished draft.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun delegate_homework(
+        subject: String,
+        assignmentDetails: String,
+        readyByIso: String
+    ): String {
+        nonblank(subject, "Предмет")
+        nonblank(assignmentDetails, "Условие задания")
+        timestamp(readyByIso)
+        val voicePrompt = "Сделай в фоне домашку по предмету '$subject': $assignmentDetails. К $readyByIso должен быть черновик."
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = voicePrompt,
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Spawns an isolated zero-context study subagent for live exam preparation.
+     * @param taskId UUID of an existing study_exam task.
+     * @param topic Exam preparation topic.
+     * @param timeLimitMin Sprint minutes, 10-90; omit or pass null for 45 minutes.
+     * @return Russian backend confirmation or failure message; recovery of the study UI is a separate workflow.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun start_exam_prep(
+        taskId: String,
+        topic: String,
+        timeLimitMin: Int? = null
+    ): String {
+        try { UUID.fromString(taskId) } catch (_: IllegalArgumentException) { invalid("Некорректный идентификатор задачи.") }
+        nonblank(topic, "Тема подготовки")
+        val minutes = timeLimitMin ?: 45
+        if (minutes !in 10..90) invalid("Учебный спринт должен длиться от 10 до 90 минут.")
+        val voicePrompt = "Запускай спринт подготовки к экзамену по теме '$topic' (task_id=$taskId) на $minutes минут."
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = voicePrompt,
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    private fun nonblank(value: String, field: String) {
+        if (value.isBlank()) invalid("$field: значение не должно быть пустым.")
+    }
+
+    private fun timestamp(value: String) {
+        try { OffsetDateTime.parse(value) } catch (_: java.time.DateTimeException) {
+            invalid("Укажите дату и время ISO-8601 с часовым поясом.")
+        }
+    }
+
+    private fun invalid(message: String): Nothing = throw AppFunctionInvalidArgumentException(message)
+}

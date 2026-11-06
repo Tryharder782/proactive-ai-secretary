@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AppFunctionAppMetadata xmlns:app="http://schemas.android.com/apk/res-auto"
+    app:displayDescription="@string/app_functions_description"
+    app:instructions="Schedule tasks, negotiate reschedules with a fallback action, delegate routine homework, or start an isolated exam preparation sprint. Use only the confirmed backend result; an error does not confirm a change." />

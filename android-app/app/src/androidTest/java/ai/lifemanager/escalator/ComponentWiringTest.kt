@@ -48,8 +48,11 @@ class ComponentWiringTest {
         info.activities.orEmpty().forEach { assertTrue(it.name, Activity::class.java.isAssignableFrom(loader.loadClass(it.name))) }
         info.services.orEmpty().forEach { assertTrue(it.name, Service::class.java.isAssignableFrom(loader.loadClass(it.name))) }
         info.receivers.orEmpty().forEach { assertTrue(it.name, BroadcastReceiver::class.java.isAssignableFrom(loader.loadClass(it.name))) }
-        assertFalse(info.services.orEmpty().any { it.name == ProactiveMcpAppFunctionService::class.java.name })
-        assertFalse(Service::class.java.isAssignableFrom(ProactiveMcpAppFunctionService::class.java))
+        val appFunctions = info.services.orEmpty().single { it.name == ProactiveMcpAppFunctionService::class.java.name }
+        assertTrue(appFunctions.exported)
+        assertTrue(appFunctions.enabled)
+        assertEquals("android.permission.BIND_APP_FUNCTION_SERVICE", appFunctions.permission)
+        assertTrue(Service::class.java.isAssignableFrom(ProactiveMcpAppFunctionService::class.java))
         assertFalse(info.services.orEmpty().any { it.name == "androidx.appfunctions.service.ExtensionAppFunctionService" })
     }
 

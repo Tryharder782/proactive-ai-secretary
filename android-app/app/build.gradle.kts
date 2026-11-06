@@ -12,6 +12,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
 }
 
 val deviceProperties = Properties().apply {
@@ -149,7 +150,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.serialization.json)
     implementation(libs.appfunctions)
-    implementation(libs.appfunctions.service)
+    ksp(libs.appfunctions.compiler)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.junit)
     testImplementation(libs.junit)

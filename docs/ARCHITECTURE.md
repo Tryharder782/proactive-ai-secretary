@@ -342,10 +342,17 @@ Dedicated handling of provider `tool_call_cancellation` notifications remains B-
 - **Path A — power button:** app must hold the Assistant role. `ProactiveVoiceInteractionService` →
   `ProactiveVoiceSessionService` → `ProactivePowerButtonSession` (Compose overlay) streaming PCM 16 kHz up /
   24 kHz down over `/ws/v1/live-voice` with a device bearer header.
-- **Path B — Android 17 system agent:** `@AppFunction` tools `schedule_smart_task`, `reschedule_freeform`,
+- **Path B — Android 17 system agent:** `@AppFunctionDeclaration` tools `schedule_smart_task`, `reschedule_freeform`,
   `delegate_homework`, `start_exam_prep` — each forwards a synthesized phrase to `voice-turn`.
-  The provider is a plain class in mcp/. Registration/discovery is pending A-11; A-02 removes the
-  alpha01 sidecar Service entry because its superclass is absent on the API 37 test image.
+  AppFunctions rc01 + KSP generate ProactiveMcpAppFunctionService and its inventory/XML from the abstract
+  BaseProactiveMcpAppFunctionService entry point. The exported service is protected by BIND_APP_FUNCTION_SERVICE,
+  enabled from API 36, and registered with schema/v2 metadata properties. The old alpha01 service dependency
+  and missing-superclass sidecar registration are removed. All four functions are indexed and callable on API 37;
+  incoming parameters are validated before the existing AndroidVoiceTurnClient forwards a phrase to voice-turn.
+  Omitted minute parameters use nullable values and an explicit 45-minute default. Shared typed REST handling
+  preserves confirmed alarm effects and propagates caller cancellation to HTTP. Test calls use injected local HTTP
+  responses; registration alone does not guarantee tool selection by an external assistant. See
+  `sdk-reference/android-appfunctions.md` for the verified API/manifest patterns. Study UI recovery remains A-14.
 - **Escalation:** `EscalationAlarmScheduler`/`AlarmCoordinator` (DataStore + private WAV, generation-fenced exact alarms)
   → `EscalationAlarmReceiver` (bounded wakelock/async work) → `EscalationNotifications` (system full-screen/content intent)
   + optional `EscalationForegroundService` (bounded TTS playback) → visible `FullScreenLockActivity`.

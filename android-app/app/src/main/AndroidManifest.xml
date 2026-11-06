@@ -102,11 +102,26 @@
         <!-- 2. PATH B: ANDROID 17 NATIVE MCP & APPFUNCTIONS SERVICE         -->
         <!--    Exposes local tools (`schedule_smart_task`, etc.) to OS      -->
         <!-- =============================================================== -->
-        <!-- The plain provider is not a Service. The alpha01 sidecar service cannot load on our API 37 image. -->
-        <!-- Register the current platform implementation with generated inventory/invokers in A-11. -->
+        <!-- KSP generates the concrete platform service and v2 metadata from the annotated entry point. -->
         <service
-            android:name="androidx.appfunctions.service.ExtensionAppFunctionService"
-            tools:node="remove" />
+            android:name=".mcp.ProactiveMcpAppFunctionService"
+            android:enabled="@bool/app_functions_supported"
+            android:exported="true"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE"
+            tools:targetApi="36">
+            <property
+                android:name="android.app.appfunctions.schema"
+                android:value="app_functions_schema.xsd" />
+            <property
+                android:name="android.app.appfunctions.v2"
+                android:value="proactive_app_functions.xml" />
+            <intent-filter>
+                <action android:name="android.app.appfunctions.AppFunctionService" />
+            </intent-filter>
+        </service>
+        <property
+            android:name="android.app.appfunctions.app_metadata"
+            android:resource="@xml/app_function_metadata" />
 
         <!-- =============================================================== -->
         <!-- 3. ESCALATION ENGINE ("ПИНОК ПОД ЗАД")                          -->

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="app_functions_supported">false</bool>
+    <string name="app_functions_description">Задачи, переносы, домашние задания и подготовка к экзаменам.</string>
+</resources>
