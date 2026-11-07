@@ -9,7 +9,7 @@ from app.prompts import (
     NIGHTLY_ARCHIVIST_SYSTEM_PROMPT,
 )
 from app.runtime import AppState
-from app.schemas.persona import UserPersonaState
+from app.schemas.persona import UserPersonaState, resolve_timezone
 from app.services.llm import create_interaction
 
 # =============================================================================
@@ -41,14 +41,27 @@ async def run_nightly_archivist_consolidation(
     Reads unconsolidated `episodic_logs` + task stats for the preceding local 03:00-to-03:00 window,
     updates Layer 1 `user_persona_state`, and marks logs as consolidated.
     """
-    zone = ZoneInfo(state.settings.archivist_timezone)
-    day = run_date or latest_run_date(datetime.now(timezone.utc), zone)
+    now = datetime.now(timezone.utc)
+    fallback_zone = resolve_timezone(state.settings.archivist_timezone)
     async with asyncio.timeout(state.settings.archivist_timeout_seconds):
-        return await _consolidate_day(user_id, state=state, run_date=day, zone=zone)
+        return await _consolidate_day(
+            user_id,
+            state=state,
+            run_date=run_date,
+            now=now,
+            fallback_zone=fallback_zone,
+        )
 
 
-async def _consolidate_day(user_id: UUID, *, state: AppState, run_date: date, zone: ZoneInfo) -> Dict[str, Any]:
-    start, cutoff = daily_window(run_date, zone)
+async def _consolidate_day(
+    user_id: UUID,
+    *,
+    state: AppState,
+    run_date: date | None,
+    now: datetime,
+    fallback_zone: ZoneInfo,
+) -> Dict[str, Any]:
+    initial_day = run_date or latest_run_date(now, fallback_zone)
     async with state.db_pool.acquire() as conn, conn.transaction():
         locked = await conn.fetchval(
             "SELECT pg_try_advisory_xact_lock(hashtextextended('nightly-archivist:' || $1::text, 0))",
@@ -57,12 +70,25 @@ async def _consolidate_day(user_id: UUID, *, state: AppState, run_date: date, zo
         if not locked:
             return {"status": "skipped_running"}
         if await conn.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM archivist_runs WHERE user_id=$1 AND run_date=$2)", user_id, run_date
+            "SELECT EXISTS(SELECT 1 FROM archivist_runs WHERE user_id=$1 AND run_date=$2)", user_id, initial_day
         ):
             return {"status": "skipped_already_processed"}
         persona_row = await conn.fetchval("SELECT persona_payload FROM user_persona_state WHERE user_id = $1", user_id)
         if persona_row is None:
             return {"status": "skipped_missing_user"}
+        current_persona = json.loads(persona_row) if isinstance(persona_row, str) else persona_row
+        persona_tz = (
+            current_persona.get("identity_summary", {}).get("timezone")
+            if isinstance(current_persona, dict) and isinstance(current_persona.get("identity_summary"), dict)
+            else None
+        )
+        zone = resolve_timezone(persona_tz, fallback_zone.key)
+        effective_day = run_date or latest_run_date(now, zone)
+        if effective_day != initial_day and await conn.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM archivist_runs WHERE user_id=$1 AND run_date=$2)", user_id, effective_day
+        ):
+            return {"status": "skipped_already_processed"}
+        start, cutoff = daily_window(effective_day, zone)
         logs_rows = await conn.fetch(
             """
             SELECT id, event_type, raw_transcript, system_action_taken, created_at
@@ -90,20 +116,20 @@ async def _consolidate_day(user_id: UUID, *, state: AppState, run_date: date, zo
             await conn.execute(
                 "INSERT INTO archivist_runs(user_id,run_date,result) VALUES($1,$2,$3::jsonb)",
                 user_id,
-                run_date,
+                effective_day,
                 json.dumps(result),
             )
             return result
 
         daily_digest = {
-            "current_persona": json.loads(persona_row) if isinstance(persona_row, str) else persona_row,
+            "current_persona": current_persona,
             "tasks_last_24h": [dict(r) for r in task_stats],
             "episodic_events": [
                 {
                     "type": r["event_type"],
                     "transcript": r["raw_transcript"],
                     "action": r["system_action_taken"],
-                    "at": r["created_at"].isoformat(),
+                    "at": r["created_at"].astimezone(zone).isoformat(),
                 }
                 for r in logs_rows
             ],
@@ -152,7 +178,7 @@ async def _consolidate_day(user_id: UUID, *, state: AppState, run_date: date, zo
         await conn.execute(
             "INSERT INTO archivist_runs(user_id,run_date,result) VALUES($1,$2,$3::jsonb)",
             user_id,
-            run_date,
+            effective_day,
             json.dumps(result),
         )
         return result

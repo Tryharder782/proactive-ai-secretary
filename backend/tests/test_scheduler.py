@@ -33,9 +33,15 @@ def test_daily_windows_follow_calendar_across_dst(day: date, hours: int) -> None
     assert start.astimezone(zone).hour == end.astimezone(zone).hour == 3
 
 
-async def test_before_three_am_does_not_scan_users_or_call_model(state: AppState) -> None:
+async def test_before_three_am_does_not_scan_users_or_call_model(
+    state: AppState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = state.db_pool.acquire.return_value.__aenter__.return_value
+    conn.fetch.return_value = [{"user_id": USER_ID, "timezone": "Asia/Tokyo"}]
+    worker = AsyncMock()
+    monkeypatch.setattr(scheduler, "run_nightly_archivist_consolidation", worker)
     await scheduler.run_archivist_cycle(state, now=DUE - timedelta(seconds=1))
-    state.db_pool.acquire.assert_not_called()
+    worker.assert_not_called()
 
 
 async def test_cycle_scans_database_users_and_passes_local_run_date(

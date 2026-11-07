@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
-from app.schemas.persona import UserPersonaState
+from app.schemas.persona import UserPersonaState, resolve_timezone
 from app.schemas.tools import (
     CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
@@ -339,7 +339,11 @@ class MemoryRepository:
                 """
                 SELECT
                     p.persona_payload,
-                    get_active_tasks_slice(p.user_id, NOW()) AS active_slice
+                    get_active_tasks_slice(
+                        p.user_id,
+                        NOW(),
+                        COALESCE(NULLIF(BTRIM(p.persona_payload#>>'{identity_summary,timezone}'), ''), 'Asia/Tokyo')
+                    ) AS active_slice
                 FROM user_persona_state p
                 WHERE p.user_id = $1
                 """,
@@ -365,6 +369,16 @@ class MemoryRepository:
                 if isinstance(row["persona_payload"], str)
                 else row["persona_payload"]
             )
+            if isinstance(persona_dict, dict) and isinstance(persona_dict.get("identity_summary"), dict):
+                raw_tz = persona_dict["identity_summary"].get("timezone")
+                if raw_tz is not None:
+                    persona_dict = {
+                        **persona_dict,
+                        "identity_summary": {
+                            **persona_dict["identity_summary"],
+                            "timezone": resolve_timezone(str(raw_tz)).key,
+                        },
+                    }
             active_slice_str = (
                 row["active_slice"]
                 if isinstance(row["active_slice"], str)

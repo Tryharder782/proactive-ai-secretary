@@ -3,10 +3,10 @@
 import asyncio
 import logging
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
 
-from app.runtime import AppState
 from app.db.repository import MemoryRepository
+from app.runtime import AppState
+from app.schemas.persona import resolve_timezone
 from app.workers.archivist import run_nightly_archivist_consolidation
 
 logger = logging.getLogger("proactive_ai_backend")
@@ -26,24 +26,41 @@ async def cleanup_expired_sessions(state: AppState) -> None:
 
 async def run_archivist_cycle(state: AppState, *, now: datetime | None = None) -> None:
     now = now or datetime.now(timezone.utc)
-    zone = ZoneInfo(state.settings.archivist_timezone)
-    local = now.astimezone(zone)
-    if local.hour < 3:
-        return
-    run_date = local.date()
+    default_tz = state.settings.archivist_timezone
+    default_zone = resolve_timezone(default_tz)
+    default_local = now.astimezone(default_zone)
+    default_run_date = default_local.date()
     async with asyncio.timeout(state.settings.archivist_timeout_seconds):
         async with state.db_pool.acquire() as conn:
             users = await conn.fetch(
                 """
-                SELECT p.user_id FROM user_persona_state p
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM archivist_runs r WHERE r.user_id=p.user_id AND r.run_date=$1
-                ) ORDER BY p.user_id
+                SELECT
+                    p.user_id,
+                    COALESCE(NULLIF(BTRIM(p.persona_payload#>>'{identity_summary,timezone}'), ''), $3) AS timezone,
+                    due.run_date
+                FROM user_persona_state p
+                CROSS JOIN LATERAL (
+                    SELECT user_archivist_due_date($2, p.persona_payload#>>'{identity_summary,timezone}', $3) AS run_date
+                ) AS due
+                WHERE due.run_date IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM archivist_runs r
+                      WHERE r.user_id = p.user_id AND r.run_date = COALESCE(due.run_date, $1)
+                  )
+                ORDER BY p.user_id
                 """,
-                run_date,
+                default_run_date,
+                now,
+                default_tz,
             )
-    for user in users:
+    for user in users or ():
         user_id = user["user_id"]
+        user_tz = user.get("timezone") if hasattr(user, "get") else None
+        user_zone = resolve_timezone(user_tz, default_tz)
+        user_local = now.astimezone(user_zone)
+        if user_local.hour < 3:
+            continue
+        run_date = (user.get("run_date") if hasattr(user, "get") else None) or user_local.date()
         try:
             async with asyncio.timeout(state.settings.archivist_timeout_seconds):
                 result = await run_nightly_archivist_consolidation(user_id, state=state, run_date=run_date)

@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -59,7 +59,7 @@ async def handle_orchestrator_voice_turn(
         raise HTTPException(403, "Сессия недоступна или истекла. Начните новый запрос.")
     persona, active_slice_json = await repo.get_persona_and_active_slice(user_id)
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(persona.timezone_info).isoformat()
     system_prompt = build_orchestrator_system_prompt(persona.to_compact_prompt_block())
     turn_input = build_orchestrator_turn_input(
         current_time_iso=now_iso,

@@ -9,8 +9,25 @@ Models:
 """
 
 from typing import List
+from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+DEFAULT_USER_TIMEZONE = "Asia/Tokyo"
+
+
+def resolve_timezone(tz_name: str | None, fallback: str = DEFAULT_USER_TIMEZONE) -> ZoneInfo:
+    """Resolve an IANA timezone name with safe fallback to `fallback` and `Asia/Tokyo`."""
+    for candidate in (tz_name, fallback, DEFAULT_USER_TIMEZONE):
+        cleaned = (candidate or "").strip()
+        if not cleaned or ".." in cleaned:
+            continue
+        try:
+            return ZoneInfo(cleaned)
+        except Exception:
+            continue
+    return ZoneInfo(DEFAULT_USER_TIMEZONE)
+
 
 # =============================================================================
 # 1. LAYER 1: USER PERSONA STATE (JSONB Schema & Token-Compact Serializer)
@@ -41,6 +58,22 @@ class IdentitySummary(BaseModel):
         default="High-tempo Socratic blitz questions, Pareto 20/80 focus, active recall via error analysis",
         description=" compact study profile injected into isolated gemini-4-argon subagents (~50-100 tokens)."
     )
+    timezone: str = Field(
+        default=DEFAULT_USER_TIMEZONE,
+        description="IANA timezone of the user for local schedule slices and 03:00 archivist consolidation.",
+    )
+
+    @field_validator("timezone")
+    @classmethod
+    def _validate_timezone(cls, value: str) -> str:
+        cleaned = value.strip()
+        try:
+            if not cleaned or ".." in cleaned:
+                raise ValueError
+            ZoneInfo(cleaned)
+        except Exception as exc:
+            raise ValueError(f"timezone must be a valid IANA timezone: {value!r}") from exc
+        return cleaned
 
 
 class PriorityMatrix(BaseModel):
@@ -98,6 +131,11 @@ class UserPersonaState(BaseModel):
         """Serializes the persona into a deterministic, minified JSON string for Implicit Prefix Caching."""
         return self.model_dump_json(indent=None)
 
+    @property
+    def timezone_info(self) -> ZoneInfo:
+        """Returns the validated `ZoneInfo` for this user's configured IANA timezone."""
+        return resolve_timezone(self.identity_summary.timezone)
+
     def extract_subagent_tutor_slice(self) -> str:
         """
         Extracts ONLY the ~80-100 token slice needed by an isolated `gemini-4-argon` Study Subagent
@@ -108,5 +146,3 @@ class UserPersonaState(BaseModel):
             f"LEARNING_MODE: {self.identity_summary.study_style} | "
             f"STRICTNESS: {self.current_resistance_level}/5"
         )
-
-

@@ -57,12 +57,12 @@
 | A-10 | Study sprint UI (answer tutor, finish sprint) | done | A-05 |
 | A-11 | AppFunctions aligned with the real `androidx.appfunctions` + KSP | done | A-03 |
 | A-12 | Fence late Live callbacks after connection shutdown | done | A-09 |
-| A-13 | Handle queued and stale full-screen alarm intents | todo | A-08, A-09 |
-| A-14 | Recover study sessions after lost responses or fresh activity entry | todo | A-10 |
+| A-13 | Handle queued and stale full-screen alarm intents | done | A-08, A-09 |
+| A-14 | Recover study sessions after lost responses or fresh activity entry | done | A-10 |
 | A-15 | Refresh setup test accessibility state before scrolling | done | A-07 |
 | **Phase 5 — product gaps (need owner decisions first)** ||||
 | P-01 | Identity & auth design | owner | — |
-| P-02 | Timezone model | todo | — |
+| P-02 | Timezone model | done | — |
 | P-03 | Study materials ingestion | todo | B-09 |
 | P-04 | "Today" task screen in the app | todo | A-05 |
 | P-05 | Review homework drafts on the phone | todo | B-14, A-05 |
@@ -865,7 +865,18 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 ## Phase 5 — product gaps
 
 - **P-01 Identity & auth (owner):** single user forever, or multi-user? Google Sign-In? Determines B-12.
-- **P-02 Timezones:** store user tz in persona/settings; render task slice in local time; archivist at local 03:00.
+
+### P-02 — Timezone model · done
+- **Depends on:** —
+- **Scope:**
+  - Store user IANA timezone in Layer 1 (`IdentitySummary.timezone`, default `"Asia/Tokyo"`) with `ZoneInfo` validation and migration `008_user_timezones.sql` backfilling existing rows.
+  - Render `<ACTIVE_TASKS_36H>` (`get_active_tasks_slice(p_user_id, p_now, p_tz)` via `format_local_iso_minute`) and Orchestrator `<RUNTIME_STATE now="...">` (REST + Live) in the user's local timezone while keeping the 2-argument `get_active_tasks_slice(p_user_id, p_now)` overload backward-compatible.
+  - Evaluate Nightly Archivist 03:00 due dates (`user_archivist_due_date` in `run_archivist_cycle`) and local 03:00-to-03:00 consolidation windows (`run_nightly_archivist_consolidation`) in each user's configured timezone with fallback to `ARCHIVIST_TIMEZONE`.
+- **Acceptance:**
+  - `IdentitySummary.timezone` validates IANA zones and preserves byte-deterministic `UserPersonaState.to_compact_prompt_block()`.
+  - `MemoryRepository.get_persona_and_active_slice` and `build_orchestrator_turn_input` format task `at` and runtime `now` in the user's local timezone across DST and non-hour offsets.
+  - Multi-timezone users are consolidated only after local 03:00 in their own timezone.
+
 - **P-03 Study materials:** upload endpoint + Android share target; size limits vs caching; `subject_tag` matching (currently fuzzy `ILIKE`).
 - **P-04 Today screen:** list of active tasks, snooze history, current escalation.
 - **P-05 Homework review:** open drafted artifact on the phone, mark reviewed.
@@ -877,6 +888,7 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-07 | Antigravity | P-02 | Added `IdentitySummary.timezone` (IANA-validated, default `Asia/Tokyo`) and migration `008_user_timezones.sql` (`format_local_iso_minute`, 3-arg `get_active_tasks_slice`, `user_archivist_due_date`). Rendered `<ACTIVE_TASKS_36H>` and REST/Live `<RUNTIME_STATE now="...">` in each user's local timezone and updated Nightly Archivist polling/consolidation to run at each user's local 03:00 with fallback to `ARCHIVIST_TIMEZONE`. Added 10 unit/PostgreSQL tests in `test_timezones.py`; Ruff and 409 backend tests (122 PostgreSQL) pass. |
 | 2026-11-06 | Antigravity | A-14 | Added migration `007_study_session_recovery.sql` and owner-scoped `GET /api/v1/subagent/study-session` (`/{task_id}`) recovery for active sessions (`opening_question`, `last_answer`, `deadline_epoch_ms`, `remaining_seconds`) and validated `StudyMasteryReport` completions with 0 prompt token impact. Restored Android `StudySprintScreen` after ambiguous failures, process/state loss, fresh entry, and assistant overlay handoff (`Открыть учебный спринт`) without unlocking on timer expiry. Added 18 backend, 4 JVM, and 2 API 37 tests; all 81 JVM, 44 ordinary API 37 tests, `assembleDebug`, `lintDebug`, Ruff and 399 backend tests (120 PostgreSQL) pass. |
 | 2026-11-06 | Antigravity | A-13 | Validated task/generation on lock entry and `onNewIntent`, added FIFO `LockInterventionQueue` with saved-state persistence, isolated per-generation playback/alarm cancellation, and fenced Live/REST task/generation ownership across queued tasks. Added 5 JVM and 3 API 37 tests; all 77 JVM, 41 ordinary API 37 tests, `assembleDebug`, `lintDebug`, Ruff and 381 backend tests pass. |
 | 2026-11-04 | Codex | B-11 | Added shared disposable DB fixtures and repository/transaction/concurrency coverage; CI now has a separate pgvector service-backed job. Workflow YAML validated locally. Ruff passed; pytest with PostgreSQL: 105 passed (14 integration). No API calls or hosted CI run. |

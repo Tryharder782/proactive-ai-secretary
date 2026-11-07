@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -173,7 +173,7 @@ async def live_voice_negotiation_ws(
         ctx = ToolContext(user_id, persona, repo, state)
         config = live_config(build_orchestrator_system_prompt(persona.to_compact_prompt_block()))
         dynamic_input = build_orchestrator_turn_input(
-            current_time_iso=datetime.now(timezone.utc).isoformat(),
+            current_time_iso=datetime.now(persona.timezone_info).isoformat(),
             active_tasks_slice_json=active_slice_json,
             user_voice_transcript="",
             trigger_source="power_button",

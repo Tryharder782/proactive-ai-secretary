@@ -257,10 +257,12 @@ Phone review UI remains P-05.
 
 ### 6.4 Nightly archivist (03:00)
 Reads unconsolidated `episodic_logs` + 24h task stats → Flash-Lite with JSON schema `UserPersonaState`
-→ update Layer 1 → mark logs consolidated. B-13 runs an app-owned asyncio scheduler; no pg_cron or
-external cron is required. `ARCHIVIST_TIMEZONE` defaults to `Asia/Tokyo` for all users until P-02.
-Each cycle scans database users without a completion receipt for the current local date, only after
-03:00. It runs immediately at startup (catching up today's due run) and waits 60 seconds between cycles.
+→ update Layer 1 → mark logs consolidated. B-13 and P-02 run an app-owned asyncio scheduler; no pg_cron or
+external cron is required. Each user's IANA timezone lives in `user_persona_state.persona_payload.identity_summary.timezone`
+(defaulting to `Asia/Tokyo`, with `ARCHIVIST_TIMEZONE` as fallback), and the same timezone is used to render
+`<ACTIVE_TASKS_36H>` (`get_active_tasks_slice(user_id, now, tz)`) and `<RUNTIME_STATE now="...">` in local time.
+Each cycle scans database users without a completion receipt for their own current local date (`user_archivist_due_date`),
+only after local 03:00 in that user's timezone. It runs immediately at startup (catching up today's due run) and waits 60 seconds between cycles.
 Downtime spanning whole days does not replay each missed day; old unconsolidated logs remain eligible.
 
 Migration `004` stores one `archivist_runs` receipt per user/local date. A nonblocking, transaction-scoped
