@@ -59,3 +59,9 @@ def test_bootstrap_script_configures_2gb_swap_and_sslip_domain() -> None:
     assert ".sslip.io" in text
     assert "RELEASE_BACKEND_BASE_URL=https://" in text
     assert "RELEASE_BACKEND_WS_URL=wss://" in text
+
+
+def test_pyproject_pins_verified_google_genai_sdk_version() -> None:
+    pyproject_text = (REPO_ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"google-genai==2.34.0"' in pyproject_text
+
