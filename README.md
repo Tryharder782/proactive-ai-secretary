@@ -235,6 +235,37 @@ API слушает только `127.0.0.1:8000` на хосте. Публичн
 `docker compose down -v` удаляет оба тома, включая готовые домашние работы.
 Сборка образа, healthcheck, непривилегированный пользователь и сохранность тома проверены локально.
 
+### Деплой в Google Cloud Free Tier (`e2-micro`, P-06)
+
+Для круглосуточной работы (24/7) без ежемесячной платы используется Always Free VM `e2-micro` в Google Cloud Compute Engine (`docker-compose.prod.yml` + `deploy/gcp/Caddyfile` + `deploy/gcp/bootstrap-e2-micro.sh`).
+
+1. **Создание бесплатной ВМ в Google Cloud Console (Compute Engine → VM instances):**
+   - **Регион (обязательно один из бесплатных регионов США):** `us-west1` (Oregon), `us-central1` (Iowa) или `us-east1` (South Carolina).
+   - **Machine type:** `e2-micro` (2 shared vCPU, 1 GB RAM).
+   - **Boot disk (важно!):** нажмите *Change*, выберите **Ubuntu 24.04 LTS**, тип диска **Standard persistent disk** (не *Balanced*, иначе за диск будет начисляться ~\$3/мес) и размер **30 GB**.
+   - **Firewall:** отметьте галочки **Allow HTTP traffic** (порт 80) и **Allow HTTPS traffic** (порт 443).
+2. **Подготовка ВМ (swap 2 ГБ + Docker + автоопределение бесплатного TLS-домена `.sslip.io`):**
+   ```bash
+   git clone <URL_ВАШЕГО_РЕПОЗИТОРИЯ> assistant-secretary
+   cd assistant-secretary
+   bash deploy/gcp/bootstrap-e2-micro.sh
+   ```
+   Скрипт создаст `/swapfile` на 2 ГБ (`vm.swappiness=10`), установит Docker + Compose plugin и выведет готовый бесплатный домен вида `PUBLIC_DOMAIN=34-xxx-xxx-xxx.sslip.io` (покупать домен не нужно — сервис `sslip.io` резолвит это имя на IP вашей ВМ, а Caddy автоматически получает на него настоящий сертификат Let's Encrypt / ZeroSSL).
+3. **Настройка `.env` и запуск:**
+   ```bash
+   cp .env.example .env
+   nano .env
+   # Заполните GEMINI_API_KEY, DEVICE_TOKENS, INTERNAL_API_TOKEN, POSTGRES_PASSWORD и PUBLIC_DOMAIN
+   sudo docker compose -f docker-compose.prod.yml up -d --build --wait
+   curl -fsSL "https://${PUBLIC_DOMAIN}/healthz"
+   ```
+   В `docker-compose.prod.yml` наружу открыты только порты `80` и `443` у `caddy` (`api` и `db` изолированы во внутренней сети Docker и ограничены по памяти под 1 ГБ RAM `e2-micro`: `shared_buffers=128MB`, `max_connections=25`). Caddy автоматически проксирует и REST (`/api/v1/*`), и полнодуплексный WebSocket (`/ws/v1/live-voice`) с `flush_interval -1`.
+4. **Привязка Android-приложения (`android-app/local.properties`):**
+   ```properties
+   RELEASE_BACKEND_BASE_URL=https://34-xxx-xxx-xxx.sslip.io
+   RELEASE_BACKEND_WS_URL=wss://34-xxx-xxx-xxx.sslip.io
+   ```
+
 ### Домашние работы и файлы (B-14)
 
 `delegate_homework_worker` принимает только активную задачу `study_routine`, принадлежащую вызывающему

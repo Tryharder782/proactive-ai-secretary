@@ -422,3 +422,12 @@
 - **Status:** Accepted
 - **Context:** `B-12` (`ADR-014`) replaced client-supplied `user_id` fields with server-resolved `DEVICE_TOKENS` (`token:uuid`) bearer authentication and `INTERNAL_API_TOKEN` for `/internal/*` endpoints, while leaving `P-01` open for the owner to decide whether the product would remain single-user with static device tokens or add multi-user OAuth / Google Sign-In.
 - **Decision:** The owner confirmed Option A: the static per-device bearer token scheme (`DEVICE_TOKENS` in backend `.env` and `BuildConfig.DEVICE_API_TOKEN` in `android-app/local.properties`, plus `INTERNAL_API_TOKEN` for internal routes) is the final identity and authentication model. No OAuth flow, user registration, or in-app token editor is needed.
+
+---
+
+## ADR-045 — Google Cloud Free Tier (`e2-micro`) deployment with Caddy auto-TLS and 2 GiB swap (P-06)
+- **Date:** 2026-11-07
+- **Status:** Accepted
+- **Context:** The backend requires a 24/7 process in a non-geo-blocked region for Google Gemini API calls, in-process background schedulers (Nightly Archivist at local 03:00, homework recovery, artifact cleanup), PostgreSQL 16 with `pgvector`, a persistent volume for homework artifacts, and public HTTPS/WSS TLS termination for the Android 17 release APK.
+- **Decision:** Target a Google Cloud Always Free `e2-micro` VM (1 GiB RAM, 30 GB Standard Persistent Disk in `us-west1`, `us-central1`, or `us-east1`). `deploy/gcp/bootstrap-e2-micro.sh` provisions an idempotent 2 GiB `/swapfile` (`vm.swappiness=10`), installs Docker Engine and Compose, and derives a zero-cost `<EXTERNAL-IP-WITH-DASHES>.sslip.io` domain. `docker-compose.prod.yml` keeps `db` and `api` on the internal Docker bridge network with explicit memory caps (`384m` each) and PostgreSQL 16 memory tuning (`shared_buffers=128MB`, `max_connections=25`), while `caddy:2-alpine` (`deploy/gcp/Caddyfile`) terminates ports 80 and 443 with automatic Let's Encrypt / ZeroSSL certificates and proxies REST and `/ws/v1/live-voice` WebSockets (`flush_interval -1`).
+- **Verification:** Validated with `docker compose -f docker-compose.prod.yml config`, `caddy:2-alpine caddy validate`, `bash -n`, and `backend/tests/test_deployment_config.py`.

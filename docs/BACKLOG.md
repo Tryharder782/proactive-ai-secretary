@@ -66,7 +66,7 @@
 | P-03 | Study materials ingestion | done | B-09 |
 | P-04 | "Today" task screen in the app | done | A-05 |
 | P-05 | Review homework drafts on the phone | done | B-14, A-05 |
-| P-06 | Backend deployment target (public HTTPS/WSS) | owner | B-15 |
+| P-06 | Backend deployment target (public HTTPS/WSS) | done | B-15 |
 
 ---
 
@@ -908,7 +908,14 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
   - Ready homework drafts can be opened and read directly on the phone inside `TodayTasksScreen`.
   - Marking a draft reviewed transitions the task to `completed`, logs `homework_reviewed`, and removes it from the active Today list while preserving the stored artifact file.
 
-- **P-06 Deployment (owner):** where the backend runs (VPS / Cloud Run / home server + tunnel); TLS for WSS.
+### P-06 — Backend deployment target (public HTTPS/WSS) · done
+- **Depends on:** B-15
+- **Decision & Scope (owner, 2026-11-07):**
+  - Target **Google Cloud Free Tier (`e2-micro` VM in `us-west1` / `us-central1` / `us-east1` with 30 GB Standard Persistent Disk)** running 24/7 via Docker Compose (`ADR-045`).
+  - Added `docker-compose.prod.yml` (internal-only `db` and `api` with `e2-micro` memory bounds and PostgreSQL 16 tuning, plus `caddy:2-alpine` terminating ports 80/443), `deploy/gcp/Caddyfile` (automatic Let's Encrypt/ZeroSSL HTTPS & unbuffered WSS `/ws/v1/live-voice` over free `<IP>.sslip.io`, DuckDNS, or custom domains), and `deploy/gcp/bootstrap-e2-micro.sh` (idempotent 2 GiB `/swapfile`, Docker installation, and external IP `.sslip.io` detection).
+- **Acceptance:**
+  - `docker compose -f docker-compose.prod.yml config` and `caddy validate` pass with zero warnings; `db` and `api` do not bind public host ports.
+  - `backend/tests/test_deployment_config.py` verifies compose memory/port invariants, Caddy TLS/WebSocket proxy config, and LF-normalized bootstrap script.
 
 ---
 
@@ -916,6 +923,7 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-07 | Owner / Antigravity | P-06 | Owner selected Google Cloud Free Tier (`e2-micro` VM). Added `docker-compose.prod.yml` (`db` + `api` tuned for 1 GiB RAM + `caddy:2-alpine` TLS/WSS proxy), `deploy/gcp/Caddyfile` (validated with `caddy:2-alpine`), `deploy/gcp/bootstrap-e2-micro.sh` (2 GiB swap + Docker + free `.sslip.io` domain detection), and `test_deployment_config.py` (`ADR-045`). All 58 backlog tickets are now `done`. |
 | 2026-11-07 | Owner / Antigravity | P-01 | Owner confirmed Option A: keep the static per-device bearer token authentication scheme from `B-12` (`DEVICE_TOKENS` in `.env` and `BuildConfig.DEVICE_API_TOKEN` on Android, plus `INTERNAL_API_TOKEN` for `/internal/*`) as the final identity and auth architecture; no OAuth/login UI required (`ADR-044`). |
 | 2026-11-07 | Antigravity | P-05 | Added `POST /api/v1/tasks/{task_id}/artifact/review` (`MemoryRepository.review_homework_artifact`) marking ready homework tasks `completed` and logging `homework_reviewed`. Added `fetchHomeworkArtifact`, `markHomeworkReviewed`, and in-app draft reader/review controls in `TodayTasksScreen` and `MainActivity`. Added backend unit/PostgreSQL tests and Android JVM contract tests. |
 | 2026-11-07 | Antigravity | P-04 | Added owner-scoped `GET /api/v1/tasks/today` (`MemoryRepository.list_today_tasks`) returning local timestamps, resistance level, escalation level, `snooze_count`, and `excuse_history` with 0 prompt token impact. Added Android `TodayTasksScreen`, DTOs, and `fetchTodayTasks()` in `MainActivity`. Added backend unit/PostgreSQL tests (`test_today_tasks.py`) and Android JVM contract test. |

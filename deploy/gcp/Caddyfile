@@ -1,0 +1,25 @@
+# Caddy 2 reverse proxy for Google Cloud Free Tier (e2-micro) deployment (P-06).
+# Terminates public HTTPS (443) and WSS (/ws/v1/live-voice) with automatic Let's Encrypt
+# / ZeroSSL certificates. Works with a free <EXTERNAL-IP-WITH-DASHES>.sslip.io hostname,
+# DuckDNS (e.g. my-secretary.duckdns.org), or any custom domain set in PUBLIC_DOMAIN.
+
+{$PUBLIC_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	reverse_proxy api:8000 {
+		# Disable response buffering so full-duplex PCM WebSocket frames (/ws/v1/live-voice)
+		# and streaming responses are forwarded immediately.
+		flush_interval -1
+		health_uri /healthz
+		health_interval 30s
+		health_timeout 5s
+	}
+}

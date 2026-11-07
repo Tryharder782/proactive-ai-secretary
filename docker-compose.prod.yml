@@ -1,0 +1,93 @@
+# Production Docker Compose stack for Google Cloud Free Tier e2-micro (1 GiB RAM + 2 GiB swap).
+# Usage:
+#   docker compose -f docker-compose.prod.yml up -d --build --wait
+#
+# Security & memory invariants:
+# - Only Caddy binds public ports 80 and 443; PostgreSQL and FastAPI stay on the internal network.
+# - PostgreSQL 16 (pgvector) is tuned for e2-micro memory bounds (~128 MiB shared_buffers).
+# - Uvicorn runs with --proxy-headers behind Caddy for HTTPS and /ws/v1/live-voice (WSS).
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: proactive_ai_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-life_manager}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=128MB"
+      - "-c"
+      - "effective_cache_size=256MB"
+      - "-c"
+      - "work_mem=4MB"
+      - "-c"
+      - "maintenance_work_mem=32MB"
+      - "-c"
+      - "max_connections=25"
+    expose:
+      - "5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-life_manager}"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: ./backend
+    container_name: proactive_ai_api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-life_manager}
+      ARTIFACT_DIRECTORY: /app/artifacts
+    command:
+      - "uvicorn"
+      - "app.main:app"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8000"
+      - "--proxy-headers"
+      - "--forwarded-allow-ips=*"
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "8000"
+    volumes:
+      - artifacts:/app/artifacts
+    mem_limit: 384m
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: proactive_ai_caddy
+    restart: unless-stopped
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN in .env (e.g. 34-123-45-67.sslip.io or your domain)}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/gcp/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 128m
+
+volumes:
+  pgdata:
+  artifacts:
+  caddy_data:
+  caddy_config:
