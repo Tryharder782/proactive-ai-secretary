@@ -44,6 +44,23 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert task_study["security"] == [{"HTTPBearer": []}]
     recovery_schema = actual["components"]["schemas"].pop("StudySessionRecoveryResponse")
     assert set(recovery_schema["required"]) == {"task_id", "status"}
+    materials_route = actual["paths"].pop("/api/v1/study-materials")
+    assert materials_route["get"]["security"] == [{"HTTPBearer": []}]
+    assert materials_route["post"]["security"] == [{"HTTPBearer": []}]
+    upsert_schema = actual["components"]["schemas"].pop("StudyMaterialUpsertRequest")
+    assert set(upsert_schema["required"]) == {"subject_tag", "title", "content"}
+    material_schema = actual["components"]["schemas"].pop("StudyMaterialResponse")
+    assert set(material_schema["required"]) == {
+        "id",
+        "subject_tag",
+        "title",
+        "char_count",
+        "token_estimate",
+        "cache_eligible",
+        "created_at_iso",
+    }
+    list_schema = actual["components"]["schemas"].pop("StudyMaterialListResponse")
+    assert "items" in list_schema["properties"]
     assert actual == baseline
 
 

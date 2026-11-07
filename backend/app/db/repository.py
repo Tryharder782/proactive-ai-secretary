@@ -7,6 +7,11 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
+from app.api.contracts import (
+    IMPLICIT_CACHE_MIN_TOKENS,
+    canonicalize_study_material_content,
+    normalize_material_header,
+)
 from app.schemas.persona import UserPersonaState, resolve_timezone
 from app.schemas.tools import (
     CreateTaskArgs,
@@ -464,21 +469,118 @@ class MemoryRepository:
 
                 return dict(row)
 
+    async def upsert_study_material(
+        self,
+        user_id: UUID,
+        *,
+        subject_tag: str,
+        title: str,
+        content: str,
+    ) -> dict[str, Any]:
+        """Normalizes and upserts canonical study material for 95% Implicit Prefix Caching."""
+        normalized_tag = normalize_material_header(subject_tag, field_name="subject_tag", max_len=100)
+        normalized_title = normalize_material_header(title, field_name="title", max_len=255)
+        canonical_content = canonicalize_study_material_content(content)
+        token_estimate = max(1, (len(canonical_content) + 3) // 4)
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "INSERT INTO user_persona_state (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+                user_id,
+            )
+            row = await conn.fetchrow(
+                """
+                INSERT INTO study_materials_registry (
+                    user_id, subject_tag, title, canonical_prefix_content, token_estimate
+                )
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (user_id, LOWER(BTRIM(subject_tag)), LOWER(BTRIM(title)))
+                DO UPDATE SET
+                    subject_tag = EXCLUDED.subject_tag,
+                    title = EXCLUDED.title,
+                    canonical_prefix_content = EXCLUDED.canonical_prefix_content,
+                    token_estimate = EXCLUDED.token_estimate,
+                    created_at = NOW()
+                RETURNING
+                    id::text AS id,
+                    subject_tag,
+                    title,
+                    char_length(canonical_prefix_content) AS char_count,
+                    token_estimate,
+                    created_at
+                """,
+                user_id,
+                normalized_tag,
+                normalized_title,
+                canonical_content,
+                token_estimate,
+            )
+        return {
+            "id": row["id"],
+            "subject_tag": row["subject_tag"],
+            "title": row["title"],
+            "char_count": int(row["char_count"]),
+            "token_estimate": int(row["token_estimate"]),
+            "cache_eligible": int(row["token_estimate"]) >= IMPLICIT_CACHE_MIN_TOKENS,
+            "created_at_iso": row["created_at"].isoformat(),
+        }
+
+    async def list_study_materials(self, user_id: UUID) -> list[dict[str, Any]]:
+        """Lists stored study materials metadata for the authenticated user without full text payloads."""
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT
+                    id::text AS id,
+                    subject_tag,
+                    title,
+                    char_length(canonical_prefix_content) AS char_count,
+                    token_estimate,
+                    created_at
+                FROM study_materials_registry
+                WHERE user_id = $1
+                ORDER BY created_at DESC, id DESC
+                """,
+                user_id,
+            )
+        return [
+            {
+                "id": row["id"],
+                "subject_tag": row["subject_tag"],
+                "title": row["title"],
+                "char_count": int(row["char_count"]),
+                "token_estimate": int(row["token_estimate"]),
+                "cache_eligible": int(row["token_estimate"]) >= IMPLICIT_CACHE_MIN_TOKENS,
+                "created_at_iso": row["created_at"].isoformat(),
+            }
+            for row in rows
+        ]
+
     async def fetch_study_material_prefix(
         self, user_id: UUID, topic: str, *, connection: asyncpg.Connection | None = None
     ) -> str:
         """Fetches canonical lecture/ticket text for 95% Implicit Caching on gemini-4-argon."""
+        normalized_topic = " ".join(topic.split())
         async with (self.pool.acquire() if connection is None else nullcontext(connection)) as conn:
             content = await conn.fetchval(
                 """
                 SELECT canonical_prefix_content
                 FROM study_materials_registry
-                WHERE user_id = $1 AND ($2 ILIKE '%' || subject_tag || '%' OR subject_tag ILIKE '%' || $2 || '%')
-                ORDER BY created_at DESC
+                WHERE user_id = $1
+                  AND BTRIM($2) <> ''
+                  AND BTRIM(subject_tag) <> ''
+                  AND (
+                      LOWER(BTRIM(subject_tag)) = LOWER(BTRIM($2))
+                      OR position(LOWER(BTRIM(subject_tag)) in LOWER(BTRIM($2))) > 0
+                      OR position(LOWER(BTRIM($2)) in LOWER(BTRIM(subject_tag))) > 0
+                  )
+                ORDER BY
+                  (LOWER(BTRIM(subject_tag)) = LOWER(BTRIM($2))) DESC,
+                  char_length(BTRIM(subject_tag)) DESC,
+                  created_at DESC
                 LIMIT 1
                 """,
                 user_id,
-                topic,
+                normalized_topic,
             )
             if content:
                 return content

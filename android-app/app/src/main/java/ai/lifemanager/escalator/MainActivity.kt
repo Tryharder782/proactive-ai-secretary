@@ -1,10 +1,17 @@
 package ai.lifemanager.escalator
 
+import ai.lifemanager.escalator.config.AppConfig
+import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
+import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
+import ai.lifemanager.escalator.materials.StudyMaterialsScreen
+import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
+import ai.lifemanager.escalator.net.BackendResult
+import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
+import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
 import ai.lifemanager.escalator.onboarding.OnboardingSettings
 import ai.lifemanager.escalator.onboarding.SetupCapability
 import ai.lifemanager.escalator.onboarding.SetupItem
 import ai.lifemanager.escalator.onboarding.SetupScreen
-import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,6 +32,12 @@ class MainActivity : ComponentActivity() {
     private val message = mutableStateOf<String?>(null)
     private val rationale = mutableStateOf<SetupCapability?>(null)
 
+    private val showMaterials = mutableStateOf(false)
+    private val materialSubject = mutableStateOf("")
+    private val materialTitle = mutableStateOf("")
+    private val materialContent = mutableStateOf("")
+    private val materials = mutableStateOf<List<StudyMaterialResponse>>(emptyList())
+
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         busy.value = false
         refresh()
@@ -35,18 +48,70 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         refresh()
-        setContent {
-            SetupScreen(items.value, busy.value, message.value, rationale.value,
-                onAction = ::configure,
-                onRefresh = ::refresh,
-                onConfirmRationale = {
-                    val capability = rationale.value
-                    rationale.value = null
-                    capability?.let { settings.runtimePermission(it)?.let(::requestPermission) }
-                },
-                onDismissRationale = { rationale.value = null }
-            )
+        if (savedInstanceState != null) {
+            showMaterials.value = savedInstanceState.getBoolean(KEY_SHOW_MATERIALS, false)
+            materialSubject.value = savedInstanceState.getString(KEY_MATERIAL_SUBJECT).orEmpty()
+            materialTitle.value = savedInstanceState.getString(KEY_MATERIAL_TITLE).orEmpty()
+            materialContent.value = savedInstanceState.getString(KEY_MATERIAL_CONTENT).orEmpty()
+            if (showMaterials.value) refreshMaterials()
+        } else {
+            consumeShareIntent(intent)
         }
+        setContent {
+            if (showMaterials.value) {
+                StudyMaterialsScreen(
+                    subjectTag = materialSubject.value,
+                    title = materialTitle.value,
+                    content = materialContent.value,
+                    items = materials.value,
+                    busy = busy.value,
+                    message = message.value,
+                    onSubjectTagChange = { materialSubject.value = it },
+                    onTitleChange = { materialTitle.value = it },
+                    onContentChange = { materialContent.value = it },
+                    onSave = ::saveMaterial,
+                    onRefresh = ::refreshMaterials,
+                    onBack = {
+                        message.value = null
+                        showMaterials.value = false
+                    }
+                )
+            } else {
+                SetupScreen(
+                    items = items.value,
+                    busy = busy.value,
+                    message = message.value,
+                    rationale = rationale.value,
+                    onAction = ::configure,
+                    onRefresh = ::refresh,
+                    onConfirmRationale = {
+                        val capability = rationale.value
+                        rationale.value = null
+                        capability?.let { settings.runtimePermission(it)?.let(::requestPermission) }
+                    },
+                    onDismissRationale = { rationale.value = null },
+                    onOpenMaterials = {
+                        message.value = null
+                        showMaterials.value = true
+                        refreshMaterials()
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeShareIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_SHOW_MATERIALS, showMaterials.value)
+        outState.putString(KEY_MATERIAL_SUBJECT, materialSubject.value)
+        outState.putString(KEY_MATERIAL_TITLE, materialTitle.value)
+        outState.putString(KEY_MATERIAL_CONTENT, materialContent.value)
     }
 
     override fun onResume() {
@@ -59,6 +124,71 @@ class MainActivity : ComponentActivity() {
                 throw error
             } catch (_: Exception) {
                 message.value = getString(R.string.setup_alarm_recovery_failed)
+            }
+        }
+    }
+
+    private fun consumeShareIntent(incoming: Intent?) {
+        val draft = SharedStudyMaterialDraft.fromIntent(this, incoming) ?: return
+        materialSubject.value = draft.subjectTag
+        materialTitle.value = draft.title
+        materialContent.value = draft.content
+        message.value = null
+        showMaterials.value = true
+        refreshMaterials()
+    }
+
+    private fun restClient(): BackendOrchestratorRestClient =
+        restClientFactory?.invoke() ?: BackendOrchestratorRestClient(
+            baseUrl = AppConfig.backendBaseUrl,
+            deviceToken = AppConfig.deviceApiToken
+        )
+
+    private fun refreshMaterials() {
+        if (busy.value) return
+        busy.value = true
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().fetchStudyMaterials()) {
+                    is BackendResult.Success -> materials.value = res.value.items
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun saveMaterial() {
+        if (busy.value) return
+        val subject = SharedStudyMaterialDraft.normalizeHeader(materialSubject.value)
+        val title = SharedStudyMaterialDraft.normalizeHeader(materialTitle.value)
+        val content = SharedStudyMaterialDraft.normalizeContent(materialContent.value)
+        if (subject.isEmpty() || title.isEmpty() || content.isEmpty()) {
+            message.value = "Заполните предмет, название и текст конспекта."
+            return
+        }
+        busy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                val res = restClient().uploadStudyMaterial(
+                    StudyMaterialUpsertRequest(
+                        subjectTag = subject,
+                        title = title,
+                        content = content
+                    )
+                )
+                when (res) {
+                    is BackendResult.Success -> {
+                        val saved = res.value
+                        materials.value = listOf(saved) + materials.value.filterNot { it.id == saved.id }
+                        message.value = "Конспект «${saved.title}» сохранён (~${saved.tokenEstimate} токенов)."
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
             }
         }
     }
@@ -115,5 +245,15 @@ class MainActivity : ComponentActivity() {
         } catch (_: SecurityException) {
             message.value = getString(R.string.setup_settings_unavailable)
         }
+    }
+
+    companion object {
+        private const val KEY_SHOW_MATERIALS = "show_materials"
+        private const val KEY_MATERIAL_SUBJECT = "material_subject"
+        private const val KEY_MATERIAL_TITLE = "material_title"
+        private const val KEY_MATERIAL_CONTENT = "material_content"
+
+        @Volatile
+        var restClientFactory: (() -> BackendOrchestratorRestClient)? = null
     }
 }

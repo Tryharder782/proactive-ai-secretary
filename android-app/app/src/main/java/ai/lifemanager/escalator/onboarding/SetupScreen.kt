@@ -4,6 +4,7 @@ import ai.lifemanager.escalator.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -36,7 +37,8 @@ fun SetupScreen(
     onAction: (SetupCapability) -> Unit,
     onRefresh: () -> Unit,
     onConfirmRationale: () -> Unit,
-    onDismissRationale: () -> Unit
+    onDismissRationale: () -> Unit,
+    onOpenMaterials: (() -> Unit)? = null
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
@@ -54,7 +56,16 @@ fun SetupScreen(
                         Text(stringResource(R.string.setup_intro), style = MaterialTheme.typography.bodyLarge)
                         Text(stringResource(R.string.setup_progress,
                             items.count { it.status == SetupItem.Status.GRANTED }, items.size))
-                        OutlinedButton(onClick = onRefresh, enabled = !busy) { Text(stringResource(R.string.setup_refresh)) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedButton(onClick = onRefresh, enabled = !busy) {
+                                Text(stringResource(R.string.setup_refresh))
+                            }
+                            if (onOpenMaterials != null) {
+                                OutlinedButton(onClick = onOpenMaterials, enabled = !busy) {
+                                    Text("Учебные конспекты")
+                                }
+                            }
+                        }
                     }
                 }
                 items(items, key = { it.capability }) { item ->

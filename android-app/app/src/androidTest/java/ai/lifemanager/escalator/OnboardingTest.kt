@@ -1,8 +1,17 @@
 package ai.lifemanager.escalator
 
+import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.onboarding.OnboardingSettings
 import ai.lifemanager.escalator.onboarding.SetupCapability
 import ai.lifemanager.escalator.onboarding.SetupItem
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Timeout
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
@@ -138,6 +147,68 @@ class OnboardingTest {
         } finally {
             shell("cmd deviceidle whitelist ${if (originallyIgnored) "+" else "-"}${context.packageName}")
         }
+    }
+
+    @Test
+    fun shareTextIntentOpensStudyMaterialsScreenAndSavesMaterial() {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            setPackage(context.packageName)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Компьютерные сети")
+            putExtra(Intent.EXTRA_TITLE, "Билеты BGP")
+            putExtra(Intent.EXTRA_TEXT, "BGP использует TCP порт 179.")
+        }
+        val resolved = context.packageManager.queryIntentActivities(shareIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        assertTrue(resolved.any { it.activityInfo.name == MainActivity::class.java.name })
+
+        MainActivity.restClientFactory = {
+            BackendOrchestratorRestClient(
+                baseUrl = "https://example.test",
+                deviceToken = "test-device-token",
+                callFactory = Call.Factory { request ->
+                    val body = if (request.method == "POST") {
+                        """{"id":"mat-1","subject_tag":"Компьютерные сети","title":"Билеты BGP","char_count":5000,"token_estimate":1250,"cache_eligible":true,"created_at_iso":"2026-11-07T14:00:00Z"}"""
+                    } else {
+                        """{"items":[]}"""
+                    }
+                    immediateJsonCall(request, body)
+                }
+            )
+        }
+        try {
+            ActivityScenario.launch<MainActivity>(shareIntent).use {
+                waitUntil { findText("Учебные конспекты") != null }
+                waitUntil { findText("Компьютерные сети") != null }
+                waitUntil { findText("Билеты BGP") != null }
+                var saveButton = findText("Сохранить конспект")
+                while (saveButton != null && !saveButton.isClickable) saveButton = saveButton.parent
+                assertNotNull(saveButton)
+                assertTrue(saveButton!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                waitUntil { findNode(instrumentation.uiAutomation.rootInActiveWindow) { it.text?.toString()?.contains("95% кеш активен") == true } != null }
+            }
+        } finally {
+            MainActivity.restClientFactory = null
+        }
+    }
+
+    private fun immediateJsonCall(request: Request, json: String): Call = object : Call {
+        override fun request(): Request = request
+        override fun execute(): Response = buildResponse()
+        override fun enqueue(responseCallback: Callback) {
+            responseCallback.onResponse(this, buildResponse())
+        }
+        override fun cancel() = Unit
+        override fun isExecuted(): Boolean = true
+        override fun isCanceled(): Boolean = false
+        override fun clone(): Call = this
+        override fun timeout(): Timeout = Timeout.NONE
+        private fun buildResponse(): Response = Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(json.toResponseBody("application/json; charset=utf-8".toMediaType()))
+            .build()
     }
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(

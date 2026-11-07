@@ -1,10 +1,33 @@
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.config import MODEL_SUBAGENT_TUTOR
 from app.schemas.tools import EscalationLevelEnum
+
+MAX_STUDY_MATERIAL_CHARS = 200_000
+IMPLICIT_CACHE_MIN_TOKENS = 1024
+
+
+def normalize_material_header(value: str, *, field_name: str, max_len: int) -> str:
+    cleaned = " ".join(value.split())
+    if not cleaned:
+        raise ValueError(f"{field_name} must not be empty")
+    if len(cleaned) > max_len:
+        raise ValueError(f"{field_name} exceeds maximum length of {max_len} characters")
+    return cleaned
+
+
+def canonicalize_study_material_content(value: str) -> str:
+    """Normalize line endings and trailing whitespace so prefix caching is byte-deterministic."""
+    normalized_lines = [line.rstrip() for line in value.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    cleaned = "\n".join(normalized_lines).strip()
+    if not cleaned:
+        raise ValueError("content must not be empty")
+    if len(cleaned) > MAX_STUDY_MATERIAL_CHARS:
+        raise ValueError(f"content exceeds maximum length of {MAX_STUDY_MATERIAL_CHARS} characters")
+    return cleaned
 
 
 # =============================================================================
@@ -76,3 +99,39 @@ class StudySessionRecoveryResponse(BaseModel):
     remaining_seconds: Optional[int] = None
     is_completed: bool = False
     final_report: Optional[Dict[str, Any]] = None
+
+
+class StudyMaterialUpsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    subject_tag: str = Field(..., min_length=1, max_length=100)
+    title: str = Field(..., min_length=1, max_length=255)
+    content: str = Field(..., min_length=1, max_length=MAX_STUDY_MATERIAL_CHARS)
+
+    @field_validator("subject_tag")
+    @classmethod
+    def _validate_subject_tag(cls, value: str) -> str:
+        return normalize_material_header(value, field_name="subject_tag", max_len=100)
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, value: str) -> str:
+        return normalize_material_header(value, field_name="title", max_len=255)
+
+    @field_validator("content")
+    @classmethod
+    def _validate_content(cls, value: str) -> str:
+        return canonicalize_study_material_content(value)
+
+
+class StudyMaterialResponse(BaseModel):
+    id: str
+    subject_tag: str
+    title: str
+    char_count: int
+    token_estimate: int
+    cache_eligible: bool
+    created_at_iso: str
+
+
+class StudyMaterialListResponse(BaseModel):
+    items: List[StudyMaterialResponse] = Field(default_factory=list)

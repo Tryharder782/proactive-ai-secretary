@@ -63,7 +63,7 @@
 | **Phase 5 — product gaps (need owner decisions first)** ||||
 | P-01 | Identity & auth design | owner | — |
 | P-02 | Timezone model | done | — |
-| P-03 | Study materials ingestion | todo | B-09 |
+| P-03 | Study materials ingestion | done | B-09 |
 | P-04 | "Today" task screen in the app | todo | A-05 |
 | P-05 | Review homework drafts on the phone | todo | B-14, A-05 |
 | P-06 | Backend deployment target (public HTTPS/WSS) | owner | B-15 |
@@ -877,7 +877,17 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
   - `MemoryRepository.get_persona_and_active_slice` and `build_orchestrator_turn_input` format task `at` and runtime `now` in the user's local timezone across DST and non-hour offsets.
   - Multi-timezone users are consolidated only after local 03:00 in their own timezone.
 
-- **P-03 Study materials:** upload endpoint + Android share target; size limits vs caching; `subject_tag` matching (currently fuzzy `ILIKE`).
+### P-03 — Study materials ingestion · done
+- **Depends on:** B-09
+- **Scope:**
+  - Owner-authenticated `POST /api/v1/study-materials` and `GET /api/v1/study-materials` endpoints (`backend/app/api/materials.py`) with line-ending/trailing-whitespace canonicalization (`canonicalize_study_material_content`) and a 200,000-character limit (`MAX_STUDY_MATERIAL_CHARS`) plus `token_estimate` and `cache_eligible` (`>= 1024` tokens) metadata.
+  - Migration `009_study_materials_ingestion.sql` normalizing `subject_tag`/`title` and adding unique index `idx_study_materials_owner_subject_title_unique` for idempotent upserts; `MemoryRepository.fetch_study_material_prefix` updated to wildcard-safe exact-first, longest-match-second, newest-third `subject_tag` matching.
+  - Android `Intent.ACTION_SEND` (`text/plain`, `text/markdown`) share target on `MainActivity` + `SharedStudyMaterialDraft` + `StudyMaterialsScreen` for viewing and uploading study materials.
+- **Acceptance:**
+  - Uploading or re-sharing a study material normalizes line endings for byte-deterministic `gemini-4-argon` prefix caching and updates existing `(user_id, lower(subject_tag), lower(title))` rows in place.
+  - `fetch_study_material_prefix` prioritizes exact tag matches over shorter substrings and never treats `%`/`_` in `subject_tag` as SQL wildcards.
+  - Sharing text to the Android app opens `StudyMaterialsScreen` pre-populated with the shared subject/title/text and saves it via `/api/v1/study-materials`.
+
 - **P-04 Today screen:** list of active tasks, snooze history, current escalation.
 - **P-05 Homework review:** open drafted artifact on the phone, mark reviewed.
 - **P-06 Deployment (owner):** where the backend runs (VPS / Cloud Run / home server + tunnel); TLS for WSS.
@@ -888,6 +898,7 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-07 | Antigravity | P-03 | Added `009_study_materials_ingestion.sql`, `POST/GET /api/v1/study-materials` with deterministic prefix canonicalization, 200k-char cap, `cache_eligible` (`>=1024` tokens) metadata, and wildcard-safe exact-first `subject_tag` resolution in `fetch_study_material_prefix`. Added Android `ACTION_SEND` (`text/plain`, `text/markdown`) share target on `MainActivity`, `SharedStudyMaterialDraft`, and `StudyMaterialsScreen`. Added backend unit/PostgreSQL tests (`test_study_materials.py`), Android JVM test, and API 37 share-intent UI test. |
 | 2026-11-07 | Antigravity | P-02 | Added `IdentitySummary.timezone` (IANA-validated, default `Asia/Tokyo`) and migration `008_user_timezones.sql` (`format_local_iso_minute`, 3-arg `get_active_tasks_slice`, `user_archivist_due_date`). Rendered `<ACTIVE_TASKS_36H>` and REST/Live `<RUNTIME_STATE now="...">` in each user's local timezone and updated Nightly Archivist polling/consolidation to run at each user's local 03:00 with fallback to `ARCHIVIST_TIMEZONE`. Added 10 unit/PostgreSQL tests in `test_timezones.py`; Ruff and 409 backend tests (122 PostgreSQL) pass. |
 | 2026-11-06 | Antigravity | A-14 | Added migration `007_study_session_recovery.sql` and owner-scoped `GET /api/v1/subagent/study-session` (`/{task_id}`) recovery for active sessions (`opening_question`, `last_answer`, `deadline_epoch_ms`, `remaining_seconds`) and validated `StudyMasteryReport` completions with 0 prompt token impact. Restored Android `StudySprintScreen` after ambiguous failures, process/state loss, fresh entry, and assistant overlay handoff (`Открыть учебный спринт`) without unlocking on timer expiry. Added 18 backend, 4 JVM, and 2 API 37 tests; all 81 JVM, 44 ordinary API 37 tests, `assembleDebug`, `lintDebug`, Ruff and 399 backend tests (120 PostgreSQL) pass. |
 | 2026-11-06 | Antigravity | A-13 | Validated task/generation on lock entry and `onNewIntent`, added FIFO `LockInterventionQueue` with saved-state persistence, isolated per-generation playback/alarm cancellation, and fenced Live/REST task/generation ownership across queued tasks. Added 5 JVM and 3 API 37 tests; all 77 JVM, 41 ordinary API 37 tests, `assembleDebug`, `lintDebug`, Ruff and 381 backend tests pass. |

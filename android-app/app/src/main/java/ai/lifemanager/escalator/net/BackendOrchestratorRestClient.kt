@@ -3,6 +3,9 @@
 package ai.lifemanager.escalator.net
 
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
+import ai.lifemanager.escalator.net.dto.StudyMaterialListResponse
+import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
+import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
 import ai.lifemanager.escalator.net.dto.StudyRecoveryResponse
 import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
 import ai.lifemanager.escalator.net.dto.SubagentTurnResponse
@@ -88,6 +91,12 @@ class BackendOrchestratorRestClient(
         }
         return get(path) { StudyRecoveryContract.validate(it, trimmed) }
     }
+
+    suspend fun uploadStudyMaterial(request: StudyMaterialUpsertRequest): BackendResult<StudyMaterialResponse> =
+        post("/api/v1/study-materials", BackendJson.format.encodeToString(request))
+
+    suspend fun fetchStudyMaterials(): BackendResult<StudyMaterialListResponse> =
+        get("/api/v1/study-materials")
 
     private suspend inline fun <reified T> get(
         path: String,

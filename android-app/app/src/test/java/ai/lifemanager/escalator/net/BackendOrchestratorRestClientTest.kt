@@ -1,6 +1,8 @@
 package ai.lifemanager.escalator.net
 
+import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
 import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
 import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
 import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
@@ -281,5 +283,44 @@ class BackendOrchestratorRestClientTest {
         client = BackendOrchestratorRestClient("not a URL", token, http)
         assertEquals(BackendResult.Kind.CONFIGURATION, (turn() as BackendResult.Failure).kind)
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun studyMaterialsUploadAndListUseTypedContracts() = runBlocking {
+        assertEquals("Компьютерные сети", SharedStudyMaterialDraft.normalizeHeader("  Компьютерные   сети \n"))
+        assertEquals("Строка 1\nСтрока 2", SharedStudyMaterialDraft.normalizeContent("Строка 1  \r\nСтрока 2  \r\n"))
+
+        val itemJson = """
+            {
+              "id": "mat-1",
+              "subject_tag": "Компьютерные сети",
+              "title": "Билеты BGP",
+              "char_count": 4800,
+              "token_estimate": 1200,
+              "cache_eligible": true,
+              "created_at_iso": "2026-11-07T14:00:00Z"
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setBody(itemJson))
+        val upload = client.uploadStudyMaterial(
+            StudyMaterialUpsertRequest(
+                subjectTag = "Компьютерные сети",
+                title = "Билеты BGP",
+                content = "Протокол BGP использует TCP порт 179."
+            )
+        ) as BackendResult.Success
+        assertEquals("mat-1", upload.value.id)
+        assertTrue(upload.value.cacheEligible)
+        val postReq = server.takeRequest()
+        assertEquals("POST", postReq.method)
+        assertEquals("/prefix/api/v1/study-materials", postReq.path)
+
+        server.enqueue(MockResponse().setBody("""{"items":[$itemJson]}"""))
+        val list = client.fetchStudyMaterials() as BackendResult.Success
+        assertEquals(1, list.value.items.size)
+        assertEquals("Билеты BGP", list.value.items[0].title)
+        val getReq = server.takeRequest()
+        assertEquals("GET", getReq.method)
+        assertEquals("/prefix/api/v1/study-materials", getReq.path)
     }
 }
