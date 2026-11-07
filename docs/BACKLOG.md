@@ -67,6 +67,7 @@
 | P-04 | "Today" task screen in the app | done | A-05 |
 | P-05 | Review homework drafts on the phone | done | B-14, A-05 |
 | P-06 | Backend deployment target (public HTTPS/WSS) | done | B-15 |
+| P-07 | Remote client & server diagnostics telemetry | done | B-12, P-06 |
 
 ---
 
@@ -917,12 +918,23 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
   - `docker compose -f docker-compose.prod.yml config` and `caddy validate` pass with zero warnings; `db` and `api` do not bind public host ports.
   - `backend/tests/test_deployment_config.py` verifies compose memory/port invariants, Caddy TLS/WebSocket proxy config, and LF-normalized bootstrap script.
 
+### P-07 — Remote client & server diagnostics telemetry · done
+- **Depends on:** B-12, P-06
+- **Scope:**
+  - Bounded in-memory ring buffer (`DiagnosticsStore` in `backend/app/services/diagnostics.py`, max 200 entries) with automatic bearer/API-key redaction, capturing backend errors/warnings (including `live.py` WebSocket failure causes) and Android client telemetry.
+  - Owner-authenticated `POST /api/v1/diagnostics/client-events` (`backend/app/api/diagnostics.py`) and internal-authenticated `GET /internal/diagnostics/recent` (`backend/app/api/internal.py`) returning `server_logs`, `client_events`, and `recent_episodic_logs` (0 LLM token cost).
+  - Android `ClientDiagnosticsReporter` + `ClientDiagnosticEventPayload` automatically reporting Live connection/tool errors (`ProactivePowerButtonSession`, `FullScreenLockActivity`), REST failures (`BackendOrchestratorRestClient`), and uncaught crashes (`installCrashHandler`).
+- **Acceptance:**
+  - Client diagnostic events and server logs redact secrets and are retrievable via `GET /internal/diagnostics/recent` with `INTERNAL_API_TOKEN`.
+  - Android `ClientDiagnosticsReporter` skips loopback test hosts (`127.0.0.1`, `localhost`, `10.0.2.2`) during automated tests and reports real cloud errors asynchronously on a daemon thread.
+
 ---
 
 ## Session log
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-08 | Antigravity | P-07 | Pinned `google-genai==2.34.0` in `backend/pyproject.toml` to prevent `3.0.0` Live API 404s, and added `DiagnosticsStore`, `POST /api/v1/diagnostics/client-events`, `GET /internal/diagnostics/recent`, and Android `ClientDiagnosticsReporter` (`ADR-046`). |
 | 2026-11-07 | Owner / Antigravity | P-06 | Owner selected Google Cloud Free Tier (`e2-micro` VM). Added `docker-compose.prod.yml` (`db` + `api` tuned for 1 GiB RAM + `caddy:2-alpine` TLS/WSS proxy), `deploy/gcp/Caddyfile` (validated with `caddy:2-alpine`), `deploy/gcp/bootstrap-e2-micro.sh` (2 GiB swap + Docker + free `.sslip.io` domain detection), and `test_deployment_config.py` (`ADR-045`). All 58 backlog tickets are now `done`. |
 | 2026-11-07 | Owner / Antigravity | P-01 | Owner confirmed Option A: keep the static per-device bearer token authentication scheme from `B-12` (`DEVICE_TOKENS` in `.env` and `BuildConfig.DEVICE_API_TOKEN` on Android, plus `INTERNAL_API_TOKEN` for `/internal/*`) as the final identity and auth architecture; no OAuth/login UI required (`ADR-044`). |
 | 2026-11-07 | Antigravity | P-05 | Added `POST /api/v1/tasks/{task_id}/artifact/review` (`MemoryRepository.review_homework_artifact`) marking ready homework tasks `completed` and logging `homework_reviewed`. Added `fetchHomeworkArtifact`, `markHomeworkReviewed`, and in-app draft reader/review controls in `TodayTasksScreen` and `MainActivity`. Added backend unit/PostgreSQL tests and Android JVM contract tests. |

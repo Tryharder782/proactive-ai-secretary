@@ -9,6 +9,7 @@ import ai.lifemanager.escalator.live.LiveConnectionState
 import ai.lifemanager.escalator.live.LiveConversation
 import ai.lifemanager.escalator.live.LiveToolAction
 import ai.lifemanager.escalator.net.BackendJson
+import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.study.StudySprintState
 import ai.lifemanager.escalator.study.StudySprintViewModel
 import ai.lifemanager.escalator.study.ui.StudySprintScreen
@@ -90,6 +91,7 @@ class FullScreenLockActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ClientDiagnosticsReporter.installCrashHandler()
 
         // Force screen wakeup and display over Keyguard / active games
         setShowWhenLocked(true)
@@ -505,6 +507,9 @@ class FullScreenLockActivity : ComponentActivity() {
                 if (activeInterventionState.value?.taskId == active.taskId) {
                     voiceState.value = it
                     isLiveNegotiatingState.value = it.phase == LiveConnectionState.Phase.CONNECTED
+                    if (it.phase == LiveConnectionState.Phase.ERROR) {
+                        ClientDiagnosticsReporter.report("lock_screen_live", "live_connection_error", it.message, "taskId=${active.taskId}")
+                    }
                 }
             },
             onAction = { action ->

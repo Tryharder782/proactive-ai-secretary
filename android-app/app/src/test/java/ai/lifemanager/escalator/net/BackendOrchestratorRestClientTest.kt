@@ -388,4 +388,25 @@ class BackendOrchestratorRestClientTest {
         assertEquals("POST", postReq.method)
         assertEquals("/prefix/api/v1/tasks/task-hw-1/artifact/review", postReq.path)
     }
+
+    @Test
+    fun clientDiagnosticsReporterSendsBearerAndPayload() {
+        server.enqueue(MockResponse().setBody("""{"accepted":true}"""))
+        val payload = ClientDiagnosticsReporter.buildPayload(
+            source = "power_button_live",
+            level = "error",
+            code = "live_connection_error",
+            message = "Голосовая связь прервана.",
+            details = "code=1011"
+        )
+        val ok = ClientDiagnosticsReporter.sendSync(server.url("/prefix").toString(), token, payload, http)
+        assertTrue(ok)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/prefix/api/v1/diagnostics/client-events", req.path)
+        assertEquals("Bearer $token", req.getHeader("Authorization"))
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("power_button_live"))
+        assertTrue(body.contains("live_connection_error"))
+    }
 }

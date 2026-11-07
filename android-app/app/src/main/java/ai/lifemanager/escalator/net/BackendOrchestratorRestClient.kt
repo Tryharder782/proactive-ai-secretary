@@ -219,19 +219,29 @@ class BackendOrchestratorRestClient(
         }
     }
 
-    private fun networkFailure(error: IOException): BackendResult.Failure =
-        if (error is InterruptedIOException) {
+    private fun networkFailure(error: IOException): BackendResult.Failure {
+        ClientDiagnosticsReporter.report(
+            source = "rest_client",
+            code = if (error is InterruptedIOException) "timeout" else "network_error",
+            message = error.message ?: error.javaClass.simpleName
+        )
+        return if (error is InterruptedIOException) {
             BackendResult.Failure(BackendResult.Kind.TIMEOUT, "Сервер не ответил вовремя. Результат действия пока неизвестен.")
         } else {
             BackendResult.Failure(BackendResult.Kind.NETWORK, "Не удалось получить ответ сервера. Проверьте интернет и доступ приложения к локальной сети.")
         }
+    }
 
-    private fun invalidResponse() = BackendResult.Failure(
-        BackendResult.Kind.INVALID_RESPONSE,
-        "Сервер прислал некорректный ответ. Результат действия не удалось подтвердить."
-    )
+    private fun invalidResponse(): BackendResult.Failure {
+        ClientDiagnosticsReporter.report("rest_client", "invalid_response", "Сервер прислал некорректный ответ")
+        return BackendResult.Failure(
+            BackendResult.Kind.INVALID_RESPONSE,
+            "Сервер прислал некорректный ответ. Результат действия не удалось подтвердить."
+        )
+    }
 
     private fun httpFailure(status: Int): BackendResult.Failure {
+        ClientDiagnosticsReporter.report("rest_client", "http_$status", "HTTP $status failure")
         val message = when (status) {
             401, 403 -> "Сервер отклонил доступ. Проверьте токен устройства в настройках подключения."
             409 -> "Состояние задачи изменилось или запрос уже выполняется. Дождитесь завершения и обновите состояние."

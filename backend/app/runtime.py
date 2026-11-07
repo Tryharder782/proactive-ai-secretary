@@ -7,6 +7,7 @@ from starlette.requests import HTTPConnection
 
 from app.config import Settings
 from app.services.artifacts import ArtifactStore
+from app.services.diagnostics import GLOBAL_DIAGNOSTICS_STORE, DiagnosticsStore
 
 
 class AppState:
@@ -14,6 +15,10 @@ class AppState:
     db_pool: asyncpg.Pool
     genai_client: genai.Client
     artifact_store: ArtifactStore
+    diagnostics_store: DiagnosticsStore
+
+    def __init__(self) -> None:
+        self.diagnostics_store = GLOBAL_DIAGNOSTICS_STORE
 
 
 def get_runtime(connection: HTTPConnection) -> AppState:

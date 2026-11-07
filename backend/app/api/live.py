@@ -282,6 +282,13 @@ async def live_voice_negotiation_ws(
     except Exception as exc:
         reason, close_code = "error", 1011
         logger.warning("Live voice session failed: %s", type(exc).__name__)
+        state.diagnostics_store.record_server_log(
+            level="warning",
+            logger_name="proactive_ai_backend.live",
+            message="Live voice session failed",
+            exception_type=type(exc).__name__,
+            exception_detail=str(exc),
+        )
         try:
             await websocket.send_json(
                 {

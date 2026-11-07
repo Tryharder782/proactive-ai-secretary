@@ -6,6 +6,7 @@ import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
 import ai.lifemanager.escalator.materials.StudyMaterialsScreen
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.BackendResult
+import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ClientDiagnosticsReporter.installCrashHandler()
         refresh()
         if (savedInstanceState != null) {
             showMaterials.value = savedInstanceState.getBoolean(KEY_SHOW_MATERIALS, false)

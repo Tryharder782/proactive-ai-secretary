@@ -171,3 +171,25 @@ class HomeworkReviewResponse(BaseModel):
     reviewed: bool = True
 
 
+class ClientDiagnosticEventRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(..., min_length=1, max_length=64)
+    level: Literal["info", "warning", "error"] = "error"
+    code: str = Field(..., min_length=1, max_length=64)
+    message: str = Field(..., min_length=1, max_length=1000)
+    details: Optional[str] = Field(default=None, max_length=4000)
+    device_info: Optional[str] = Field(default=None, max_length=256)
+
+
+class ClientDiagnosticEventAck(BaseModel):
+    accepted: bool = True
+
+
+class DiagnosticsSnapshotResponse(BaseModel):
+    server_logs: List[Dict[str, Any]] = Field(default_factory=list)
+    client_events: List[Dict[str, Any]] = Field(default_factory=list)
+    recent_episodic_logs: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+

@@ -23,17 +23,19 @@ from fastapi import FastAPI
 from google import genai
 from pydantic import ValidationError
 
-from app.api import artifacts, health, internal, live, materials, orchestrator, subagent, tasks
+from app.api import artifacts, diagnostics, health, internal, live, materials, orchestrator, subagent, tasks
 from app.config import Settings
 from app.db.pool import init_connection
 from app.runtime import AppState
 from app.services.artifacts import LocalArtifactStore
+from app.services.diagnostics import ensure_diagnostics_log_handler
 from app.workers.artifact_cleanup import run_artifact_cleanup
 from app.workers.scheduler import run_archivist_scheduler
 from app.workers.homework_recovery import run_homework_recovery
 
 logger = logging.getLogger("proactive_ai_backend")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+ensure_diagnostics_log_handler()
 
 
 # =============================================================================
@@ -93,6 +95,7 @@ def create_app() -> FastAPI:
         artifacts.router,
         materials.router,
         tasks.router,
+        diagnostics.router,
         health.router,
     ):
         app.include_router(router)

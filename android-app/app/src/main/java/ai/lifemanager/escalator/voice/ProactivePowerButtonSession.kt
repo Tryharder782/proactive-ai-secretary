@@ -10,6 +10,7 @@ import ai.lifemanager.escalator.live.LiveConnection
 import ai.lifemanager.escalator.live.LiveConnectionState
 import ai.lifemanager.escalator.live.LiveConversation
 import ai.lifemanager.escalator.live.LiveToolAction
+import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.voice.ui.PowerButtonVoiceOverlaySheet
 import android.Manifest
 import android.content.Context
@@ -81,9 +82,17 @@ class ProactivePowerButtonSession(
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
         val connection = LiveConversation(context, null, "Пора вернуться к задаче.", allowed,
             onTranscript = { transcriptState.value = it },
-            onState = { connectionState.value = it },
+            onState = { state ->
+                connectionState.value = state
+                if (state.phase == LiveConnectionState.Phase.ERROR) {
+                    ClientDiagnosticsReporter.report("power_button_live", "live_connection_error", state.message)
+                }
+            },
             onAction = { action ->
                 toolFailed.value = action is LiveToolAction.Rejected
+                if (action is LiveToolAction.Rejected) {
+                    ClientDiagnosticsReporter.report("power_button_live", "tool_rejected", action.message)
+                }
                 if (action is LiveToolAction.StudyStarted) {
                     activeStudyTaskIdState.value = action.session.taskId
                 }

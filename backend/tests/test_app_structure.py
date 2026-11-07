@@ -81,6 +81,14 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert review_route["security"] == [{"HTTPBearer": []}]
     review_schema = actual["components"]["schemas"].pop("HomeworkReviewResponse")
     assert set(review_schema["required"]) == {"task_id"}
+    diag_client_route = actual["paths"].pop("/api/v1/diagnostics/client-events")["post"]
+    assert diag_client_route["security"] == [{"HTTPBearer": []}]
+    diag_internal_route = actual["paths"].pop("/internal/diagnostics/recent")["get"]
+    assert diag_internal_route["security"] == [{"HTTPBearer": []}]
+    client_diag_req = actual["components"]["schemas"].pop("ClientDiagnosticEventRequest")
+    assert set(client_diag_req["required"]) == {"source", "code", "message"}
+    actual["components"]["schemas"].pop("ClientDiagnosticEventAck")
+    actual["components"]["schemas"].pop("DiagnosticsSnapshotResponse")
     assert actual == baseline
 
 
