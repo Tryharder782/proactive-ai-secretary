@@ -77,6 +77,10 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     }
     today_resp_schema = actual["components"]["schemas"].pop("TodayTasksResponse")
     assert set(today_resp_schema["required"]) == {"timezone", "current_resistance_level"}
+    review_route = actual["paths"].pop("/api/v1/tasks/{task_id}/artifact/review")["post"]
+    assert review_route["security"] == [{"HTTPBearer": []}]
+    review_schema = actual["components"]["schemas"].pop("HomeworkReviewResponse")
+    assert set(review_schema["required"]) == {"task_id"}
     assert actual == baseline
 
 

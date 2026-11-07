@@ -65,7 +65,7 @@
 | P-02 | Timezone model | done | — |
 | P-03 | Study materials ingestion | done | B-09 |
 | P-04 | "Today" task screen in the app | done | A-05 |
-| P-05 | Review homework drafts on the phone | todo | B-14, A-05 |
+| P-05 | Review homework drafts on the phone | done | B-14, A-05 |
 | P-06 | Backend deployment target (public HTTPS/WSS) | owner | B-15 |
 
 ---
@@ -897,7 +897,15 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
   - `GET /api/v1/tasks/today` selects only explicit UI fields (never `SELECT *` into a prompt) and formats timestamps in the user's local timezone.
   - Android `TodayTasksScreen` renders active tasks, Russian category/status/escalation badges, fallback action, and full snooze/excuse history.
 
-- **P-05 Homework review:** open drafted artifact on the phone, mark reviewed.
+### P-05 — Review homework drafts on the phone · done
+- **Depends on:** B-14, A-05
+- **Scope:**
+  - Owner-authenticated `POST /api/v1/tasks/{task_id}/artifact/review` (`backend/app/api/artifacts.py`, `MemoryRepository.review_homework_artifact`) that verifies a `ready` homework draft, transitions the task to `completed`, and appends a `homework_reviewed` entry to `episodic_logs` (idempotent on repeat calls).
+  - Android `BackendOrchestratorRestClient.fetchHomeworkArtifact(taskId)` (`GET /api/v1/tasks/{task_id}/artifact`) and `markHomeworkReviewed(taskId)` (`POST /api/v1/tasks/{task_id}/artifact/review`), plus draft viewer and review actions (`Открыть черновик`, `Отметить проверенным`, `Закрыть черновик`) inside `TodayTasksScreen` and `MainActivity`.
+- **Acceptance:**
+  - Ready homework drafts can be opened and read directly on the phone inside `TodayTasksScreen`.
+  - Marking a draft reviewed transitions the task to `completed`, logs `homework_reviewed`, and removes it from the active Today list while preserving the stored artifact file.
+
 - **P-06 Deployment (owner):** where the backend runs (VPS / Cloud Run / home server + tunnel); TLS for WSS.
 
 ---
@@ -906,6 +914,7 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-07 | Antigravity | P-05 | Added `POST /api/v1/tasks/{task_id}/artifact/review` (`MemoryRepository.review_homework_artifact`) marking ready homework tasks `completed` and logging `homework_reviewed`. Added `fetchHomeworkArtifact`, `markHomeworkReviewed`, and in-app draft reader/review controls in `TodayTasksScreen` and `MainActivity`. Added backend unit/PostgreSQL tests and Android JVM contract tests. |
 | 2026-11-07 | Antigravity | P-04 | Added owner-scoped `GET /api/v1/tasks/today` (`MemoryRepository.list_today_tasks`) returning local timestamps, resistance level, escalation level, `snooze_count`, and `excuse_history` with 0 prompt token impact. Added Android `TodayTasksScreen`, DTOs, and `fetchTodayTasks()` in `MainActivity`. Added backend unit/PostgreSQL tests (`test_today_tasks.py`) and Android JVM contract test. |
 | 2026-11-07 | Antigravity | P-03 | Added `009_study_materials_ingestion.sql`, `POST/GET /api/v1/study-materials` with deterministic prefix canonicalization, 200k-char cap, `cache_eligible` (`>=1024` tokens) metadata, and wildcard-safe exact-first `subject_tag` resolution in `fetch_study_material_prefix`. Added Android `ACTION_SEND` (`text/plain`, `text/markdown`) share target on `MainActivity`, `SharedStudyMaterialDraft`, and `StudyMaterialsScreen`. Added backend unit/PostgreSQL tests (`test_study_materials.py`), Android JVM test, and API 37 share-intent UI test. |
 | 2026-11-07 | Antigravity | P-02 | Added `IdentitySummary.timezone` (IANA-validated, default `Asia/Tokyo`) and migration `008_user_timezones.sql` (`format_local_iso_minute`, 3-arg `get_active_tasks_slice`, `user_archivist_due_date`). Rendered `<ACTIVE_TASKS_36H>` and REST/Live `<RUNTIME_STATE now="...">` in each user's local timezone and updated Nightly Archivist polling/consolidation to run at each user's local 03:00 with fallback to `ARCHIVIST_TIMEZONE`. Added 10 unit/PostgreSQL tests in `test_timezones.py`; Ruff and 409 backend tests (122 PostgreSQL) pass. |

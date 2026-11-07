@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,7 +32,12 @@ fun TodayTasksScreen(
     state: TodayTasksResponse?,
     busy: Boolean,
     message: String?,
+    activeDraftTaskTitle: String? = null,
+    activeDraftMarkdown: String? = null,
     onRefresh: () -> Unit,
+    onOpenHomeworkDraft: (TodayTaskItem) -> Unit = {},
+    onMarkHomeworkReviewed: () -> Unit = {},
+    onCloseHomeworkDraft: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -61,6 +67,30 @@ fun TodayTasksScreen(
                             }
                             OutlinedButton(onClick = onRefresh, enabled = !busy) {
                                 Text("Обновить задачи")
+                            }
+                        }
+                    }
+                }
+                if (activeDraftMarkdown != null) {
+                    item {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    "Черновик: ${activeDraftTaskTitle.orEmpty()}",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Text(
+                                    activeDraftMarkdown,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Button(onClick = onMarkHomeworkReviewed, enabled = !busy) {
+                                        Text("Отметить проверенным")
+                                    }
+                                    OutlinedButton(onClick = onCloseHomeworkDraft, enabled = !busy) {
+                                        Text("Закрыть черновик")
+                                    }
+                                }
                             }
                         }
                     }
@@ -102,6 +132,26 @@ fun TodayTasksScreen(
                                     Text(
                                         "Минимум (15 мин): $fallback",
                                         style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                if (task.homeworkReady) {
+                                    Text(
+                                        "Черновик ИИ готов к проверке",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Button(
+                                        onClick = { onOpenHomeworkDraft(task) },
+                                        enabled = !busy,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Открыть черновик")
+                                    }
+                                } else if (task.delegatableToAi || task.category == "study_routine") {
+                                    Text(
+                                        "Черновик готовится фоновым ИИ-воркером",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 if (task.excuseHistory.isNotEmpty()) {

@@ -8,6 +8,7 @@ import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.BackendResult
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
+import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
 import ai.lifemanager.escalator.onboarding.OnboardingSettings
 import ai.lifemanager.escalator.onboarding.SetupCapability
@@ -37,6 +38,9 @@ class MainActivity : ComponentActivity() {
     private val showMaterials = mutableStateOf(false)
     private val showTodayTasks = mutableStateOf(false)
     private val todayTasks = mutableStateOf<TodayTasksResponse?>(null)
+    private val activeDraftTaskId = mutableStateOf<String?>(null)
+    private val activeDraftTaskTitle = mutableStateOf<String?>(null)
+    private val activeDraftMarkdown = mutableStateOf<String?>(null)
     private val materialSubject = mutableStateOf("")
     private val materialTitle = mutableStateOf("")
     private val materialContent = mutableStateOf("")
@@ -87,9 +91,15 @@ class MainActivity : ComponentActivity() {
                     state = todayTasks.value,
                     busy = busy.value,
                     message = message.value,
+                    activeDraftTaskTitle = activeDraftTaskTitle.value,
+                    activeDraftMarkdown = activeDraftMarkdown.value,
                     onRefresh = ::refreshTodayTasks,
+                    onOpenHomeworkDraft = ::openHomeworkDraft,
+                    onMarkHomeworkReviewed = ::markHomeworkReviewed,
+                    onCloseHomeworkDraft = ::closeHomeworkDraft,
                     onBack = {
                         message.value = null
+                        closeHomeworkDraft()
                         showTodayTasks.value = false
                     }
                 )
@@ -197,6 +207,55 @@ class MainActivity : ComponentActivity() {
                 busy.value = false
             }
         }
+    }
+
+    private fun openHomeworkDraft(task: TodayTaskItem) {
+        if (busy.value) return
+        busy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().fetchHomeworkArtifact(task.id)) {
+                    is BackendResult.Success -> {
+                        activeDraftTaskId.value = task.id
+                        activeDraftTaskTitle.value = task.title
+                        activeDraftMarkdown.value = res.value
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun markHomeworkReviewed() {
+        val taskId = activeDraftTaskId.value ?: return
+        if (busy.value) return
+        busy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().markHomeworkReviewed(taskId)) {
+                    is BackendResult.Success -> {
+                        todayTasks.value = todayTasks.value?.let { current ->
+                            current.copy(tasks = current.tasks.filterNot { it.id == taskId })
+                        }
+                        closeHomeworkDraft()
+                        message.value = "Черновик проверен, задача завершена."
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun closeHomeworkDraft() {
+        activeDraftTaskId.value = null
+        activeDraftTaskTitle.value = null
+        activeDraftMarkdown.value = null
     }
 
     private fun saveMaterial() {

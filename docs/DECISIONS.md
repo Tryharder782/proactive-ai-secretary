@@ -405,3 +405,12 @@
 - **Backend contract:** `GET /api/v1/tasks/today` (`backend/app/api/tasks.py`, `MemoryRepository.list_today_tasks`) returns `TodayTasksResponse` (`timezone`, `current_resistance_level`, and `tasks`) for the authenticated device bearer owner. It selects only explicit UI columns from `tasks_state_machine` (never `SELECT *` into an LLM prompt, 0 prompt token cost), formats `scheduled_at_local_iso` and `deadline_local_iso` via `format_local_iso_minute` in the user's configured timezone, and parses `excuse_history` into typed `TaskExcuseEntry` items alongside `snooze_count`, `escalation_level`, `fallback_action`, and `homework_ready`.
 - **Android UI:** Added `TodayTasksResponse`, `TodayTaskItem`, and `TaskExcuseEntry` DTOs, `BackendOrchestratorRestClient.fetchTodayTasks()`, and `TodayTasksScreen` (`android-app/app/src/main/java/ai/lifemanager/escalator/tasks/TodayTasksScreen.kt`), accessible from `SetupScreen` (`Задачи на сегодня`) in `MainActivity` with saved-state preservation across configuration changes.
 - **Verification:** Added backend unit and PostgreSQL integration tests in `backend/tests/test_today_tasks.py` and JVM contract tests in `BackendOrchestratorRestClientTest`.
+
+---
+
+## ADR-043 — In-app homework draft review and completion workflow (P-05)
+- **Date:** 2026-11-07
+- **Status:** Accepted
+- **Backend contract:** `POST /api/v1/tasks/{task_id}/artifact/review` (`backend/app/api/artifacts.py`, `MemoryRepository.review_homework_artifact`) locks the owner's task row (`FOR UPDATE OF t`), returns 404 for missing/foreign tasks and 409 if the homework draft is not `ready`, transitions `tasks_state_machine.status` to `completed`, and appends a `homework_reviewed` event to `episodic_logs` while leaving `homework_jobs.artifact_key` intact. Repeat calls on an already-completed task are idempotent.
+- **Android UI:** `BackendOrchestratorRestClient.fetchHomeworkArtifact` fetches the Markdown draft from `GET /api/v1/tasks/{task_id}/artifact`, and `markHomeworkReviewed` posts to `/api/v1/tasks/{task_id}/artifact/review`. `TodayTasksScreen` exposes `Открыть черновик` for tasks with `homeworkReady == true`, renders the full Markdown draft inline with `Отметить проверенным` and `Закрыть черновик`, and removes the completed task from the active Today list upon server confirmation.
+- **Verification:** Added backend unit and PostgreSQL integration tests in `backend/tests/test_today_tasks.py` and JVM contract tests in `BackendOrchestratorRestClientTest`.

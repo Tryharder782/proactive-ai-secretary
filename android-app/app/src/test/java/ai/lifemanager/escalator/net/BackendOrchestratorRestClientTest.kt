@@ -369,4 +369,23 @@ class BackendOrchestratorRestClientTest {
         assertEquals("GET", req.method)
         assertEquals("/prefix/api/v1/tasks/today", req.path)
     }
+
+    @Test
+    fun homeworkArtifactDownloadAndReviewUseTypedContracts() = runBlocking {
+        server.enqueue(MockResponse().setBody("# Лабораторная работа\nГотовый черновик."))
+        val draft = client.fetchHomeworkArtifact("task-hw-1") as BackendResult.Success
+        assertEquals("# Лабораторная работа\nГотовый черновик.", draft.value)
+        val getReq = server.takeRequest()
+        assertEquals("GET", getReq.method)
+        assertEquals("/prefix/api/v1/tasks/task-hw-1/artifact", getReq.path)
+
+        server.enqueue(MockResponse().setBody("""{"task_id":"task-hw-1","status":"completed","reviewed":true}"""))
+        val reviewed = client.markHomeworkReviewed("task-hw-1") as BackendResult.Success
+        assertEquals("task-hw-1", reviewed.value.taskId)
+        assertEquals("completed", reviewed.value.status)
+        assertTrue(reviewed.value.reviewed)
+        val postReq = server.takeRequest()
+        assertEquals("POST", postReq.method)
+        assertEquals("/prefix/api/v1/tasks/task-hw-1/artifact/review", postReq.path)
+    }
 }

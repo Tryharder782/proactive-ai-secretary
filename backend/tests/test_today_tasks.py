@@ -2,18 +2,18 @@
 
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
 import pytest
 
-from app.api import tasks
+from app.api import artifacts, tasks
 from app.db.repository import MemoryRepository
 from app.main import create_app
 from app.runtime import AppState
 from app.schemas.persona import UserPersonaState
-from app.schemas.tools import CreateTaskArgs, RescheduleTaskArgs
+from app.schemas.tools import CreateTaskArgs, DelegateHomeworkWorkerArgs, RescheduleTaskArgs
 from tests.test_interactions import USER_ID, state  # noqa: F401
 
 
@@ -134,3 +134,105 @@ async def test_list_today_tasks_returns_local_times_snooze_history_and_escalatio
     assert item["deadline_local_iso"].endswith("+03:00")
     assert len(item["excuse_history"]) == 1
     assert item["excuse_history"][0]["excuse"] == "Устал после пар"
+
+
+async def test_review_homework_artifact_endpoint_handles_success_missing_and_not_ready(
+    state: AppState,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task_id = "00000000-0000-0000-0000-000000000022"
+    repo = Mock(
+        review_homework_artifact=AsyncMock(
+            side_effect=[
+                {"task_id": task_id, "status": "completed", "reviewed": True},
+                LookupError("missing"),
+                ValueError("not ready"),
+            ]
+        )
+    )
+    monkeypatch.setattr(artifacts, "MemoryRepository", Mock(return_value=repo))
+
+    app = create_app()
+    app.state.runtime = state
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": "Bearer test-device-token"},
+    ) as http:
+        ok = await http.post(f"/api/v1/tasks/{task_id}/artifact/review")
+        assert ok.status_code == 200
+        assert ok.json() == {"task_id": task_id, "status": "completed", "reviewed": True}
+
+        missing = await http.post(f"/api/v1/tasks/{task_id}/artifact/review")
+        assert missing.status_code == 404
+
+        not_ready = await http.post(f"/api/v1/tasks/{task_id}/artifact/review")
+        assert not_ready.status_code == 409
+
+
+@pytest.mark.integration
+async def test_review_homework_artifact_marks_task_completed_and_logs_episodic_event(
+    database_repo: tuple[MemoryRepository, asyncpg.Connection],
+) -> None:
+    repo, conn = database_repo
+    owner = await conn.fetchval("INSERT INTO user_persona_state DEFAULT VALUES RETURNING user_id")
+    other = await conn.fetchval("INSERT INTO user_persona_state DEFAULT VALUES RETURNING user_id")
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    task_id_str = await repo.create_task_record(
+        owner,
+        CreateTaskArgs(
+            title="Лабораторная по сетям",
+            category="study_routine",
+            scheduled_at_iso=(now + timedelta(hours=2)).isoformat(),
+            delegatable_to_ai=True,
+        ),
+    )
+    task_id = UUID(task_id_str)
+    gen = await repo.queue_homework(
+        owner,
+        DelegateHomeworkWorkerArgs(
+            task_id=task_id_str,
+            subject="Компьютерные сети",
+            assignment_prompt="Напиши отчёт по лабораторной работе",
+            target_ready_by_iso=(now + timedelta(hours=1)).isoformat(),
+        ),
+    )
+
+    # Reviewing before the draft is ready fails with ValueError.
+    with pytest.raises(ValueError):
+        await repo.review_homework_artifact(owner, task_id)
+
+    claim = await repo.claim_homework(owner, task_id, gen)
+    assert claim is not None
+    lease = claim["lease_token"]
+    assert await repo.checkpoint_homework(owner, task_id, gen, f"{owner}/{task_id}/{lease}.md", "hw-1", lease_token=lease)
+    assert await repo.complete_homework(owner, task_id, gen, f"{owner}/{task_id}/{lease}.md", "hw-1", lease_token=lease)
+
+    # Foreign user cannot review another user's draft.
+    with pytest.raises(LookupError):
+        await repo.review_homework_artifact(other, task_id)
+
+    # Owner reviews the ready draft -> task becomes completed and episodic_logs records homework_reviewed.
+    reviewed = await repo.review_homework_artifact(owner, task_id)
+    assert reviewed == {"task_id": task_id_str, "status": "completed", "reviewed": True}
+    assert await conn.fetchval("SELECT status::text FROM tasks_state_machine WHERE id = $1", task_id) == "completed"
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM episodic_logs WHERE user_id = $1 AND task_id = $2 AND event_type = 'homework_reviewed'",
+            owner,
+            task_id,
+        )
+        == 1
+    )
+    # Repeat review is idempotent and does not duplicate episodic_logs.
+    reviewed_again = await repo.review_homework_artifact(owner, task_id)
+    assert reviewed_again == {"task_id": task_id_str, "status": "completed", "reviewed": True}
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM episodic_logs WHERE user_id = $1 AND task_id = $2 AND event_type = 'homework_reviewed'",
+            owner,
+            task_id,
+        )
+        == 1
+    )
+

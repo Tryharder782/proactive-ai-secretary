@@ -3,6 +3,7 @@
 package ai.lifemanager.escalator.net
 
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
+import ai.lifemanager.escalator.net.dto.HomeworkReviewResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialListResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
@@ -102,6 +103,18 @@ class BackendOrchestratorRestClient(
     suspend fun fetchTodayTasks(): BackendResult<TodayTasksResponse> =
         get("/api/v1/tasks/today")
 
+    suspend fun fetchHomeworkArtifact(taskId: String): BackendResult<String> {
+        val trimmed = taskId.trim()
+        if (trimmed.isEmpty()) return invalidResponse()
+        return executeRawTextRequest("/api/v1/tasks/$trimmed/artifact")
+    }
+
+    suspend fun markHomeworkReviewed(taskId: String): BackendResult<HomeworkReviewResponse> {
+        val trimmed = taskId.trim()
+        if (trimmed.isEmpty()) return invalidResponse()
+        return post("/api/v1/tasks/$trimmed/artifact/review", "{}")
+    }
+
     private suspend inline fun <reified T> get(
         path: String,
         crossinline validate: (String) -> Unit = {}
@@ -159,6 +172,44 @@ class BackendOrchestratorRestClient(
                                 invalidResponse()
                             } catch (error: ClassCastException) {
                                 invalidResponse()
+                            }
+                        }
+                    }
+                    continuation.resume(result)
+                }
+            })
+        }
+    }
+
+    private suspend fun executeRawTextRequest(path: String): BackendResult<String> {
+        val call = try {
+            val request = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}$path")
+                .header("Authorization", "Bearer $deviceToken")
+                .get()
+                .build()
+            callFactory.newCall(request)
+        } catch (error: IllegalArgumentException) {
+            return BackendResult.Failure(BackendResult.Kind.CONFIGURATION, "Некорректный адрес сервера в настройках приложения.")
+        }
+
+        return suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resume(networkFailure(e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = response.use {
+                        if (!it.isSuccessful) {
+                            httpFailure(it.code)
+                        } else {
+                            try {
+                                val text = it.body?.string().orEmpty()
+                                if (text.isBlank()) invalidResponse() else BackendResult.Success(text)
+                            } catch (error: IOException) {
+                                networkFailure(error)
                             }
                         }
                     }

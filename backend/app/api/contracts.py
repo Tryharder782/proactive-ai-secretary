@@ -164,3 +164,10 @@ class TodayTasksResponse(BaseModel):
     current_resistance_level: int
     tasks: List[TodayTaskItem] = Field(default_factory=list)
 
+
+class HomeworkReviewResponse(BaseModel):
+    task_id: str
+    status: Literal["completed"] = "completed"
+    reviewed: bool = True
+
+

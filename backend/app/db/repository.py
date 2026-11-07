@@ -489,6 +489,53 @@ class MemoryRepository:
             "tasks": tasks,
         }
 
+    async def review_homework_artifact(self, user_id: UUID, task_id: UUID) -> dict[str, Any]:
+        """Marks a ready homework draft as reviewed by the user and completes the task."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                """
+                SELECT
+                    t.status::text AS task_status,
+                    t.ai_worker_artifact_url,
+                    j.status AS job_status,
+                    j.artifact_key
+                FROM tasks_state_machine t
+                LEFT JOIN homework_jobs j ON j.task_id = t.id
+                WHERE t.id = $1 AND t.user_id = $2
+                FOR UPDATE OF t
+                """,
+                task_id,
+                user_id,
+            )
+            if row is None:
+                raise LookupError("Task not found")
+            if row["job_status"] != "ready" and not row["ai_worker_artifact_url"]:
+                raise ValueError("Homework draft is not ready")
+            if row["task_status"] != "completed":
+                await conn.execute(
+                    """
+                    UPDATE tasks_state_machine
+                    SET status = 'completed'::task_status, updated_at = NOW()
+                    WHERE id = $1 AND user_id = $2
+                    """,
+                    task_id,
+                    user_id,
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
+                    VALUES ($1, $2, 'homework_reviewed', 'Черновик проверен и принят пользователем.', $3::jsonb)
+                    """,
+                    user_id,
+                    task_id,
+                    json.dumps({"task_id": str(task_id), "artifact_key": row["artifact_key"]}),
+                )
+            return {
+                "task_id": str(task_id),
+                "status": "completed",
+                "reviewed": True,
+            }
+
     async def create_task_record(self, user_id: UUID, args: CreateTaskArgs) -> str:
         async with self.pool.acquire() as conn:
             scheduled_dt = datetime.fromisoformat(args.scheduled_at_iso)

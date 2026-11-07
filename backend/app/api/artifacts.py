@@ -6,6 +6,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.api.auth import get_user_id
+from app.api.contracts import HomeworkReviewResponse
 from app.db.repository import MemoryRepository
 from app.runtime import AppState, get_db, get_runtime
 
@@ -48,3 +49,21 @@ async def get_task_artifact(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.post("/api/v1/tasks/{task_id}/artifact/review", response_model=HomeworkReviewResponse)
+async def review_task_artifact(
+    task_id: UUID,
+    user_id: UUID = Depends(get_user_id),
+    pool: asyncpg.Pool = Depends(get_db),
+) -> HomeworkReviewResponse:
+    """Marks a ready homework draft as reviewed by the user and completes the routine task."""
+    repo = MemoryRepository(pool)
+    try:
+        result = await repo.review_homework_artifact(user_id, task_id)
+    except LookupError:
+        raise HTTPException(404, "Задача не найдена.") from None
+    except ValueError:
+        raise HTTPException(409, "Черновик ещё не готов к проверке.") from None
+    return HomeworkReviewResponse.model_validate(result)
+
