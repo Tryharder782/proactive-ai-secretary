@@ -61,7 +61,7 @@
 | A-14 | Recover study sessions after lost responses or fresh activity entry | done | A-10 |
 | A-15 | Refresh setup test accessibility state before scrolling | done | A-07 |
 | **Phase 5 — product gaps (need owner decisions first)** ||||
-| P-01 | Identity & auth design | owner | — |
+| P-01 | Identity & auth design | done | — |
 | P-02 | Timezone model | done | — |
 | P-03 | Study materials ingestion | done | B-09 |
 | P-04 | "Today" task screen in the app | done | A-05 |
@@ -864,7 +864,9 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 ## Phase 5 — product gaps
 
-- **P-01 Identity & auth (owner):** single user forever, or multi-user? Google Sign-In? Determines B-12.
+### P-01 — Identity & auth design · done
+- **Depends on:** —
+- **Decision (owner, 2026-11-07):** Retain the single-user / per-device static bearer authentication scheme implemented in `B-12` (`DEVICE_TOKENS` mapping constant-time verified bearer tokens to owner UUIDs, `INTERNAL_API_TOKEN` for `/internal/*`, and `BuildConfig.DEVICE_API_TOKEN` on Android) as the permanent authentication model. No OAuth / Google Sign-In or in-app login screen is required (`ADR-044`).
 
 ### P-02 — Timezone model · done
 - **Depends on:** —
@@ -914,6 +916,7 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-07 | Owner / Antigravity | P-01 | Owner confirmed Option A: keep the static per-device bearer token authentication scheme from `B-12` (`DEVICE_TOKENS` in `.env` and `BuildConfig.DEVICE_API_TOKEN` on Android, plus `INTERNAL_API_TOKEN` for `/internal/*`) as the final identity and auth architecture; no OAuth/login UI required (`ADR-044`). |
 | 2026-11-07 | Antigravity | P-05 | Added `POST /api/v1/tasks/{task_id}/artifact/review` (`MemoryRepository.review_homework_artifact`) marking ready homework tasks `completed` and logging `homework_reviewed`. Added `fetchHomeworkArtifact`, `markHomeworkReviewed`, and in-app draft reader/review controls in `TodayTasksScreen` and `MainActivity`. Added backend unit/PostgreSQL tests and Android JVM contract tests. |
 | 2026-11-07 | Antigravity | P-04 | Added owner-scoped `GET /api/v1/tasks/today` (`MemoryRepository.list_today_tasks`) returning local timestamps, resistance level, escalation level, `snooze_count`, and `excuse_history` with 0 prompt token impact. Added Android `TodayTasksScreen`, DTOs, and `fetchTodayTasks()` in `MainActivity`. Added backend unit/PostgreSQL tests (`test_today_tasks.py`) and Android JVM contract test. |
 | 2026-11-07 | Antigravity | P-03 | Added `009_study_materials_ingestion.sql`, `POST/GET /api/v1/study-materials` with deterministic prefix canonicalization, 200k-char cap, `cache_eligible` (`>=1024` tokens) metadata, and wildcard-safe exact-first `subject_tag` resolution in `fetch_study_material_prefix`. Added Android `ACTION_SEND` (`text/plain`, `text/markdown`) share target on `MainActivity`, `SharedStudyMaterialDraft`, and `StudyMaterialsScreen`. Added backend unit/PostgreSQL tests (`test_study_materials.py`), Android JVM test, and API 37 share-intent UI test. |
