@@ -391,6 +391,104 @@ class MemoryRepository:
             )
             return UserPersonaState.model_validate(persona_dict), active_slice_str
 
+    async def list_today_tasks(self, user_id: UUID) -> dict[str, Any]:
+        """Returns explicit active task fields, snooze/excuse history, and local timestamps for the Today UI."""
+        async with self.pool.acquire() as conn:
+            persona_raw = await conn.fetchval(
+                "SELECT persona_payload FROM user_persona_state WHERE user_id = $1",
+                user_id,
+            )
+            if persona_raw is None:
+                default_persona = UserPersonaState(
+                    identity_summary={},
+                    priority_matrix={},
+                    energy_and_procrastination_patterns={},
+                    current_resistance_level=3,
+                )
+                return {
+                    "timezone": default_persona.identity_summary.timezone,
+                    "current_resistance_level": default_persona.current_resistance_level,
+                    "tasks": [],
+                }
+            persona_dict = json.loads(persona_raw) if isinstance(persona_raw, str) else persona_raw
+            raw_tz = (
+                persona_dict.get("identity_summary", {}).get("timezone")
+                if isinstance(persona_dict, dict) and isinstance(persona_dict.get("identity_summary"), dict)
+                else None
+            )
+            zone = resolve_timezone(str(raw_tz) if raw_tz is not None else None)
+            resistance = (
+                int(persona_dict.get("current_resistance_level", 3))
+                if isinstance(persona_dict, dict) and str(persona_dict.get("current_resistance_level", "")).isdigit()
+                else 3
+            )
+            resistance = max(1, min(5, resistance))
+
+            rows = await conn.fetch(
+                """
+                SELECT
+                    t.id::text AS id,
+                    t.title,
+                    t.category::text AS category,
+                    t.status::text AS status,
+                    format_local_iso_minute(t.scheduled_at, $2) AS scheduled_at_local_iso,
+                    CASE
+                        WHEN t.deadline IS NOT NULL THEN format_local_iso_minute(t.deadline, $2)
+                        ELSE NULL
+                    END AS deadline_local_iso,
+                    t.duration_min,
+                    t.escalation_level::text AS escalation_level,
+                    t.snooze_count,
+                    t.excuse_history,
+                    t.fallback_action,
+                    t.delegatable_to_ai,
+                    (t.ai_worker_artifact_url IS NOT NULL) AS homework_ready
+                FROM tasks_state_machine t
+                WHERE t.user_id = $1
+                  AND t.status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+                  AND t.scheduled_at <= (NOW() + INTERVAL '36 hours')
+                ORDER BY t.scheduled_at ASC, t.created_at ASC
+                """,
+                user_id,
+                zone.key,
+            )
+
+        tasks: list[dict[str, Any]] = []
+        for row in rows:
+            raw_history = row["excuse_history"]
+            parsed_history = json.loads(raw_history) if isinstance(raw_history, str) else (raw_history or [])
+            excuse_entries = [
+                {
+                    "timestamp": str(entry.get("timestamp") or ""),
+                    "excuse": str(entry.get("excuse") or ""),
+                    "new_scheduled_at": str(entry.get("new_scheduled_at") or ""),
+                }
+                for entry in parsed_history
+                if isinstance(entry, dict)
+            ]
+            tasks.append(
+                {
+                    "id": row["id"],
+                    "title": row["title"],
+                    "category": row["category"],
+                    "status": row["status"],
+                    "scheduled_at_local_iso": row["scheduled_at_local_iso"],
+                    "deadline_local_iso": row["deadline_local_iso"],
+                    "duration_min": int(row["duration_min"]),
+                    "escalation_level": row["escalation_level"],
+                    "snooze_count": int(row["snooze_count"]),
+                    "excuse_history": excuse_entries,
+                    "fallback_action": row["fallback_action"],
+                    "delegatable_to_ai": bool(row["delegatable_to_ai"]),
+                    "homework_ready": bool(row["homework_ready"]),
+                }
+            )
+        return {
+            "timezone": zone.key,
+            "current_resistance_level": resistance,
+            "tasks": tasks,
+        }
+
     async def create_task_record(self, user_id: UUID, args: CreateTaskArgs) -> str:
         async with self.pool.acquire() as conn:
             scheduled_dt = datetime.fromisoformat(args.scheduled_at_iso)

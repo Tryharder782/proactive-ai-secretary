@@ -135,3 +135,32 @@ class StudyMaterialResponse(BaseModel):
 
 class StudyMaterialListResponse(BaseModel):
     items: List[StudyMaterialResponse] = Field(default_factory=list)
+
+
+class TaskExcuseEntry(BaseModel):
+    timestamp: str = ""
+    excuse: str = ""
+    new_scheduled_at: str = ""
+
+
+class TodayTaskItem(BaseModel):
+    id: str
+    title: str
+    category: Literal["study_routine", "study_exam", "project", "life"]
+    status: Literal["pending", "in_progress", "snoozed", "delegated", "completed", "failed_abandoned"]
+    scheduled_at_local_iso: str
+    deadline_local_iso: Optional[str] = None
+    duration_min: int
+    escalation_level: EscalationLevelEnum
+    snooze_count: int = 0
+    excuse_history: List[TaskExcuseEntry] = Field(default_factory=list)
+    fallback_action: Optional[str] = None
+    delegatable_to_ai: bool = False
+    homework_ready: bool = False
+
+
+class TodayTasksResponse(BaseModel):
+    timezone: str
+    current_resistance_level: int
+    tasks: List[TodayTaskItem] = Field(default_factory=list)
+

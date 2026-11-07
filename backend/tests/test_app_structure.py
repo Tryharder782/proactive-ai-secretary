@@ -61,6 +61,22 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     }
     list_schema = actual["components"]["schemas"].pop("StudyMaterialListResponse")
     assert "items" in list_schema["properties"]
+    today_route = actual["paths"].pop("/api/v1/tasks/today")["get"]
+    assert today_route["security"] == [{"HTTPBearer": []}]
+    excuse_schema = actual["components"]["schemas"].pop("TaskExcuseEntry")
+    assert "excuse" in excuse_schema["properties"]
+    today_item_schema = actual["components"]["schemas"].pop("TodayTaskItem")
+    assert set(today_item_schema["required"]) == {
+        "id",
+        "title",
+        "category",
+        "status",
+        "scheduled_at_local_iso",
+        "duration_min",
+        "escalation_level",
+    }
+    today_resp_schema = actual["components"]["schemas"].pop("TodayTasksResponse")
+    assert set(today_resp_schema["required"]) == {"timezone", "current_resistance_level"}
     assert actual == baseline
 
 

@@ -1,0 +1,25 @@
+package ai.lifemanager.escalator.net.dto
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class TodayTaskItem(
+    val id: String,
+    val title: String,
+    val category: String,
+    val status: String,
+    @SerialName("scheduled_at_local_iso") val scheduledAtLocalIso: String,
+    @SerialName("deadline_local_iso") val deadlineLocalIso: String? = null,
+    @SerialName("duration_min") val durationMin: Int,
+    @SerialName("escalation_level") val escalationLevel: EscalationLevel,
+    @SerialName("snooze_count") val snoozeCount: Int = 0,
+    @SerialName("excuse_history") val excuseHistory: List<TaskExcuseEntry> = emptyList(),
+    @SerialName("fallback_action") val fallbackAction: String? = null,
+    @SerialName("delegatable_to_ai") val delegatableToAi: Boolean = false,
+    @SerialName("homework_ready") val homeworkReady: Boolean = false
+) {
+    init {
+        require(id.isNotBlank() && title.isNotBlank() && scheduledAtLocalIso.isNotBlank() && durationMin > 0)
+    }
+}

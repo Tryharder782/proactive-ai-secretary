@@ -38,7 +38,8 @@ fun SetupScreen(
     onRefresh: () -> Unit,
     onConfirmRationale: () -> Unit,
     onDismissRationale: () -> Unit,
-    onOpenMaterials: (() -> Unit)? = null
+    onOpenMaterials: (() -> Unit)? = null,
+    onOpenTodayTasks: (() -> Unit)? = null
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
@@ -59,6 +60,11 @@ fun SetupScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(onClick = onRefresh, enabled = !busy) {
                                 Text(stringResource(R.string.setup_refresh))
+                            }
+                            if (onOpenTodayTasks != null) {
+                                OutlinedButton(onClick = onOpenTodayTasks, enabled = !busy) {
+                                    Text("Задачи на сегодня")
+                                }
                             }
                             if (onOpenMaterials != null) {
                                 OutlinedButton(onClick = onOpenMaterials, enabled = !busy) {

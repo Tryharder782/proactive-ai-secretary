@@ -323,4 +323,50 @@ class BackendOrchestratorRestClientTest {
         assertEquals("GET", getReq.method)
         assertEquals("/prefix/api/v1/study-materials", getReq.path)
     }
+
+    @Test
+    fun todayTasksFetchParsesTasksSnoozeHistoryAndEscalation() = runBlocking {
+        val todayJson = """
+            {
+              "timezone": "Europe/Moscow",
+              "current_resistance_level": 4,
+              "tasks": [
+                {
+                  "id": "task-1",
+                  "title": "Сети: BGP",
+                  "category": "study_exam",
+                  "status": "snoozed",
+                  "scheduled_at_local_iso": "2026-11-07T21:00+03:00",
+                  "deadline_local_iso": "2026-11-08T12:00+03:00",
+                  "duration_min": 45,
+                  "escalation_level": "fullscreen_lock",
+                  "snooze_count": 2,
+                  "excuse_history": [
+                    {
+                      "timestamp": "2026-11-07T15:00:00Z",
+                      "excuse": "Устал после пар",
+                      "new_scheduled_at": "2026-11-07T21:00+03:00"
+                    }
+                  ],
+                  "fallback_action": "15 минут разбора BGP",
+                  "delegatable_to_ai": false,
+                  "homework_ready": false
+                }
+              ]
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setBody(todayJson))
+        val res = client.fetchTodayTasks() as BackendResult.Success
+        assertEquals("Europe/Moscow", res.value.timezone)
+        assertEquals(4, res.value.currentResistanceLevel)
+        assertEquals(1, res.value.tasks.size)
+        val item = res.value.tasks[0]
+        assertEquals("Сети: BGP", item.title)
+        assertEquals(EscalationLevel.FULLSCREEN_LOCK, item.escalationLevel)
+        assertEquals(2, item.snoozeCount)
+        assertEquals("Устал после пар", item.excuseHistory[0].excuse)
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/prefix/api/v1/tasks/today", req.path)
+    }
 }

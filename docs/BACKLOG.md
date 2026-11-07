@@ -64,7 +64,7 @@
 | P-01 | Identity & auth design | owner | — |
 | P-02 | Timezone model | done | — |
 | P-03 | Study materials ingestion | done | B-09 |
-| P-04 | "Today" task screen in the app | todo | A-05 |
+| P-04 | "Today" task screen in the app | done | A-05 |
 | P-05 | Review homework drafts on the phone | todo | B-14, A-05 |
 | P-06 | Backend deployment target (public HTTPS/WSS) | owner | B-15 |
 
@@ -888,7 +888,15 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
   - `fetch_study_material_prefix` prioritizes exact tag matches over shorter substrings and never treats `%`/`_` in `subject_tag` as SQL wildcards.
   - Sharing text to the Android app opens `StudyMaterialsScreen` pre-populated with the shared subject/title/text and saves it via `/api/v1/study-materials`.
 
-- **P-04 Today screen:** list of active tasks, snooze history, current escalation.
+### P-04 — "Today" task screen in the app · done
+- **Depends on:** A-05
+- **Scope:**
+  - Owner-authenticated `GET /api/v1/tasks/today` endpoint (`backend/app/api/tasks.py`) returning the user's configured `timezone`, `current_resistance_level`, and active 36-hour tasks with local ISO times (`scheduled_at_local_iso`, `deadline_local_iso`), `escalation_level`, `snooze_count`, full `excuse_history`, `fallback_action`, and `homework_ready` (0 prompt token cost).
+  - Android `TodayTasksScreen` + DTOs (`TodayTasksResponse`, `TodayTaskItem`, `TaskExcuseEntry`) + `BackendOrchestratorRestClient.fetchTodayTasks()` wired into `MainActivity` and `SetupScreen` (`Задачи на сегодня`).
+- **Acceptance:**
+  - `GET /api/v1/tasks/today` selects only explicit UI fields (never `SELECT *` into a prompt) and formats timestamps in the user's local timezone.
+  - Android `TodayTasksScreen` renders active tasks, Russian category/status/escalation badges, fallback action, and full snooze/excuse history.
+
 - **P-05 Homework review:** open drafted artifact on the phone, mark reviewed.
 - **P-06 Deployment (owner):** where the backend runs (VPS / Cloud Run / home server + tunnel); TLS for WSS.
 
@@ -898,6 +906,7 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-07 | Antigravity | P-04 | Added owner-scoped `GET /api/v1/tasks/today` (`MemoryRepository.list_today_tasks`) returning local timestamps, resistance level, escalation level, `snooze_count`, and `excuse_history` with 0 prompt token impact. Added Android `TodayTasksScreen`, DTOs, and `fetchTodayTasks()` in `MainActivity`. Added backend unit/PostgreSQL tests (`test_today_tasks.py`) and Android JVM contract test. |
 | 2026-11-07 | Antigravity | P-03 | Added `009_study_materials_ingestion.sql`, `POST/GET /api/v1/study-materials` with deterministic prefix canonicalization, 200k-char cap, `cache_eligible` (`>=1024` tokens) metadata, and wildcard-safe exact-first `subject_tag` resolution in `fetch_study_material_prefix`. Added Android `ACTION_SEND` (`text/plain`, `text/markdown`) share target on `MainActivity`, `SharedStudyMaterialDraft`, and `StudyMaterialsScreen`. Added backend unit/PostgreSQL tests (`test_study_materials.py`), Android JVM test, and API 37 share-intent UI test. |
 | 2026-11-07 | Antigravity | P-02 | Added `IdentitySummary.timezone` (IANA-validated, default `Asia/Tokyo`) and migration `008_user_timezones.sql` (`format_local_iso_minute`, 3-arg `get_active_tasks_slice`, `user_archivist_due_date`). Rendered `<ACTIVE_TASKS_36H>` and REST/Live `<RUNTIME_STATE now="...">` in each user's local timezone and updated Nightly Archivist polling/consolidation to run at each user's local 03:00 with fallback to `ARCHIVIST_TIMEZONE`. Added 10 unit/PostgreSQL tests in `test_timezones.py`; Ruff and 409 backend tests (122 PostgreSQL) pass. |
 | 2026-11-06 | Antigravity | A-14 | Added migration `007_study_session_recovery.sql` and owner-scoped `GET /api/v1/subagent/study-session` (`/{task_id}`) recovery for active sessions (`opening_question`, `last_answer`, `deadline_epoch_ms`, `remaining_seconds`) and validated `StudyMasteryReport` completions with 0 prompt token impact. Restored Android `StudySprintScreen` after ambiguous failures, process/state loss, fresh entry, and assistant overlay handoff (`Открыть учебный спринт`) without unlocking on timer expiry. Added 18 backend, 4 JVM, and 2 API 37 tests; all 81 JVM, 44 ordinary API 37 tests, `assembleDebug`, `lintDebug`, Ruff and 399 backend tests (120 PostgreSQL) pass. |

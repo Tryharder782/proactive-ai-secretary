@@ -8,10 +8,12 @@ import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.BackendResult
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
+import ai.lifemanager.escalator.net.dto.TodayTasksResponse
 import ai.lifemanager.escalator.onboarding.OnboardingSettings
 import ai.lifemanager.escalator.onboarding.SetupCapability
 import ai.lifemanager.escalator.onboarding.SetupItem
 import ai.lifemanager.escalator.onboarding.SetupScreen
+import ai.lifemanager.escalator.tasks.TodayTasksScreen
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -33,6 +35,8 @@ class MainActivity : ComponentActivity() {
     private val rationale = mutableStateOf<SetupCapability?>(null)
 
     private val showMaterials = mutableStateOf(false)
+    private val showTodayTasks = mutableStateOf(false)
+    private val todayTasks = mutableStateOf<TodayTasksResponse?>(null)
     private val materialSubject = mutableStateOf("")
     private val materialTitle = mutableStateOf("")
     private val materialContent = mutableStateOf("")
@@ -50,10 +54,12 @@ class MainActivity : ComponentActivity() {
         refresh()
         if (savedInstanceState != null) {
             showMaterials.value = savedInstanceState.getBoolean(KEY_SHOW_MATERIALS, false)
+            showTodayTasks.value = savedInstanceState.getBoolean(KEY_SHOW_TODAY_TASKS, false)
             materialSubject.value = savedInstanceState.getString(KEY_MATERIAL_SUBJECT).orEmpty()
             materialTitle.value = savedInstanceState.getString(KEY_MATERIAL_TITLE).orEmpty()
             materialContent.value = savedInstanceState.getString(KEY_MATERIAL_CONTENT).orEmpty()
             if (showMaterials.value) refreshMaterials()
+            if (showTodayTasks.value) refreshTodayTasks()
         } else {
             consumeShareIntent(intent)
         }
@@ -76,6 +82,17 @@ class MainActivity : ComponentActivity() {
                         showMaterials.value = false
                     }
                 )
+            } else if (showTodayTasks.value) {
+                TodayTasksScreen(
+                    state = todayTasks.value,
+                    busy = busy.value,
+                    message = message.value,
+                    onRefresh = ::refreshTodayTasks,
+                    onBack = {
+                        message.value = null
+                        showTodayTasks.value = false
+                    }
+                )
             } else {
                 SetupScreen(
                     items = items.value,
@@ -92,8 +109,15 @@ class MainActivity : ComponentActivity() {
                     onDismissRationale = { rationale.value = null },
                     onOpenMaterials = {
                         message.value = null
+                        showTodayTasks.value = false
                         showMaterials.value = true
                         refreshMaterials()
+                    },
+                    onOpenTodayTasks = {
+                        message.value = null
+                        showMaterials.value = false
+                        showTodayTasks.value = true
+                        refreshTodayTasks()
                     }
                 )
             }
@@ -109,6 +133,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_SHOW_MATERIALS, showMaterials.value)
+        outState.putBoolean(KEY_SHOW_TODAY_TASKS, showTodayTasks.value)
         outState.putString(KEY_MATERIAL_SUBJECT, materialSubject.value)
         outState.putString(KEY_MATERIAL_TITLE, materialTitle.value)
         outState.putString(KEY_MATERIAL_CONTENT, materialContent.value)
@@ -151,6 +176,21 @@ class MainActivity : ComponentActivity() {
             try {
                 when (val res = restClient().fetchStudyMaterials()) {
                     is BackendResult.Success -> materials.value = res.value.items
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun refreshTodayTasks() {
+        if (busy.value) return
+        busy.value = true
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().fetchTodayTasks()) {
+                    is BackendResult.Success -> todayTasks.value = res.value
                     is BackendResult.Failure -> message.value = res.message
                 }
             } finally {
@@ -249,6 +289,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val KEY_SHOW_MATERIALS = "show_materials"
+        private const val KEY_SHOW_TODAY_TASKS = "show_today_tasks"
         private const val KEY_MATERIAL_SUBJECT = "material_subject"
         private const val KEY_MATERIAL_TITLE = "material_title"
         private const val KEY_MATERIAL_CONTENT = "material_content"
