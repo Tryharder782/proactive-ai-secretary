@@ -1038,6 +1038,10 @@ to the setup checklist. The supported invocation path must lead to an actual ass
   A follow-up explicitly selects Live `BLOCKING` tool behavior (ADR-049); real SDK probe with all
   six blocking declarations returned audio and a Russian acknowledgement of the injected device
   failure after one synthetic create_task call. No real task, timer or audio playback was produced.
+  Final cloud revision `8b423c34fdec22846d0012445790ea3b512704f5` is healthy; external HTTPS status,
+  diagnostics and unauthenticated rejection pass. Runtime inspection confirms all six declarations
+  are BLOCKING. A clean, same-certificate APK of that revision is built but has not been installed
+  on the disconnected phone. The current phone APK is still the earlier P-09 revision 875c95a.
 
 ### P-16 — Cancel the correct running timer · todo
 - **Depends on:** P-10, P-15
@@ -1077,6 +1081,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-10 | Codex | P-15 (final cloud rollout) | Deployed 8b423c3 API-only with rollback source/image preserved. Public health=200; authenticated status/diagnostics=200 and unauthenticated=401; runtime confirms SDK 2.34.0 and all six Live declarations BLOCKING. Prepared clean matching-revision APK with the same signing certificate; it is not installed on the disconnected phone, so physical P-15 acceptance remains open. Stopped the test emulator and local dev-API, retaining test PostgreSQL and all data; the cloud server remains running. |
 | 2026-11-10 | Codex | P-15 (provider ordering) | Deployed 20db7fd API-only; public revision/SDK/auth checks pass, original artifact volume retained. Current Google docs revealed 3.8 Live defaults to nonblocking tools; verified Behavior.BLOCKING in installed SDK, made it explicit and reran Ruff/all 435 backend tests. A real synthetic blocking Live probe made one create_task call, accepted an injected device failure and returned 255840 PCM bytes plus a failure-acknowledging Russian transcript; no DB/device effects or playback. Kept P-15 open for physical APK/receipt acceptance; moved future cost tracking P-18 to post-beta. |
 | 2026-11-10 | Codex | P-15 (implementation); P-17 | Added negotiated, same-WebSocket device receipts before Live function responses, a three-second supported-client timeout, immediate unknown for legacy APKs, strict receipt validation and cached receipts without replaying lock actions. Android separates persisted reminders from unconfirmed/failed Clock requests; removed unconditional timer-start UI claims. Added truthful unsupported-cancellation guidance while P-16 remains open. Ruff/435 PostgreSQL-backed tests, 89 JVM tests, APK/test APK builds and lint pass. One isolated API 37 instrumentation test passes with real scheduler storage and injected Clock failure; no provider/mic calls or global data reset. Final prompt probe: 2550 input without tools, 4581 with tools/repeated, 0 cached. Recorded the owner's inappropriate study-lock timer expiry as P-17. P-15 remains open for phone acceptance. |
 | 2026-11-10 | Owner / Codex | P-18 | Recorded the requested future token/USD spending section with detailed per-model/purpose/time history, totals, versioned rates and explicit unknown/billing-credit distinctions. Told owner the phone can be disconnected; the next physical install/check will be requested when a concrete build is ready. |
