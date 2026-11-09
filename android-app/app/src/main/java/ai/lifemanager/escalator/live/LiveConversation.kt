@@ -58,6 +58,12 @@ class LiveConversation(
                         is LiveEvent.ToolCancelled -> LiveToolAction.Rejected("Запрошена отмена команды. Уже выполненные действия не отменяются; ожидаю результат сервера.")
                         else -> null
                     }
+                    if (event is LiveEvent.ToolResult && event.callId != null && action != null) {
+                        lifetime.checkActive()
+                        val receipt = handler?.receiptFor(event, action) ?: DeviceEffectReceipt.from(event.callId, action)
+                        lifetime.checkActive()
+                        connection.get()?.sendDeviceReceipt(receipt)
+                    }
                     if (action is LiveToolAction.AlarmSynced && action.generation != null) {
                         expectedLockedGeneration = action.generation
                     }

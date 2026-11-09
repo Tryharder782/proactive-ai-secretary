@@ -19,7 +19,7 @@ class LiveToolHandler private constructor(
     private val checkActive: () -> Unit
 ) {
     private val mutex = Mutex()
-    private val applied = mutableSetOf<String>()
+    private val applied = mutableMapOf<String, DeviceEffectReceipt>()
 
     suspend fun handle(event: LiveEvent.ToolResult): LiveToolAction = mutex.withLock {
         checkActive()
@@ -30,10 +30,10 @@ class LiveToolHandler private constructor(
             val completed = when (action) {
                 is LiveToolAction.TaskCreated -> {
                     val updated = action.directive?.let { replace(it) }
-                    if (action.timerSeconds != null && action.timerSeconds > 0) {
+                    val clockStatus = if (action.timerSeconds != null && action.timerSeconds > 0) {
                         startSystemClockTimer(action.timerSeconds, action.title)
-                    }
-                    action.copy(generation = updated?.generation)
+                    } else ClockTimerRequestStatus.NOT_REQUESTED
+                    action.copy(generation = updated?.generation, clockStatus = clockStatus)
                 }
                 is LiveToolAction.Rescheduled -> {
                     val confirmation = action.confirmation
@@ -58,13 +58,18 @@ class LiveToolHandler private constructor(
                 }
                 else -> action
             }
-            if (completed !is LiveToolAction.Rejected) applied.add(key)
+            if (completed !is LiveToolAction.Rejected) applied[key] = DeviceEffectReceipt.from(event.callId ?: key, completed)
             completed
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             LiveToolAction.Rejected("Сервер подтвердил команду, но напоминание на телефоне не обновлено. Блокировка остаётся; проверьте разрешения и актуальное расписание.")
         }
+    }
+
+    suspend fun receiptFor(event: LiveEvent.ToolResult, action: LiveToolAction): DeviceEffectReceipt = mutex.withLock {
+        val key = event.callId ?: "${event.name}:${event.result}"
+        applied[key] ?: DeviceEffectReceipt.from(event.callId ?: key, action)
     }
 
     private suspend fun replace(directive: AndroidAlarmDirective): StoredAlarm {
@@ -74,8 +79,8 @@ class LiveToolHandler private constructor(
         return updated
     }
 
-    private fun startSystemClockTimer(seconds: Int, message: String) {
-        runCatching {
+    private fun startSystemClockTimer(seconds: Int, message: String): ClockTimerRequestStatus {
+        return try {
             val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
                 putExtra(AlarmClock.EXTRA_LENGTH, seconds)
                 putExtra(AlarmClock.EXTRA_MESSAGE, message)
@@ -83,6 +88,9 @@ class LiveToolHandler private constructor(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
+            ClockTimerRequestStatus.REQUEST_SENT
+        } catch (_: Exception) {
+            ClockTimerRequestStatus.FAILED
         }
     }
 

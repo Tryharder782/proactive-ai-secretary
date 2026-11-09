@@ -160,7 +160,8 @@ class LiveShutdownRaceTest {
         live.close()
         withTimeout(2000) { live.awaitClosed() }
         assertEquals(1, socket.cancelled.get())
-        assertEquals(listOf("{\"type\":\"audio_stream_end\"}", "{\"type\":\"session_end\"}"), socket.texts.toList())
+        assertEquals(listOf("{\"type\":\"client_capabilities\",\"device_receipts\":1}",
+            "{\"type\":\"audio_stream_end\"}", "{\"type\":\"session_end\"}"), socket.texts.toList())
         assertEquals(1, fixture.sockets.size)
 
         val second = Fixture()

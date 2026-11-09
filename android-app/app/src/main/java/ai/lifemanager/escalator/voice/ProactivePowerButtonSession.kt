@@ -100,7 +100,10 @@ class ProactivePowerButtonSession(
                 lastExecutedToolState.value = when (action) {
                     is LiveToolAction.Rejected -> action.message
                     is LiveToolAction.TaskCreated -> when {
-                        action.timerSeconds != null -> "Таймер запущен (Часы + будильник): ${action.title}"
+                        action.timerSeconds != null -> when (action.clockStatus) {
+                            ai.lifemanager.escalator.live.ClockTimerRequestStatus.REQUEST_SENT -> "Напоминание сохранено; в Часы отправлен запрос. Запуск таймера не подтверждён: ${action.title}"
+                            else -> "Напоминание сохранено; таймер в Часах не подтверждён: ${action.title}"
+                        }
                         action.directive != null -> "Задача и будильник сохранены: ${action.title}"
                         else -> "Задача создана: ${action.title}"
                     }

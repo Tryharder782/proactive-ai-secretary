@@ -10,6 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from google.genai import types
+from pydantic import ValidationError
 
 from app.api.auth import get_ws_user_id
 
@@ -18,10 +19,12 @@ from app.prompts import build_orchestrator_system_prompt, build_orchestrator_tur
 from app.runtime import AppState, get_runtime
 from app.schemas.tools import ORCHESTRATOR_TOOL_DECLARATIONS
 from app.services.llm import connect_live
+from app.services.device_feedback import DeviceReceipt
 from app.services.tools import BackgroundJob, ToolContext, ToolOutcome, dispatch
 
 logger = logging.getLogger("proactive_ai_backend")
 router = APIRouter()
+DEVICE_RECEIPT_TIMEOUT_SECONDS = 3.0
 
 
 def live_config(system_prompt: str) -> types.LiveConnectConfig:
@@ -85,6 +88,46 @@ class LiveToolQueue:
         self.cancelled: set[str] = set()
         self.running: set[str] = set()
         self.rounds = 0
+        self.pending_receipts: dict[str, asyncio.Future[DeviceReceipt]] = {}
+        self.receipts_supported = False
+
+    def receive_receipt(self, control: dict[str, Any]) -> None:
+        try:
+            receipt = DeviceReceipt.model_validate(control)
+        except ValidationError:
+            return
+        pending = self.pending_receipts.get(receipt.call_id)
+        if pending is not None and not pending.done():
+            pending.set_result(receipt)
+
+    async def notify_device(self, call: types.FunctionCall, outcome: ToolOutcome) -> dict[str, str] | None:
+        frame = device_tool_result(call.name, call.id, outcome)
+        if call.id and call.id in self.cancelled:
+            frame["cancel_requested"] = True
+        needs_receipt = not outcome.is_error and (
+            outcome.alarm_directive is not None
+            or call.name == "reschedule_task"
+            or (call.name == "create_task" and not outcome.payload.get("delegated", False))
+        )
+        future = asyncio.get_running_loop().create_future() if needs_receipt and call.id and self.receipts_supported else None
+        if future is not None:
+            self.pending_receipts[call.id] = future
+        try:
+            await self.websocket.send_json(frame)
+            if not needs_receipt:
+                return None
+            if future is not None:
+                try:
+                    async with asyncio.timeout(DEVICE_RECEIPT_TIMEOUT_SECONDS):
+                        return (await future).result()
+                except TimeoutError:
+                    pass
+            return {"status": "unconfirmed", "reminder_status": "unknown", "clock_status": "unknown"}
+        finally:
+            if future is not None:
+                self.pending_receipts.pop(call.id, None)
+                if not future.done():
+                    future.cancel()
 
     def enqueue(self, calls: list[types.FunctionCall]) -> None:
         new_calls = any(not call.id or call.id not in self.seen | self.cancelled for call in calls)
@@ -143,18 +186,16 @@ class LiveToolQueue:
                         if call.id:
                             self.completed[call.id] = outcome
                     outcomes.append((call, outcome))
-                responses = [
-                    types.FunctionResponse(id=call.id, name=call.name, response=jsonable_encoder(outcome.payload))
-                    for call, outcome in outcomes
-                    if not call.id or call.id not in self.cancelled
-                ]
+                responses = []
+                for call, outcome in outcomes:
+                    feedback = await self.notify_device(call, outcome)
+                    payload = dict(outcome.payload)
+                    if feedback is not None:
+                        payload["device_execution"] = feedback
+                    if not call.id or call.id not in self.cancelled:
+                        responses.append(types.FunctionResponse(id=call.id, name=call.name, response=jsonable_encoder(payload)))
                 if responses:
                     await self.session.send_tool_response(function_responses=responses)
-                for call, outcome in outcomes:
-                    frame = device_tool_result(call.name, call.id, outcome)
-                    if call.id and call.id in self.cancelled:
-                        frame["cancel_requested"] = True
-                    await self.websocket.send_json(frame)
                 if capped and outcomes:
                     await self.websocket.send_json(
                         {
@@ -215,6 +256,11 @@ async def live_voice_negotiation_ws(
                         raise ValueError("Invalid Live control frame")
                     if control.get("type") == "audio_stream_end":
                         await session.send_realtime_input(audio_stream_end=True)
+                    elif control.get("type") == "device_result":
+                        executor.receive_receipt(control)
+                    elif control.get("type") == "client_capabilities":
+                        version = control.get("device_receipts")
+                        executor.receipts_supported = type(version) is int and version == 1
                     elif control.get("type") == "session_end":
                         return "client_finished"
                     else:

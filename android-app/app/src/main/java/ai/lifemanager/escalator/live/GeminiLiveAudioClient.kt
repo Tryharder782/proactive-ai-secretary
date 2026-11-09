@@ -6,6 +6,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import ai.lifemanager.escalator.net.BackendJson
+import kotlinx.serialization.encodeToString
 import okhttp3.*
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -75,6 +77,7 @@ class GeminiLiveAudioClient(
                     is Signal.Open -> {
                         if (!signal.attempt.opened.compareAndSet(false, true)) continue
                         try {
+                            check(signal.attempt.sendControl("{\"type\":\"client_capabilities\",\"device_receipts\":1}"))
                             val audio = OwnedAudio(audioFactory())
                             if (!signal.attempt.install(audio)) { audio.close(); continue }
                             if (!current(signal.attempt)) continue
@@ -208,6 +211,14 @@ class GeminiLiveAudioClient(
         }
     }
 
+    override fun sendDeviceReceipt(receipt: DeviceEffectReceipt) {
+        val text = BackendJson.format.encodeToString(receipt)
+        synchronized(lock) {
+            val currentAttempt = attempt
+            if (currentAttempt != null && isCurrent(currentAttempt)) currentAttempt.sendControl(text)
+        }
+    }
+
     override fun close() {
         val owner: Attempt?
         val job: Job?
@@ -252,6 +263,7 @@ class GeminiLiveAudioClient(
         }
         fun send(pcm: ByteArray): Boolean = synchronized(guard) { !ended && socket?.send(pcm.toByteString()) == true }
         fun sendAudioStreamEnd(): Boolean = synchronized(guard) { !ended && opened.get() && socket?.send("{\"type\":\"audio_stream_end\"}") == true }
+        fun sendControl(text: String): Boolean = synchronized(guard) { !ended && opened.get() && socket?.send(text) == true }
         fun cancelSocket(value: WebSocket) {
             val cancel = synchronized(guard) { if (socketCancelled) false else { socketCancelled = true; true } }
             if (cancel) value.cancel()

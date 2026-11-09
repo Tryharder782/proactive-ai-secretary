@@ -77,11 +77,19 @@ class LiveSocketClientTest {
         await { devices.single().interruptions == 1 && received.size == 2 }
         assertArrayEquals(pcm, devices.single().played.single())
         assertEquals("Ответ", (received.first() as LiveEvent.Transcript).text)
+        val receipt = DeviceEffectReceipt.from("call-1", LiveToolAction.Rejected("Local action failed"))
+        live.sendDeviceReceipt(receipt)
+        await { controls.any { it.contains("device_result") } }
+        assertTrue(controls.single { it.contains("device_result") }.contains("\"reminder_status\":\"failed\""))
         live.close()
         assertTrue(stopped.await(3, TimeUnit.SECONDS))
         assertTrue(controls.any { it.contains("audio_stream_end") })
         await { devices.single().closed == 1 }
         assertFalse(live.isConnected.value)
+        val count = controls.count { it.contains("device_result") }
+        live.sendDeviceReceipt(receipt)
+        delay(30)
+        assertEquals(count, controls.count { it.contains("device_result") })
     }
 
     @Test

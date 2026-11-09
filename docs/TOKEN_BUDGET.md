@@ -32,6 +32,13 @@ tool-selection change was made. A logical REST turn may contain several model re
 can exceed 4435; UsageMeter aggregates the returned counters over that whole turn. Worker/TTS/tutor
 sessions are separate. Missing/failed-request usage remains unknown.
 
+P-15 remeasurement (2026-11-10), after adding concise device-confirmation and unsupported-cancellation
+rules: prompt-only 2550 input / 0 cached / 3 output; full cold 4581 / 0 / 4; identical repeat
+4581 / 0 / 3. All completed with tool execution disabled. The six declarations remain unchanged
+(7056 characters); prompt characters=6728, prompt char/4=1682, full char/4=3446. Existing size
+regression limits were retained. This is a new measurement, not a claim of cached savings or the
+cost of an entire multi-round Live conversation.
+
 Reproduce from backend (the second command incurs API usage):
 
 ```powershell

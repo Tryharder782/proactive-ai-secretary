@@ -1022,11 +1022,16 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - **Depends on:** P-09, A-09, B-18
 - **Owner priority (2026-11-10):** Receive device feedback and base the spoken result on it. A claimed
   timer/alarm cancellation did not happen; a chooser appeared, and selecting Clock did not stop it.
-- [ ] Return typed device receipts to the Live server before the model receives its function result
-- [ ] Separate committed database state, confirmed local reminder state, and an unconfirmed external Clock request
-- [ ] Bound receipt waits; handle failures, no handler, late/duplicate receipts, cancellation and disconnect without replay
-- [ ] Remove unsupported success claims from UI/prompts; preserve escalation lock exit rules
+- [x] Return typed device receipts to the Live server before the model receives its function result
+- [x] Separate committed database state, confirmed local reminder state, and an unconfirmed external Clock request
+- [x] Bound receipt waits; handle failures, no handler, late/duplicate receipts, cancellation and disconnect without replay
+- [x] Remove unsupported success claims from UI/prompts; preserve escalation lock exit rules
 - [ ] Verify failed effects and successful reminder receipts in automated tests and on the owner's phone
+- **Implementation progress (2026-11-10):** 435 backend tests and 89 JVM tests pass; assembleDebug,
+  assembleDebugAndroidTest and lintDebug pass. An isolated API 37 device test confirms a real persisted
+  reminder, failed external Clock launch, identical replay receipt without a repeated lock action,
+  shutdown fencing and cleanup of only the test's own alarm. Physical update/check is pending after
+  the owner disconnected the phone. Current measured ten-task baseline: 4581 input, 0 cached on repeat.
 
 ### P-16 — Cancel the correct running timer · todo
 - **Depends on:** P-10, P-15
@@ -1035,10 +1040,35 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Do not treat opening Clock, choosing an app, dismissing expired timers or a model sentence as cancellation
 - [ ] Test immediate cancellation, multiple timers, retries, unknown/already-finished timers and actual silence on the phone
 
+### P-17 — Ordinary timers must not open a study lock · todo
+- **Depends on:** P-10, A-13
+- **Owner evidence (2026-11-10):** The five-minute timer notification opened FullScreenLockActivity
+  at SOFT_PUSH with Pareto/fallback study buttons, although no study task was requested.
+- [ ] Route timer expiry to a dedicated, dismissible timer notification/screen with its title and stop action
+- [ ] Preserve FullScreenLockActivity exit invariants for actual study interventions; never route ordinary timers there
+- [ ] Keep timer/reminder effects coherent so one countdown does not create duplicate unrelated interventions
+- [ ] Test ordinary timer expiry and cancellation on the owner's Android 16 phone, including background/reopen
+
+### P-18 — Detailed token usage and USD cost history · todo
+- **Depends on:** B-16, P-07
+- **Owner request (2026-11-10):** A future in-app spending section showing when, for what, on which
+  model and how many tokens/dollars were spent, with a detailed history rather than only server logs.
+- [ ] Persist per-request usage with UTC/user-local time, purpose, configured and reported model,
+  modality, request/session identifiers, outcome, and actual input/cached/output counters when supplied
+- [ ] Include Orchestrator/tool rounds, Live, tutor, homework, TTS, archivist and embeddings; avoid double-counting
+- [ ] Keep unknown usage/cost explicit; never equate missing counters, failed requests or character estimates with zero cost
+- [ ] Calculate USD using sourced, versioned per-model/modality prices and a price snapshot for each charge;
+  distinguish estimated API cost from actual billed/debited money, prepaid balance and promotional GCP credits
+- [ ] Provide authenticated paginated history, date/model/purpose filters, per-call breakdown and daily/monthly totals in Russian
+- [ ] Preserve privacy and token invariants: this ledger does not add conversation history or raw screenshots/audio to prompts
+- [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
+
 ## Session log
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-10 | Codex | P-15 (implementation); P-17 | Added negotiated, same-WebSocket device receipts before Live function responses, a three-second supported-client timeout, immediate unknown for legacy APKs, strict receipt validation and cached receipts without replaying lock actions. Android separates persisted reminders from unconfirmed/failed Clock requests; removed unconditional timer-start UI claims. Added truthful unsupported-cancellation guidance while P-16 remains open. Ruff/435 PostgreSQL-backed tests, 89 JVM tests, APK/test APK builds and lint pass. One isolated API 37 instrumentation test passes with real scheduler storage and injected Clock failure; no provider/mic calls or global data reset. Final prompt probe: 2550 input without tools, 4581 with tools/repeated, 0 cached. Recorded the owner's inappropriate study-lock timer expiry as P-17. P-15 remains open for phone acceptance. |
+| 2026-11-10 | Owner / Codex | P-18 | Recorded the requested future token/USD spending section with detailed per-model/purpose/time history, totals, versioned rates and explicit unknown/billing-credit distinctions. Told owner the phone can be disconnected; the next physical install/check will be requested when a concrete build is ready. |
 | 2026-11-10 | Owner / Codex | P-09 acceptance; P-15/P-16 | Owner confirmed the updated app responds and creates a five-minute timer on the real phone. Its initial French recognition remains P-11. Immediate cancellation failed despite a spoken success claim; recorded a prioritized device-receipt ticket (P-15) and exact timer cancellation (P-16). P-09 release identity checks are complete; the beta remains unready. |
 | 2026-11-10 | Codex | P-09 (deployment) | Deployed tested revision 875c95a to the existing GCP VM as an API-only update; preserved .env, DB/artifact volumes and rollback image/source. Public HTTPS health=200; device status/internal diagnostics=200 with their tokens and 401 without auth; SDK=2.34.0 and revision match. A manual provider probe confirmed non-null Live setup_complete with application config (no audio/tools). Android lint passes. Built a clean matching APK and installed on the owner's Android 16/API 36 phone after verifying the same signing certificate; retained data/default-assistant selection. Physical interaction check remains pending because this phone blocks shell input injection; asked owner to press the diagnostic action and try a harmless voice question. |
 | 2026-11-10 | Codex | P-09 (in progress) | Implemented safe image/APK identity and authenticated status inspection without model calls; added contract/auth/invalid-stamp tests and release procedure (ADR-048). Ruff and all 427 backend tests pass with real local PostgreSQL; Android assembleDebug and all 87 JVM tests pass. Recovered Docker Desktop after a stale Secrets Engine socket failure by preserving its socket-only directory under a backup name; no data reset. Restored GCP access and identified the existing VM/deployment/volume; cloud update and physical-phone acceptance are still pending. |

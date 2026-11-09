@@ -17,7 +17,8 @@ sealed interface LiveToolAction {
         val title: String,
         val directive: AndroidAlarmDirective?,
         val timerSeconds: Int? = null,
-        val generation: String? = null
+        val generation: String? = null,
+        val clockStatus: ClockTimerRequestStatus = ClockTimerRequestStatus.NOT_REQUESTED
     ) : LiveToolAction
     data class Rescheduled(val confirmation: RescheduleConfirmation) : LiveToolAction
     data class AlarmSynced(val directive: AndroidAlarmDirective, val generation: String? = null) : LiveToolAction

@@ -546,7 +546,7 @@ class FullScreenLockActivity : ComponentActivity() {
                     }
                     is LiveToolAction.Rejected -> voiceNotice.value = action.message
                     is LiveToolAction.TaskCreated -> voiceNotice.value = when {
-                        action.timerSeconds != null -> "Таймер запущен: ${action.title}"
+                        action.timerSeconds != null -> "Напоминание сохранено; запуск таймера в Часах не подтверждён: ${action.title}"
                         action.directive != null -> "Напоминание сохранено: ${action.title}"
                         else -> "Задача создана: ${action.title}"
                     }

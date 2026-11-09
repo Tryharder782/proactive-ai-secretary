@@ -31,6 +31,7 @@ class FakePhone:
         self.events = events
         self.close_code = None
         self.input_cancelled = False
+        self.receipt_enabled = True
 
     async def accept(self) -> None:
         pass
@@ -47,6 +48,11 @@ class FakePhone:
         self.json.append(value)
         if value["type"] == "tool_result":
             self.events.append(("device_result", value["call_id"]))
+            if self.receipt_enabled and value.get("call_id"):
+                self.incoming.put_nowait({"type": "websocket.receive", "text": json.dumps({
+                    "type": "device_result", "call_id": value["call_id"],
+                    "reminder_status": "armed", "clock_status": "not_requested",
+                })})
 
     async def send_bytes(self, value: bytes) -> None:
         self.audio.append(value)
@@ -108,6 +114,7 @@ def tool_message(name: str, call_id: str, args: dict) -> dict:
 def setup_live(state: AppState, persona: UserPersonaState, monkeypatch: pytest.MonkeyPatch) -> tuple:
     events = []
     phone = FakePhone(events)
+    phone.incoming.put_nowait({"type": "websocket.receive", "text": '{"type":"client_capabilities","device_receipts":1}'})
     repo = Mock(
         queue_homework=AsyncMock(return_value=USER_ID),
         get_persona_and_active_slice=AsyncMock(return_value=(persona, '[{"title":"Сети"}]')),
@@ -195,7 +202,7 @@ async def test_reschedule_is_confirmed_only_after_execution_and_model_response_a
     message = tool_message("reschedule_task", "call-1", ARGS["reschedule_task"])
     session = await run_bridge(setup_live, [[message, message], []])
     repo.reschedule_task_record.assert_awaited_once()
-    assert events[:3] == [("db_committed", "call-1"), ("model_result", "call-1"), ("device_result", "call-1")]
+    assert events[:3] == [("db_committed", "call-1"), ("device_result", "call-1"), ("model_result", "call-1")]
     confirmed = [msg for msg in phone.json if msg["type"] == "tool_result"]
     assert all(msg["ok"] and msg["result"]["fallback_action"] == "15 минут учёбы" for msg in confirmed)
     assert session.responses[0][0].response["status"] == "rescheduled"
