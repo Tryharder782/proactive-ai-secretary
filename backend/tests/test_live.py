@@ -179,6 +179,7 @@ async def test_audio_transcripts_and_multiple_turns_keep_dynamic_state_out_of_sy
     assert "ACTIVE_TASKS_36H" in dynamic["turns"].parts[0].text
     assert "Сети" in dynamic["turns"].parts[0].text
     assert len(config.tools[0].function_declarations) == 6
+    assert all(declaration.behavior == types.Behavior.BLOCKING for declaration in config.tools[0].function_declarations)
     assert config.tools[0].function_declarations[0].parameters_json_schema["properties"]["title"]["type"] == "string"
     assert phone.audio == [b"audio"]
     assert {msg.get("text") for msg in phone.json if msg["type"] == "transcript"} == {"Ответ", "Вопрос", "Второй ответ"}

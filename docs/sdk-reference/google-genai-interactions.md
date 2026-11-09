@@ -182,6 +182,17 @@ Realtime audio is **not** Interactions — it uses `client.aio.live.connect(mode
   `session.setup_complete is not None` when reporting a confirmed provider setup. The new
   deployed image passed that explicit check with the application's Live config; no audio
   or tool command was sent by this probe.
+- P-15 verified `FunctionDeclaration.behavior: Optional[types.Behavior]` in installed 2.34.0;
+  values are `UNSPECIFIED`, `BLOCKING`, `NON_BLOCKING`. Google's current
+  [3.8 Live capabilities](https://ai.google.dev/gemini-api/docs/live-api/capabilities) describe
+  nonblocking calls as the default and support explicit `BLOCKING`. Use `behavior=types.Behavior.BLOCKING`
+  for this application's sequential tool/receipt flow so generation waits for the function result.
+  `FunctionResponse.scheduling` separately accepts `SILENT`, `WHEN_IDLE`, `INTERRUPT` and
+  `SCHEDULING_UNSPECIFIED`; these are unnecessary for the explicit blocking flow.
+  A real deployed-SDK synthetic probe accepted all six `BLOCKING` declarations, made one
+  `create_task` call, and returned 255840 PCM bytes plus a Russian transcript acknowledging
+  device reminder failure after a substituted `device_execution.status=failed`. No database
+  or Android command was executed; this is provider semantics verification, not phone playback.
 
 ✅ B-10 rechecked installed `AsyncSession` signatures/source on 2026-11-04:
 - `send_client_content(*, turns=..., turn_complete=True)` accepts a user `types.Content`; runtime context is

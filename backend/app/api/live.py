@@ -47,6 +47,7 @@ def live_config(system_prompt: str) -> types.LiveConnectConfig:
                     types.FunctionDeclaration(
                         name=tool["name"],
                         description=tool["description"],
+                        behavior=types.Behavior.BLOCKING,
                         parameters_json_schema=tool["parameters"],
                     )
                     for tool in ORCHESTRATOR_TOOL_DECLARATIONS
