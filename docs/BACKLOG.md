@@ -68,6 +68,14 @@
 | P-05 | Review homework drafts on the phone | done | B-14, A-05 |
 | P-06 | Backend deployment target (public HTTPS/WSS) | done | B-15 |
 | P-07 | Remote client & server diagnostics telemetry | done | B-12, P-06 |
+| P-08 | Low-latency Live settings and timer handling | done | B-10, A-09, P-07 |
+| **Phase 6 — real assistant beta readiness (2026-11-10 audit)** ||||
+| P-09 | Match deployed API and installed APK to a verifiable release | todo | P-06, P-07 |
+| P-10 | Reliable typed timers and truthful device execution receipts | todo | P-08 |
+| P-11 | Measure and fix real voice end-of-speech responsiveness | todo | P-09 |
+| P-12 | Ordinary Flash questions with grounded current weather | todo | B-04, P-09 |
+| P-13 | Editable assistant input and screenshot questions | todo | P-12 |
+| P-14 | Working assistant entry points and everyday home screen | todo | A-07, A-09 |
 
 ---
 
@@ -941,10 +949,66 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
 
 ---
 
+## Phase 6 — real assistant beta readiness
+
+Audit evidence and limits: [2026-11-10 readiness review](audits/2026-11-10-beta-readiness.md).
+The owner's observed failures concern speech recognition/response time, end-of-speech detection, an uncreated
+timer, ordinary Flash questions such as tomorrow's weather, and missing text/screenshot input. Closed earlier
+implementation tickets do not establish acceptance of these complete user flows.
+
+### P-09 — Verifiable deployed release · todo
+The configured cloud returns healthy DB status but its OpenAPI lacks both P-07 diagnostic routes; the internal
+diagnostics GET returns 404. Current source registers them. Exact cloud SHA/SDK and installed phone APK revision
+are unknown; API version 2026.11.1 is reused across commits.
+- [ ] Expose safe app/server build identifiers and verify the configured endpoint serves the intended release
+- [ ] Confirm protected diagnostics and SDK version on the real deployment; never expose credentials
+- [ ] Check a real installed phone against that server, including provider readiness and a complete command
+
+### P-10 — Typed timers and truthful receipts · todo
+The tool schema still requires >=5 minute durations, dispatch bypasses this for 1-4, timers depend on title
+keywords and have no seconds argument. Naive timer timestamps fail. REST create_task does not itself produce
+alarm_directive; the native Clock launch swallows errors while the UI claims Clock+alarm success.
+- [ ] Define explicit timer intent/seconds and timezone handling with matching model schemas and dispatch validation
+- [ ] Make required alarm effects consistent for REST/AppFunctions/Live without relying on a second model call
+- [ ] Report DB/reminder/native Clock outcomes separately; no success claim for a failed/unconfirmed device action
+- [ ] Verify 30-second, 3-minute and renamed timers, unavailable Clock handling, retries and actual ringing on a phone
+
+### P-11 — Real voice responsiveness · todo
+A 400ms VAD setting is not an end-to-end measurement. finishUserTurn leaves PCM capture running; channel sizes
+were increased to 512 without time-based playback limits or latency evidence. App-server CONNECTED precedes
+provider setup readiness. Current error telemetry cannot identify the owner's recognition/end-of-speech delay.
+- [ ] Measure provider readiness, speech end, model response, tool result and audible playback on the physical phone
+- [ ] Implement coherent automatic/manual turn boundaries and visible listening/thinking/speaking/error states
+- [ ] Bound queued audio by age/duration and verify interruption, quiet/noisy speech and repeated conversations
+- [ ] Record measured p50/p95 and an owner-accepted responsiveness budget; settings-only tests cannot close this ticket
+
+### P-12 — Ordinary assistant questions through Flash · todo
+The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
+and the tool set has no current-weather/web data. The task disciplinarian prompt is also used for general voice.
+- [ ] Route ordinary questions to a supported Flash interaction flow while preserving isolated study/homework rules
+- [ ] Provide current weather with an explicit city/location policy, user-local date, source and retrieval time
+- [ ] Test ordinary factual questions, tomorrow's weather, missing location/data and tool-versus-answer routing
+
+### P-13 — Text and screenshot input · todo
+The assistant overlay contains no editable question field, image attachment UI or screenshot/assist callbacks.
+The existing text material share target is a separate feature.
+- [ ] Add editable text submission and an explicit screenshot attachment/preview action
+- [ ] Support permitted assist screenshots and handle unavailable/protected screen content visibly
+- [ ] Send one current multimodal input through the verified SDK and server-owned session IDs, without messages history
+- [ ] Test text-only, screenshot question, cancellation, image limits and denied/unavailable capture on a phone
+
+### P-14 — Usable invocation and home screen · todo
+QuickAssistOverlayActivity handles ACTION_ASSIST/VOICE_COMMAND but only opens setup. MainActivity also defaults
+to the setup checklist. The supported invocation path must lead to an actual assistant once setup is complete.
+- [ ] Make both session and fallback entry routes usable, preserving permission/lifecycle/audio ownership checks
+- [ ] Provide a normal assistant home after setup, with access to text, voice, tasks and screen questions
+- [ ] Test the owner's actual invocation gesture/device, cancellation and reopen; avoid permanent setup loops
+
 ## Session log
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-10 | Codex | Audit / P-09–P-14 | Reviewed 11 commits after 901c2eb through ca8e1bf and the owner's reported assistant failures. Read-only cloud health/tasks work, but diagnostic routes are missing from deployed OpenAPI and diagnostics GET returns 404. Reproduced timer contract/timezone issues with AsyncMock and traced missing ordinary Flash/text/screenshot flows and setup-only fallback. Added readiness report and six open beta acceptance tickets; no production code/deployment/model calls changed. Ruff passes; backend: 297 passed, 125 skipped without test DB; Android assembleDebug and a forced rerun of all 86 JVM tests pass. Physical voice behavior was not measured because no device is connected. |
 | 2026-11-08 | Antigravity | P-08 | Added fast Live VAD (`silence_duration_ms=400`, `include_thoughts=False`) and `thought` part filtering in `live.py`; enriched `create_task` with timer schedule shifting and `timer_seconds`; added `LiveToolAction.TaskCreated` + `EscalationAlarmScheduler` + native `AlarmClock.ACTION_SET_TIMER` on Android, per-turn transcript accumulation in `LiveConversation`, manual `finishUserTurn()` button, and 512-packet audio buffers (`ADR-047`). |
 | 2026-11-08 | Antigravity | P-07 | Pinned `google-genai==2.34.0` in `backend/pyproject.toml` to prevent `3.0.0` Live API 404s, and added `DiagnosticsStore`, `POST /api/v1/diagnostics/client-events`, `GET /internal/diagnostics/recent`, and Android `ClientDiagnosticsReporter` (`ADR-046`). |
 | 2026-11-07 | Owner / Antigravity | P-06 | Owner selected Google Cloud Free Tier (`e2-micro` VM). Added `docker-compose.prod.yml` (`db` + `api` tuned for 1 GiB RAM + `caddy:2-alpine` TLS/WSS proxy), `deploy/gcp/Caddyfile` (validated with `caddy:2-alpine`), `deploy/gcp/bootstrap-e2-micro.sh` (2 GiB swap + Docker + free `.sslip.io` domain detection), and `test_deployment_config.py` (`ADR-045`). All 58 backlog tickets are now `done`. |
