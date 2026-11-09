@@ -3,6 +3,7 @@
 import json
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
 from uuid import UUID
 
@@ -97,9 +98,44 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     outcome = ToolOutcome({})
 
     if name == "create_task":
+        raw_duration_min: int | None = None
+        if (
+            isinstance(args, dict)
+            and isinstance(args.get("duration_min"), (int, float))
+            and not isinstance(args.get("duration_min"), bool)
+        ):
+            requested_min = int(args["duration_min"])
+            if 1 <= requested_min < 5:
+                raw_duration_min = requested_min
+                args = {**args, "duration_min": 5}
         parsed = CreateTaskArgs.model_validate(args)
+        if raw_duration_min is not None:
+            parsed = parsed.model_copy(update={"duration_min": raw_duration_min})
+
+        scheduled_dt = datetime.fromisoformat(parsed.scheduled_at_iso)
+        now_dt = datetime.now(scheduled_dt.tzinfo or ctx.persona.timezone_info)
+        title_lower = parsed.title.lower()
+        is_timer = any(word in title_lower for word in ("таймер", "timer", "секундомер"))
+        if is_timer and scheduled_dt <= now_dt + timedelta(seconds=60):
+            scheduled_dt = now_dt + timedelta(minutes=parsed.duration_min)
+            parsed = parsed.model_copy(update={"scheduled_at_iso": scheduled_dt.isoformat()})
+
+        timer_seconds: int | None = None
+        if is_timer and not parsed.delegatable_to_ai:
+            delta_sec = int(round((scheduled_dt - now_dt).total_seconds()))
+            timer_seconds = delta_sec if delta_sec > 0 else parsed.duration_min * 60
+
         task_id = await ctx.repo.create_task_record(ctx.user_id, parsed)
-        outcome.payload = {"status": "created", "task_id": task_id, "delegated": parsed.delegatable_to_ai}
+        outcome.payload = {
+            "status": "created",
+            "task_id": task_id,
+            "delegated": parsed.delegatable_to_ai,
+            "title": parsed.title,
+            "scheduled_at": parsed.scheduled_at_iso,
+            "duration_min": parsed.duration_min,
+            "escalation_level": parsed.escalation_level.value,
+            "timer_seconds": timer_seconds,
+        }
 
     elif name == "delegate_homework_worker":
         parsed = DelegateHomeworkWorkerArgs.model_validate(args)

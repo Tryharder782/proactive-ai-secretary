@@ -25,6 +25,9 @@ class LiveConversation(
     private val callbacksMutex = Mutex()
     private var started = false
     private var expectedLockedGeneration: String? = lockedGeneration
+    private var transcriptSource: String? = null
+    private var transcriptResetOnNext: Boolean = false
+    private val transcriptBuffer = StringBuilder()
 
     override fun start() {
         if (lifetime.ifActive { if (started) false else { started = true; true } } != true) return
@@ -33,6 +36,9 @@ class LiveConversation(
             onState = { state ->
                 owned { callbacksMutex.withLock {
                     if (state.phase in setOf(LiveConnectionState.Phase.CONNECTING, LiveConnectionState.Phase.RECONNECTING)) {
+                        transcriptBuffer.clear()
+                        transcriptSource = null
+                        transcriptResetOnNext = false
                         handler = LiveToolHandler.create(
                             context,
                             lockedTaskId,
@@ -55,10 +61,34 @@ class LiveConversation(
                     if (action is LiveToolAction.AlarmSynced && action.generation != null) {
                         expectedLockedGeneration = action.generation
                     }
+                    val renderedTranscript = if (event is LiveEvent.Transcript) {
+                        if (event.interrupted) {
+                            transcriptBuffer.clear()
+                            transcriptSource = null
+                            transcriptResetOnNext = false
+                            null
+                        } else if (event.text.isNotBlank()) {
+                            if (transcriptSource != event.source || transcriptResetOnNext) {
+                                transcriptBuffer.clear()
+                                transcriptSource = event.source
+                                transcriptResetOnNext = false
+                            }
+                            transcriptBuffer.append(event.text)
+                            if (event.finished) {
+                                transcriptResetOnNext = true
+                            }
+                            val text = transcriptBuffer.toString().trim()
+                            if (text.isNotEmpty()) {
+                                if (event.source == "user") "Вы: $text" else text
+                            } else null
+                        } else {
+                            if (event.finished) transcriptResetOnNext = true
+                            null
+                        }
+                    } else null
                     withContext(Dispatchers.Main.immediate) {
                         lifetime.ifActive {
-                            if (event is LiveEvent.Transcript && event.text.isNotBlank()) onTranscript(
-                                if (event.source == "user") "Вы: ${event.text}" else event.text)
+                            if (renderedTranscript != null) onTranscript(renderedTranscript)
                             action?.let(onAction)
                         }
                     }
@@ -67,6 +97,10 @@ class LiveConversation(
         ))
         val installed = lifetime.ifActive { connection.set(created); created.start(); true } == true
         if (!installed) created.close()
+    }
+
+    override fun finishUserTurn() {
+        connection.get()?.finishUserTurn()
     }
 
     override fun close() {

@@ -76,6 +76,9 @@ async def test_each_declared_tool_returns_result_and_side_effects(
         ctx.repo.create_task_record.assert_awaited_once()
         assert ctx.repo.create_task_record.await_args.args[0] == USER_ID
         assert result.payload["task_id"] == TASK_ID
+        assert result.payload["title"] == "Сети"
+        assert result.payload["scheduled_at"] == "2026-11-04T18:00:00+09:00"
+        assert result.payload["timer_seconds"] is None
     elif name == "reschedule_task":
         ctx.repo.reschedule_task_record.assert_awaited_once()
         assert result.payload["fallback_action"] == "15 минут учёбы"
@@ -166,3 +169,27 @@ async def test_memory_search_filters_before_final_limit(state: AppState, categor
     assert sql.index("WHERE") < sql.index("LIMIT $3")
     assert args == [USER_ID, [0.1], 3, category, 3 if category is None else None]
     assert result == [{"log_id": "match", "event_type": "task_snoozed"}]
+
+
+async def test_create_task_timer_shifts_now_schedule_and_computes_timer_seconds(ctx: ToolContext) -> None:
+    from datetime import datetime, timezone
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    result = await dispatch(
+        "create_task",
+        {
+            "title": "Таймер на 3 минуты",
+            "category": "life",
+            "scheduled_at_iso": now_iso,
+            "duration_min": 3,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not result.is_error
+    assert result.payload["status"] == "created"
+    assert result.payload["duration_min"] == 3
+    assert result.payload["timer_seconds"] == 180
+    saved_args = ctx.repo.create_task_record.await_args.args[1]
+    assert saved_args.duration_min == 3
+    assert datetime.fromisoformat(saved_args.scheduled_at_iso) > datetime.fromisoformat(now_iso)

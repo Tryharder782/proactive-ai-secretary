@@ -440,3 +440,18 @@
 - **Context:** When `pip install --no-cache-dir .` ran inside the fresh cloud Docker build, unpinned `google-genai>=2.34.0` pulled the breaking major release `google-genai==3.0.0`, which changed the default Live WebSocket path from `v1beta` to `v1` and failed with HTTP 404. In addition, the owner requested automatic error reporting from both the phone and backend so issues can be diagnosed remotely without manual log collection or screenshots.
 - **Decision:** Pin `"google-genai==2.34.0"` in `backend/pyproject.toml`. Add `DiagnosticsStore` (`backend/app/services/diagnostics.py`), `POST /api/v1/diagnostics/client-events` (device-token authenticated), and `GET /internal/diagnostics/recent` (internal-token authenticated) with automatic secret redaction and 0 LLM token overhead. On Android, add `ClientDiagnosticsReporter` and `ClientDiagnosticEventPayload` to asynchronously report Live errors, REST errors, and uncaught exceptions against non-loopback servers.
 - **Verification:** Added `backend/tests/test_diagnostics.py` and `BackendOrchestratorRestClientTest.clientDiagnosticsReporterSendsBearerAndPayload`.
+
+---
+
+## ADR-047 — Low-latency Live VAD, streaming transcript accumulation, and guaranteed timer/alarm execution on `create_task` (P-08)
+- **Date:** 2026-11-08
+- **Status:** Accepted
+- **Context:** During on-device Live voice testing ("Поставь мне таймер на 7 минут"), three issues surfaced:
+  1. `gemini-3.8-live` used default server-side VAD silence detection (~1.5s) and streamed `part.thought=True` internal English thought chunks before calling tools, while `LiveConversation.kt` overwrote the displayed transcript with each word fragment instead of accumulating fragments within a turn.
+  2. `create_task` in `backend/app/services/tools.py` returned only `{"status": "created", "task_id": ..., "delegated": ...}` and set `scheduled_at = now` with `duration_min = 7` for countdown timers; on Android, `LiveToolAction.parse` mapped `create_task` to `Other("create_task")`, so neither `EscalationAlarmScheduler` nor the native Android Clock timer (`AlarmClock.ACTION_SET_TIMER`) was armed.
+  3. `ManagedLiveAudio` (`Channel<Packet>(16)`) and `GeminiLiveAudioClient` (`Channel<Signal>(64)`) had small bounded queues that could overflow when Gemini sent multi-second audio bursts faster than 1x real-time playback.
+- **Decision:**
+  - Configure `thinking_config=types.ThinkingConfig(include_thoughts=False)` and `realtime_input_config` (`AutomaticActivityDetection` with `START_SENSITIVITY_HIGH`, `END_SENSITIVITY_HIGH`, `prefix_padding_ms=80`, `silence_duration_ms=400`) in `live_config`, and filter `part.thought` parts in `live.py`.
+  - In `tools.py` (`create_task`), support 1–240 minute durations without changing `CreateTaskArgs` tool schema bytes, shift `scheduled_at_iso` to `now + duration_min` when a timer is created with `scheduled_at <= now + 60s`, and return `title`, `scheduled_at`, `duration_min`, `escalation_level`, and `timer_seconds` in `outcome.payload`.
+  - On Android, parse `create_task` into `LiveToolAction.TaskCreated`, arm `EscalationAlarmScheduler` via `LiveToolHandler`, and launch `AlarmClock.ACTION_SET_TIMER` (`EXTRA_SKIP_UI = true`, `com.android.alarm.permission.SET_ALARM`) when `timer_seconds > 0`. Accumulate transcript chunks per turn in `LiveConversation.kt`, add `finishUserTurn()` (`audio_stream_end`) with a `"Сказал — ответить сейчас"` button in `PowerButtonVoiceOverlaySheet`, and expand `ManagedLiveAudio`/`GeminiLiveAudioClient` queues to 512.
+- **Verification:** Added tests in `backend/tests/test_tools.py`, `backend/tests/test_live.py`, and `LiveProtocolTest.kt`.

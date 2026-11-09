@@ -29,6 +29,15 @@ def live_config(system_prompt: str) -> types.LiveConnectConfig:
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
         system_instruction=types.Content(parts=[types.Part.from_text(text=system_prompt)]),
+        thinking_config=types.ThinkingConfig(include_thoughts=False),
+        realtime_input_config=types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
+                end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+                prefix_padding_ms=80,
+                silence_duration_ms=400,
+            )
+        ),
         tools=[
             types.Tool(
                 function_declarations=[
@@ -223,7 +232,7 @@ async def live_voice_negotiation_ws(
                                 for part in content.model_turn.parts or []:
                                     if part.inline_data and part.inline_data.data:
                                         await websocket.send_bytes(part.inline_data.data)
-                                    if part.text:
+                                    if part.text and not getattr(part, "thought", False):
                                         await websocket.send_json(
                                             {"type": "transcript", "source": "assistant", "text": part.text}
                                         )

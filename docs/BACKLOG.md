@@ -928,12 +928,24 @@ diagnostics were removed. Final assembleDebug, lint and all 50 JVM tests pass; R
   - Client diagnostic events and server logs redact secrets and are retrievable via `GET /internal/diagnostics/recent` with `INTERNAL_API_TOKEN`.
   - Android `ClientDiagnosticsReporter` skips loopback test hosts (`127.0.0.1`, `localhost`, `10.0.2.2`) during automated tests and reports real cloud errors asynchronously on a daemon thread.
 
+### P-08 — Low-latency Live VAD, transcript accumulation, and guaranteed timer/alarm arming on `create_task` · done
+- **Depends on:** B-10, A-09, P-07
+- **Scope:**
+  - Configure `thinking_config=types.ThinkingConfig(include_thoughts=False)` and `realtime_input_config` (`AutomaticActivityDetection` with `START_SENSITIVITY_HIGH`, `END_SENSITIVITY_HIGH`, `prefix_padding_ms=80`, `silence_duration_ms=400`) in `backend/app/api/live.py`, and filter `part.thought` parts from assistant transcripts.
+  - Enrich `create_task` in `backend/app/services/tools.py` to accept 1–240 minute timers, advance `scheduled_at_iso` to `now + duration_min` when a countdown timer is created with `scheduled_at <= now + 60s`, and return `title`, `scheduled_at`, `duration_min`, `escalation_level`, and `timer_seconds`.
+  - Parse `create_task` on Android (`LiveToolAction.TaskCreated`, `LiveToolHandler`) to arm `EscalationAlarmScheduler` (`AlarmManager.setAlarmClock`) and start the native Android Clock timer (`AlarmClock.ACTION_SET_TIMER` with `EXTRA_SKIP_UI = true` and `com.android.alarm.permission.SET_ALARM`).
+  - Accumulate streaming transcript fragments per turn in `LiveConversation.kt`, add `finishUserTurn()` (`audio_stream_end`) + `"Сказал — ответить сейчас"` button in `PowerButtonVoiceOverlaySheet`, and raise `ManagedLiveAudio`/`GeminiLiveAudioClient` channel capacities to 512.
+- **Acceptance:**
+  - `create_task` for timers and tasks immediately arms the local Android reminder and native Clock timer without requiring a second LLM tool round.
+  - Live voice VAD silence window is 400ms, internal thought parts are suppressed, and Android accumulates streaming user/assistant transcript chunks cleanly.
+
 ---
 
 ## Session log
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-08 | Antigravity | P-08 | Added fast Live VAD (`silence_duration_ms=400`, `include_thoughts=False`) and `thought` part filtering in `live.py`; enriched `create_task` with timer schedule shifting and `timer_seconds`; added `LiveToolAction.TaskCreated` + `EscalationAlarmScheduler` + native `AlarmClock.ACTION_SET_TIMER` on Android, per-turn transcript accumulation in `LiveConversation`, manual `finishUserTurn()` button, and 512-packet audio buffers (`ADR-047`). |
 | 2026-11-08 | Antigravity | P-07 | Pinned `google-genai==2.34.0` in `backend/pyproject.toml` to prevent `3.0.0` Live API 404s, and added `DiagnosticsStore`, `POST /api/v1/diagnostics/client-events`, `GET /internal/diagnostics/recent`, and Android `ClientDiagnosticsReporter` (`ADR-046`). |
 | 2026-11-07 | Owner / Antigravity | P-06 | Owner selected Google Cloud Free Tier (`e2-micro` VM). Added `docker-compose.prod.yml` (`db` + `api` tuned for 1 GiB RAM + `caddy:2-alpine` TLS/WSS proxy), `deploy/gcp/Caddyfile` (validated with `caddy:2-alpine`), `deploy/gcp/bootstrap-e2-micro.sh` (2 GiB swap + Docker + free `.sslip.io` domain detection), and `test_deployment_config.py` (`ADR-045`). All 58 backlog tickets are now `done`. |
 | 2026-11-07 | Owner / Antigravity | P-01 | Owner confirmed Option A: keep the static per-device bearer token authentication scheme from `B-12` (`DEVICE_TOKENS` in `.env` and `BuildConfig.DEVICE_API_TOKEN` on Android, plus `INTERNAL_API_TOKEN` for `/internal/*`) as the final identity and auth architecture; no OAuth/login UI required (`ADR-044`). |

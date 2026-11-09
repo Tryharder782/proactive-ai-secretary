@@ -77,4 +77,15 @@ class LiveProtocolTest {
         val transcript = LiveProtocol.decode("""{"type":"transcript","source":"assistant","text":"","interrupted":true}""") as LiveEvent.Transcript
         assertTrue(transcript.interrupted)
     }
+
+    @Test
+    fun createTaskBuildsAlarmDirectiveAndOptionalTimerSecondsWithoutUnlocking() {
+        val payload = """{"status":"created","task_id":"$task","delegated":false,"title":"Таймер на 7 минут","scheduled_at":"2030-01-01T12:07:00+09:00","duration_min":7,"escalation_level":"soft_push","timer_seconds":420}"""
+        val action = LiveToolAction.parse(event(payload, "create_task"), null) as LiveToolAction.TaskCreated
+        assertEquals(task, action.taskId)
+        assertEquals("Таймер на 7 минут", action.title)
+        assertEquals(420, action.timerSeconds)
+        assertNotNull(action.directive)
+        assertEquals(1893467220000L, action.directive!!.triggerAtEpochMs)
+    }
 }

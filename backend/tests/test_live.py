@@ -139,10 +139,11 @@ async def test_audio_transcripts_and_multiple_turns_keep_dynamic_state_out_of_sy
                     "server_content": {
                         "model_turn": {
                             "parts": [
+                                {"text": "Internal English thought", "thought": True},
                                 {
                                     "inline_data": {"data": b"audio", "mime_type": "audio/pcm;rate=24000"},
                                     "text": "Ответ",
-                                }
+                                },
                             ]
                         },
                         "input_transcription": {"text": "Вопрос", "finished": True},
@@ -164,6 +165,8 @@ async def test_audio_transcripts_and_multiple_turns_keep_dynamic_state_out_of_sy
     config = state.genai_client.config
     assert "ACTIVE_TASKS_36H" not in config.system_instruction.parts[0].text
     assert "RUNTIME_STATE" not in config.system_instruction.parts[0].text
+    assert config.thinking_config.include_thoughts is False
+    assert config.realtime_input_config.automatic_activity_detection.silence_duration_ms == 400
     dynamic = session.send_client_content.await_args.kwargs
     assert dynamic["turn_complete"] is False
     assert "ACTIVE_TASKS_36H" in dynamic["turns"].parts[0].text

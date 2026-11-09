@@ -19,7 +19,7 @@ class ManagedLiveAudio(
     private val acquired = mutableListOf<PcmResource<out PcmAudioFactory.Endpoint>>()
     private val startFinished = CompletableDeferred<Unit>()
     private val closed = CompletableDeferred<Unit>()
-    private val packets = Channel<Packet>(16)
+    private val packets = Channel<Packet>(512)
     private val playbackEpoch = AtomicLong()
     private val failed = AtomicBoolean()
     private var failure: () -> Unit = {}

@@ -30,6 +30,7 @@ fun PowerButtonVoiceOverlaySheet(
     connectionMessage: String? = null,
     toolFailed: Boolean = false,
     onRetry: (() -> Unit)? = null,
+    onFinishTurn: (() -> Unit)? = null,
     onOpenStudySprint: (() -> Unit)? = null
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
@@ -112,6 +113,12 @@ fun PowerButtonVoiceOverlaySheet(
                 onOpenStudySprint?.let { openStudy ->
                     Button(onClick = openStudy, modifier = Modifier.fillMaxWidth()) {
                         Text("Открыть учебный спринт")
+                    }
+                }
+
+                onFinishTurn?.let { finishTurn ->
+                    Button(onClick = finishTurn, modifier = Modifier.fillMaxWidth()) {
+                        Text("Сказал — ответить сейчас")
                     }
                 }
 

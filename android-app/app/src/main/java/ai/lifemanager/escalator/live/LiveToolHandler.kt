@@ -4,6 +4,8 @@ import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.escalation.StoredAlarm
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import android.content.Context
+import android.content.Intent
+import android.provider.AlarmClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,6 +28,13 @@ class LiveToolHandler private constructor(
         val action = LiveToolAction.parse(event, lockedTaskId)
         try {
             val completed = when (action) {
+                is LiveToolAction.TaskCreated -> {
+                    val updated = action.directive?.let { replace(it) }
+                    if (action.timerSeconds != null && action.timerSeconds > 0) {
+                        startSystemClockTimer(action.timerSeconds, action.title)
+                    }
+                    action.copy(generation = updated?.generation)
+                }
                 is LiveToolAction.Rescheduled -> {
                     val confirmation = action.confirmation
                     val directive = AndroidAlarmDirective(confirmation.taskId, confirmation.triggerAtEpochMs,
@@ -63,6 +72,18 @@ class LiveToolHandler private constructor(
             ?: error("Superseded alarm generation")
         expected[directive.taskId] = updated.generation
         return updated
+    }
+
+    private fun startSystemClockTimer(seconds: Int, message: String) {
+        runCatching {
+            val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                putExtra(AlarmClock.EXTRA_MESSAGE, message)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
     }
 
     companion object {

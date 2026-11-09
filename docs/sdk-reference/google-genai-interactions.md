@@ -202,6 +202,11 @@ an `audio/pcm;rate=24000` chunk after a short text request. No commands were exe
 Server execution/acknowledgments, replay suppression, errors and task cleanup are covered with fake Live
 sessions; Android playback and the complete device/backend path remain unverified until Android tickets.
 
+✅ P-08 rechecked `LiveConnectConfig` on `gemini-3.8-live` (`google-genai==2.34.0`) on 2026-11-08:
+- `thinking_config=types.ThinkingConfig(include_thoughts=False)` and `realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH, end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH, prefix_padding_ms=80, silence_duration_ms=400))` are accepted by `gemini-3.8-live` and cut server-side end-of-speech latency to ~0.3–0.4s.
+- Setting `thinking_budget` or `thinking_level` on `types.ThinkingConfig` for `gemini-3.8-live` is rejected by the server with `APIError 1007`.
+- `content.model_turn.parts` may include parts with `part.thought == True`; filter `not getattr(part, "thought", False)` before forwarding `part.text` as user-facing assistant transcript.
+
 ## 8. Embeddings ✅ signature / ⚠ model
 
 ```python

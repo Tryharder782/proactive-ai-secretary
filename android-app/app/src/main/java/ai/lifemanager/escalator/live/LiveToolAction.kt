@@ -3,12 +3,22 @@ package ai.lifemanager.escalator.live
 import ai.lifemanager.escalator.net.BackendJson
 import ai.lifemanager.escalator.net.dto.ActiveSubagentSession
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
+import ai.lifemanager.escalator.net.dto.EscalationLevel
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.OffsetDateTime
 
 sealed interface LiveToolAction {
+    data class TaskCreated(
+        val taskId: String,
+        val title: String,
+        val directive: AndroidAlarmDirective?,
+        val timerSeconds: Int? = null,
+        val generation: String? = null
+    ) : LiveToolAction
     data class Rescheduled(val confirmation: RescheduleConfirmation) : LiveToolAction
     data class AlarmSynced(val directive: AndroidAlarmDirective, val generation: String? = null) : LiveToolAction
     data class StudyStarted(val session: ActiveSubagentSession) : LiveToolAction
@@ -20,6 +30,30 @@ sealed interface LiveToolAction {
             if (!event.ok) return Rejected("Команда не выполнена сервером. Попробуйте ещё раз.")
             return try {
                 when (event.name) {
+                    "create_task" -> {
+                        strings(event.result, "status", "task_id")
+                        require(event.result["status"]?.jsonPrimitive?.content == "created")
+                        val taskId = event.result.getValue("task_id").jsonPrimitive.content
+                        require(taskId.isNotBlank())
+                        val delegated = event.result["delegated"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                        val title = (event.result["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: "Задача"
+                        val scheduledAt = (event.result["scheduled_at"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        val levelRaw = (event.result["escalation_level"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "soft_push"
+                        val timerSeconds = (event.result["timer_seconds"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()?.takeIf { it > 0 }
+                        val directive = if (!delegated && scheduledAt != null) {
+                            val triggerAtEpochMs = OffsetDateTime.parse(scheduledAt).toInstant().toEpochMilli()
+                            require(triggerAtEpochMs > 0)
+                            val level = BackendJson.format.decodeFromString<EscalationLevel>("\"$levelRaw\"")
+                            AndroidAlarmDirective(
+                                taskId = taskId,
+                                triggerAtEpochMs = triggerAtEpochMs,
+                                escalationLevel = level,
+                                ttsKickScript = "Время пришло: $title",
+                                autoOpenLiveMic = true
+                            )
+                        } else null
+                        TaskCreated(taskId = taskId, title = title, directive = directive, timerSeconds = timerSeconds)
+                    }
                     "reschedule_task" -> {
                         strings(event.result, "status", "task_id", "new_scheduled_at", "next_escalation_level", "fallback_action")
                         require((event.result["snooze_count"] as? JsonPrimitive)?.isString == false)

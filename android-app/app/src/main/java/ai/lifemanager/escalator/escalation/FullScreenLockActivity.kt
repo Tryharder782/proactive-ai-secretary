@@ -545,6 +545,11 @@ class FullScreenLockActivity : ComponentActivity() {
                         studyModel.sprint.acceptSession(action.session)
                     }
                     is LiveToolAction.Rejected -> voiceNotice.value = action.message
+                    is LiveToolAction.TaskCreated -> voiceNotice.value = when {
+                        action.timerSeconds != null -> "Таймер запущен: ${action.title}"
+                        action.directive != null -> "Напоминание сохранено: ${action.title}"
+                        else -> "Задача создана: ${action.title}"
+                    }
                     is LiveToolAction.Other -> voiceNotice.value = "Команда подтверждена сервером"
                 }
             },

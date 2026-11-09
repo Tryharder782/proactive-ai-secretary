@@ -32,7 +32,7 @@ class GeminiLiveAudioClient(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val closed = CompletableDeferred<Unit>()
-    private val events = Channel<Signal>(64)
+    private val events = Channel<Signal>(512)
     private val connected = MutableStateFlow(false)
     val isConnected = connected.asStateFlow()
     private val connectionState = MutableStateFlow(stopped())
@@ -199,6 +199,15 @@ class GeminiLiveAudioClient(
         }
     }
 
+    override fun finishUserTurn() {
+        synchronized(lock) {
+            val currentAttempt = attempt
+            if (currentAttempt != null && isCurrent(currentAttempt)) {
+                currentAttempt.sendAudioStreamEnd()
+            }
+        }
+    }
+
     override fun close() {
         val owner: Attempt?
         val job: Job?
@@ -242,6 +251,7 @@ class GeminiLiveAudioClient(
             if (reject) cancelSocket(value)
         }
         fun send(pcm: ByteArray): Boolean = synchronized(guard) { !ended && socket?.send(pcm.toByteString()) == true }
+        fun sendAudioStreamEnd(): Boolean = synchronized(guard) { !ended && opened.get() && socket?.send("{\"type\":\"audio_stream_end\"}") == true }
         fun cancelSocket(value: WebSocket) {
             val cancel = synchronized(guard) { if (socketCancelled) false else { socketCancelled = true; true } }
             if (cancel) value.cancel()

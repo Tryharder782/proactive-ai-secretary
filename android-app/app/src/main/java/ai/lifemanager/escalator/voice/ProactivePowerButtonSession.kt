@@ -61,6 +61,7 @@ class ProactivePowerButtonSession(
                     connectionMessage = connectionState.value.message,
                     toolFailed = toolFailed.value,
                     onRetry = if (!connectionState.value.isRunning) ({ closeConnection(); startConnection() }) else null,
+                    onFinishTurn = if (connectionState.value.phase == LiveConnectionState.Phase.CONNECTED) ({ liveConnection?.finishUserTurn() }) else null,
                     onOpenStudySprint = studyTaskId?.let { taskId -> { openStudySprint(taskId) } }
                 )
             }
@@ -98,6 +99,11 @@ class ProactivePowerButtonSession(
                 }
                 lastExecutedToolState.value = when (action) {
                     is LiveToolAction.Rejected -> action.message
+                    is LiveToolAction.TaskCreated -> when {
+                        action.timerSeconds != null -> "Таймер запущен (Часы + будильник): ${action.title}"
+                        action.directive != null -> "Задача и будильник сохранены: ${action.title}"
+                        else -> "Задача создана: ${action.title}"
+                    }
                     is LiveToolAction.Rescheduled -> "Перенос подтверждён: ${action.confirmation.fallbackAction}"
                     is LiveToolAction.AlarmSynced -> "Будильник сохранён на телефоне"
                     is LiveToolAction.StudyStarted -> action.session.openingQuestion
