@@ -177,6 +177,11 @@ Realtime audio is **not** Interactions — it uses `client.aio.live.connect(mode
   for ids the provider has explicitly cancelled.
 - ✅ `gemini-3.8-live` accepted a real Live setup handshake on 2026-11-04 after Prepay activation.
   B-10 additionally verified an audio chunk with the application tool configuration; full Android streaming remains unverified.
+- P-09 rechecked installed `AsyncLive.connect` on 2026-11-10 (2.34.0): entering the context
+  yields `AsyncSession` even if the first server message lacks setup completion. Require
+  `session.setup_complete is not None` when reporting a confirmed provider setup. The new
+  deployed image passed that explicit check with the application's Live config; no audio
+  or tool command was sent by this probe.
 
 ✅ B-10 rechecked installed `AsyncSession` signatures/source on 2026-11-04:
 - `send_client_content(*, turns=..., turn_complete=True)` accepts a user `types.Content`; runtime context is

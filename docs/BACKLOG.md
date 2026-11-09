@@ -963,9 +963,15 @@ are unknown; API version 2026.11.1 is reused across commits.
 - **2026-11-10 implementation progress:** Added an image-baked full revision, authenticated
   `/api/v1/system/status`, build/SDK fields in internal diagnostics, APK HEAD/dirty/build-type
   identification, manual in-app server inspection, and APK identity in telemetry (ADR-048).
-  Release procedure: `deploy/gcp/RELEASE.md`. Deployment and physical-phone acceptance remain pending.
-- [ ] Expose safe app/server build identifiers and verify the configured endpoint serves the intended release
-- [ ] Confirm protected diagnostics and SDK version on the real deployment; never expose credentials
+  Release procedure: `deploy/gcp/RELEASE.md`. The existing VM now serves image revision
+  `875c95a361ffe72c370da300b3e9439a25609c8c` with SDK 2.34.0. External HTTPS health/status/diagnostics
+  checks pass, including 401 without credentials. Explicit Live `setup_complete` passed inside the
+  deployed container. API source/image backups and the original artifact volume were preserved.
+  A clean APK of the same revision was installed with `adb install -r` after matching certificate
+  SHA-256 fingerprints; the owner's phone runs Android 16 / API 36, not the API 37 emulator baseline.
+  Physical interaction acceptance remains pending; no device data was reset.
+- [x] Expose safe app/server build identifiers and verify the configured endpoint serves the intended release
+- [x] Confirm protected diagnostics and SDK version on the real deployment; never expose credentials
 - [ ] Check a real installed phone against that server, including provider readiness and a complete command
 
 ### P-10 — Typed timers and truthful receipts · todo
@@ -1012,6 +1018,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-10 | Codex | P-09 (deployment) | Deployed tested revision 875c95a to the existing GCP VM as an API-only update; preserved .env, DB/artifact volumes and rollback image/source. Public HTTPS health=200; device status/internal diagnostics=200 with their tokens and 401 without auth; SDK=2.34.0 and revision match. A manual provider probe confirmed non-null Live setup_complete with application config (no audio/tools). Android lint passes. Built a clean matching APK and installed on the owner's Android 16/API 36 phone after verifying the same signing certificate; retained data/default-assistant selection. Physical interaction check remains pending because this phone blocks shell input injection; asked owner to press the diagnostic action and try a harmless voice question. |
 | 2026-11-10 | Codex | P-09 (in progress) | Implemented safe image/APK identity and authenticated status inspection without model calls; added contract/auth/invalid-stamp tests and release procedure (ADR-048). Ruff and all 427 backend tests pass with real local PostgreSQL; Android assembleDebug and all 87 JVM tests pass. Recovered Docker Desktop after a stale Secrets Engine socket failure by preserving its socket-only directory under a backup name; no data reset. Restored GCP access and identified the existing VM/deployment/volume; cloud update and physical-phone acceptance are still pending. |
 | 2026-11-10 | Codex | Audit / P-09–P-14 | Reviewed 11 commits after 901c2eb through ca8e1bf and the owner's reported assistant failures. Read-only cloud health/tasks work, but diagnostic routes are missing from deployed OpenAPI and diagnostics GET returns 404. Reproduced timer contract/timezone issues with AsyncMock and traced missing ordinary Flash/text/screenshot flows and setup-only fallback. Added readiness report and six open beta acceptance tickets; no production code/deployment/model calls changed. Ruff passes; backend: 297 passed, 125 skipped without test DB; Android assembleDebug and a forced rerun of all 86 JVM tests pass. Physical voice behavior was not measured because no device is connected. |
 | 2026-11-08 | Antigravity | P-08 | Added fast Live VAD (`silence_duration_ms=400`, `include_thoughts=False`) and `thought` part filtering in `live.py`; enriched `create_task` with timer schedule shifting and `timer_seconds`; added `LiveToolAction.TaskCreated` + `EscalationAlarmScheduler` + native `AlarmClock.ACTION_SET_TIMER` on Android, per-turn transcript accumulation in `LiveConversation`, manual `finishUserTurn()` button, and 512-packet audio buffers (`ADR-047`). |
