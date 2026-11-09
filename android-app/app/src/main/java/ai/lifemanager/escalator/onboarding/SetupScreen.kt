@@ -39,7 +39,9 @@ fun SetupScreen(
     onConfirmRationale: () -> Unit,
     onDismissRationale: () -> Unit,
     onOpenMaterials: (() -> Unit)? = null,
-    onOpenTodayTasks: (() -> Unit)? = null
+    onOpenTodayTasks: (() -> Unit)? = null,
+    buildDescription: String? = null,
+    onCheckServer: (() -> Unit)? = null
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
@@ -95,6 +97,21 @@ fun SetupScreen(
                                 Text(if (item.status == SetupItem.Status.GRANTED) {
                                     stringResource(R.string.setup_change, stringResource(item.capability.titleRes))
                                 } else stringResource(item.capability.actionRes))
+                            }
+                        }
+                    }
+                }
+                if (buildDescription != null) {
+                    item {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("Диагностика версии", style = MaterialTheme.typography.titleLarge)
+                                Text(buildDescription, style = MaterialTheme.typography.bodySmall)
+                                if (onCheckServer != null) {
+                                    OutlinedButton(onClick = onCheckServer, enabled = !busy) {
+                                        Text("Проверить сервер")
+                                    }
+                                }
                             }
                         }
                     }

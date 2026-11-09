@@ -960,6 +960,10 @@ implementation tickets do not establish acceptance of these complete user flows.
 The configured cloud returns healthy DB status but its OpenAPI lacks both P-07 diagnostic routes; the internal
 diagnostics GET returns 404. Current source registers them. Exact cloud SHA/SDK and installed phone APK revision
 are unknown; API version 2026.11.1 is reused across commits.
+- **2026-11-10 implementation progress:** Added an image-baked full revision, authenticated
+  `/api/v1/system/status`, build/SDK fields in internal diagnostics, APK HEAD/dirty/build-type
+  identification, manual in-app server inspection, and APK identity in telemetry (ADR-048).
+  Release procedure: `deploy/gcp/RELEASE.md`. Deployment and physical-phone acceptance remain pending.
 - [ ] Expose safe app/server build identifiers and verify the configured endpoint serves the intended release
 - [ ] Confirm protected diagnostics and SDK version on the real deployment; never expose credentials
 - [ ] Check a real installed phone against that server, including provider readiness and a complete command
@@ -1008,6 +1012,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-10 | Codex | P-09 (in progress) | Implemented safe image/APK identity and authenticated status inspection without model calls; added contract/auth/invalid-stamp tests and release procedure (ADR-048). Ruff and all 427 backend tests pass with real local PostgreSQL; Android assembleDebug and all 87 JVM tests pass. Recovered Docker Desktop after a stale Secrets Engine socket failure by preserving its socket-only directory under a backup name; no data reset. Restored GCP access and identified the existing VM/deployment/volume; cloud update and physical-phone acceptance are still pending. |
 | 2026-11-10 | Codex | Audit / P-09–P-14 | Reviewed 11 commits after 901c2eb through ca8e1bf and the owner's reported assistant failures. Read-only cloud health/tasks work, but diagnostic routes are missing from deployed OpenAPI and diagnostics GET returns 404. Reproduced timer contract/timezone issues with AsyncMock and traced missing ordinary Flash/text/screenshot flows and setup-only fallback. Added readiness report and six open beta acceptance tickets; no production code/deployment/model calls changed. Ruff passes; backend: 297 passed, 125 skipped without test DB; Android assembleDebug and a forced rerun of all 86 JVM tests pass. Physical voice behavior was not measured because no device is connected. |
 | 2026-11-08 | Antigravity | P-08 | Added fast Live VAD (`silence_duration_ms=400`, `include_thoughts=False`) and `thought` part filtering in `live.py`; enriched `create_task` with timer schedule shifting and `timer_seconds`; added `LiveToolAction.TaskCreated` + `EscalationAlarmScheduler` + native `AlarmClock.ACTION_SET_TIMER` on Android, per-turn transcript accumulation in `LiveConversation`, manual `finishUserTurn()` button, and 512-packet audio buffers (`ADR-047`). |
 | 2026-11-08 | Antigravity | P-07 | Pinned `google-genai==2.34.0` in `backend/pyproject.toml` to prevent `3.0.0` Live API 404s, and added `DiagnosticsStore`, `POST /api/v1/diagnostics/client-events`, `GET /internal/diagnostics/recent`, and Android `ClientDiagnosticsReporter` (`ADR-046`). |

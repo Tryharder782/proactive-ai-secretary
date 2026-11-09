@@ -89,6 +89,10 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert set(client_diag_req["required"]) == {"source", "code", "message"}
     actual["components"]["schemas"].pop("ClientDiagnosticEventAck")
     actual["components"]["schemas"].pop("DiagnosticsSnapshotResponse")
+    status_route = actual["paths"].pop("/api/v1/system/status")["get"]
+    assert status_route["security"] == [{"HTTPBearer": []}]
+    actual["components"]["schemas"].pop("SystemStatusResponse")
+    actual["components"]["schemas"].pop("BuildInfo")
     assert actual == baseline
 
 

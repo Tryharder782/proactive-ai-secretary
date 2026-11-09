@@ -22,6 +22,7 @@ build/
 
 # ---------- Backend runtime artifacts ----------
 backend/artifacts/
+backend/app/_revision.txt
 
 # ---------- Android / Gradle ----------
 android-app/.gradle/

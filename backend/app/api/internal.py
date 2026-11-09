@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.auth import require_internal_token
 from app.api.contracts import DiagnosticsSnapshotResponse
+from app.build_info import get_build_info
 from app.runtime import AppState, get_runtime
 from app.workers.archivist import run_nightly_archivist_consolidation
 
@@ -77,6 +78,7 @@ async def get_recent_diagnostics(
             pass
 
     return DiagnosticsSnapshotResponse(
+        build=get_build_info(),
         server_logs=state.diagnostics_store.recent_server_logs(limit=limit),
         client_events=state.diagnostics_store.recent_client_events(limit=limit),
         recent_episodic_logs=episodic,

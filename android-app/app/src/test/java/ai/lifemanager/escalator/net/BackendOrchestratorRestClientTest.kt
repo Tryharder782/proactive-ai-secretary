@@ -56,6 +56,21 @@ class BackendOrchestratorRestClientTest {
         client.sendVoiceTurn("Перенеси задачу", TriggerSource.ALARM_NEGOTIATION, "turn-1") { onAlarm(it) }
 
     @Test
+    fun systemStatusUsesDeviceAuthenticationAndRejectsInvalidRevision() = runBlocking {
+        val revision = "a".repeat(40)
+        server.enqueue(MockResponse().setBody("""{"build":{"api_version":"2026.11.1","revision":"$revision","google_genai_version":"2.34.0"},"provider_status":"not_checked"}"""))
+        val result = client.fetchSystemStatus() as BackendResult.Success
+        assertEquals(revision, result.value.build.revision)
+        assertEquals("not_checked", result.value.providerStatus)
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/prefix/api/v1/system/status", request.path)
+        assertEquals("Bearer $token", request.getHeader("Authorization"))
+        server.enqueue(MockResponse().setBody("""{"build":{"api_version":"1","revision":"untrusted","google_genai_version":"2.34.0"},"provider_status":"not_checked"}"""))
+        assertTrue(client.fetchSystemStatus() is BackendResult.Failure)
+    }
+
+    @Test
     fun voiceRequestHasBearerAndOnlyContractFieldsAndAcceptsOptionalDefaults() = runBlocking {
         server.enqueue(MockResponse().setBody(valid.dropLast(1) + ",\"future_field\":true}"))
         val result = turn() as BackendResult.Success

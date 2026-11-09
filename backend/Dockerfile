@@ -8,6 +8,9 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 COPY app ./app
+ARG BUILD_REVISION=unknown
+RUN python -c "import pathlib,re,sys; v=sys.argv[1]; assert re.fullmatch(r'[0-9a-f]{40}|unknown',v), 'Invalid BUILD_REVISION'; pathlib.Path('app/_revision.txt').write_text(v,encoding='ascii')" "$BUILD_REVISION"
+LABEL org.opencontainers.image.revision=$BUILD_REVISION
 RUN python -m pip install --no-cache-dir . \
     && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --no-create-home app \

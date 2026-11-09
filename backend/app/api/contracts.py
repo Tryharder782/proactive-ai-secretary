@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.build_info import BuildInfo
 from app.config import MODEL_SUBAGENT_TUTOR
 from app.schemas.tools import EscalationLevelEnum
 
@@ -187,6 +188,7 @@ class ClientDiagnosticEventAck(BaseModel):
 
 
 class DiagnosticsSnapshotResponse(BaseModel):
+    build: BuildInfo
     server_logs: List[Dict[str, Any]] = Field(default_factory=list)
     client_events: List[Dict[str, Any]] = Field(default_factory=list)
     recent_episodic_logs: List[Dict[str, Any]] = Field(default_factory=list)

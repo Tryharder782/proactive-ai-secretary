@@ -455,3 +455,12 @@
   - In `tools.py` (`create_task`), support 1–240 minute durations without changing `CreateTaskArgs` tool schema bytes, shift `scheduled_at_iso` to `now + duration_min` when a timer is created with `scheduled_at <= now + 60s`, and return `title`, `scheduled_at`, `duration_min`, `escalation_level`, and `timer_seconds` in `outcome.payload`.
   - On Android, parse `create_task` into `LiveToolAction.TaskCreated`, arm `EscalationAlarmScheduler` via `LiveToolHandler`, and launch `AlarmClock.ACTION_SET_TIMER` (`EXTRA_SKIP_UI = true`, `com.android.alarm.permission.SET_ALARM`) when `timer_seconds > 0`. Accumulate transcript chunks per turn in `LiveConversation.kt`, add `finishUserTurn()` (`audio_stream_end`) with a `"Сказал — ответить сейчас"` button in `PowerButtonVoiceOverlaySheet`, and expand `ManagedLiveAudio`/`GeminiLiveAudioClient` queues to 512.
 - **Verification:** Added tests in `backend/tests/test_tools.py`, `backend/tests/test_live.py`, and `LiveProtocolTest.kt`.
+
+---
+
+## ADR-048 — Image and APK source identity with separate readiness claims (P-09)
+- **Date:** 2026-11-10
+- **Status:** Accepted
+- **Context:** The configured cloud served an older route inventory while source tickets were marked done. The shared API version did not identify the deployed code or installed APK.
+- **Decision:** Bake the full Git revision into the API image via `BUILD_REVISION`; read that file, never a runtime environment revision. Device-authenticated `/api/v1/system/status` and internal diagnostics expose only safe revision/API/SDK fields. Status explicitly says the provider was not checked. Android embeds HEAD plus a dirty marker and build type, exposes a manual version check in setup, and attaches APK identity to diagnostic events. No added dependencies or model requests. Preserve DB/artifact volumes and existing cloud secrets during API-only updates; see `deploy/gcp/RELEASE.md`.
+- **Acceptance limit:** Identity and DB availability do not prove provider setup, speech responsiveness, command execution or phone behavior. P-09 remains open until deployment and physical-phone checks pass.

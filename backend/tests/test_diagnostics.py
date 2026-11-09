@@ -67,6 +67,7 @@ async def test_client_diagnostic_event_ingestion_and_internal_snapshot(state: Ap
         snap = await client.get("/internal/diagnostics/recent?limit=10", headers=INTERNAL_HEADERS)
         assert snap.status_code == 200
         body = snap.json()
+        assert body["build"]["google_genai_version"] == "2.34.0"
         assert len(body["client_events"]) == 1
         client_ev = body["client_events"][0]
         assert client_ev["source"] == "live_voice"

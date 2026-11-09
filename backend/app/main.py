@@ -23,7 +23,8 @@ from fastapi import FastAPI
 from google import genai
 from pydantic import ValidationError
 
-from app.api import artifacts, diagnostics, health, internal, live, materials, orchestrator, subagent, tasks
+from app.api import artifacts, diagnostics, health, internal, live, materials, orchestrator, subagent, system, tasks
+from app.build_info import API_VERSION
 from app.config import Settings
 from app.db.pool import init_connection
 from app.runtime import AppState
@@ -84,7 +85,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Proactive AI Life-Manager & Escalation Engine",
-        version="2026.11.1",
+        version=API_VERSION,
         lifespan=lifespan,
     )
     for router in (
@@ -96,6 +97,7 @@ def create_app() -> FastAPI:
         materials.router,
         tasks.router,
         diagnostics.router,
+        system.router,
         health.router,
     ):
         app.include_router(router)

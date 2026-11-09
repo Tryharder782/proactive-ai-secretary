@@ -38,6 +38,7 @@ def test_prod_compose_exposes_only_caddy_and_bounds_e2_micro_memory() -> None:
     assert "shared_buffers=128MB" in db["command"]
     assert "max_connections=25" in db["command"]
     assert "--proxy-headers" in api["command"]
+    assert api["build"]["args"]["BUILD_REVISION"] == "${BUILD_REVISION:-unknown}"
 
 
 def test_caddyfile_terminates_tls_and_disables_websocket_buffering() -> None:

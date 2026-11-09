@@ -22,6 +22,16 @@ val deviceProperties = Properties().apply {
 val deviceApiToken = deviceProperties.getProperty("DEVICE_API_TOKEN", "")
 require(deviceApiToken.matches(Regex("[A-Za-z0-9_-]*"))) { "DEVICE_API_TOKEN must be URL-safe" }
 
+val sourceRevision = providers.exec {
+    workingDir(rootProject.projectDir.parentFile)
+    commandLine("git", "rev-parse", "HEAD")
+}.standardOutput.asText.get().trim()
+require(sourceRevision.matches(Regex("[0-9a-f]{40}"))) { "Build from a Git checkout with a known revision" }
+val sourceDirty = providers.exec {
+    workingDir(rootProject.projectDir.parentFile)
+    commandLine("git", "status", "--porcelain", "--untracked-files=normal")
+}.standardOutput.asText.get().isNotBlank()
+
 fun endpoint(key: String, value: String, schemes: Set<String>): String {
     val normalized = value.trim().trimEnd('/')
     val uri = runCatching { URI(normalized) }.getOrNull()
@@ -106,6 +116,8 @@ android {
         versionName = "2026.11.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "DEVICE_API_TOKEN", "\"$deviceApiToken\"")
+        buildConfigField("String", "SOURCE_REVISION", javaString(sourceRevision))
+        buildConfigField("boolean", "SOURCE_DIRTY", sourceDirty.toString())
     }
 
     buildFeatures {

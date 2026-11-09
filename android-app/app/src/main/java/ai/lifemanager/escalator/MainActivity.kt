@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private val busy = mutableStateOf(false)
     private val message = mutableStateOf<String?>(null)
     private val rationale = mutableStateOf<SetupCapability?>(null)
+    private val serverStatus = mutableStateOf("Сервер ещё не проверен")
 
     private val showMaterials = mutableStateOf(false)
     private val showTodayTasks = mutableStateOf(false)
@@ -130,7 +131,12 @@ class MainActivity : ComponentActivity() {
                         showMaterials.value = false
                         showTodayTasks.value = true
                         refreshTodayTasks()
-                    }
+                    },
+                    buildDescription = "APK ${BuildConfig.VERSION_NAME} / ${BuildConfig.BUILD_TYPE}\n" +
+                        "${BuildConfig.SOURCE_REVISION}" +
+                        (if (BuildConfig.SOURCE_DIRTY) " (с локальными изменениями)" else "") +
+                        "\n${AppConfig.backendBaseUrl}\n${serverStatus.value}",
+                    onCheckServer = ::checkServer
                 )
             }
         }
@@ -189,6 +195,25 @@ class MainActivity : ComponentActivity() {
                 when (val res = restClient().fetchStudyMaterials()) {
                     is BackendResult.Success -> materials.value = res.value.items
                     is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun checkServer() {
+        if (busy.value) return
+        busy.value = true
+        lifecycleScope.launch {
+            try {
+                serverStatus.value = when (val result = restClient().fetchSystemStatus()) {
+                    is BackendResult.Failure -> result.message
+                    is BackendResult.Success -> {
+                        val build = result.value.build
+                        "Сервер ${build.apiVersion}\n${build.revision}\n" +
+                            "SDK ${build.googleGenaiVersion}\nGemini этим запросом не проверялся"
+                    }
                 }
             } finally {
                 busy.value = false

@@ -11,6 +11,7 @@ import ai.lifemanager.escalator.net.dto.StudyRecoveryResponse
 import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
 import ai.lifemanager.escalator.net.dto.SubagentTurnResponse
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
+import ai.lifemanager.escalator.net.dto.SystemStatusResponse
 import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.net.dto.VoiceTurnRequest
 import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
@@ -102,6 +103,9 @@ class BackendOrchestratorRestClient(
 
     suspend fun fetchTodayTasks(): BackendResult<TodayTasksResponse> =
         get("/api/v1/tasks/today")
+
+    suspend fun fetchSystemStatus(): BackendResult<SystemStatusResponse> =
+        get("/api/v1/system/status")
 
     suspend fun fetchHomeworkArtifact(taskId: String): BackendResult<String> {
         val trimmed = taskId.trim()

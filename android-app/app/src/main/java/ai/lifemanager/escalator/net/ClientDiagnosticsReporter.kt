@@ -1,5 +1,6 @@
 package ai.lifemanager.escalator.net
 
+import ai.lifemanager.escalator.BuildConfig
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.net.dto.ClientDiagnosticEventPayload
 import android.os.Build
@@ -86,7 +87,9 @@ object ClientDiagnosticsReporter {
             code = code.trim().ifEmpty { "unknown" }.take(64),
             message = message.trim().ifEmpty { "Ошибка клиента" }.take(1000),
             details = details?.trim()?.takeIf { it.isNotEmpty() }?.take(4000),
-            deviceInfo = device
+            deviceInfo = ("APK ${BuildConfig.SOURCE_REVISION}" +
+                (if (BuildConfig.SOURCE_DIRTY) "+dirty" else "") +
+                " / ${BuildConfig.BUILD_TYPE} / $device").take(256)
         )
     }
 
