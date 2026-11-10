@@ -49,10 +49,20 @@ class AlarmCoordinator(
 
     suspend fun deliver(taskId: String, generation: String, stageIndex: Int): Boolean = mutex.withLock {
         val alarm = store.data.first().alarms[taskId] ?: return@withLock false
-        if (alarm.generation != generation || stageIndex <= alarm.completedStage) return@withLock false
+        val timer = alarm.directive.timerSeconds != null
+        if (alarm.generation != generation || (!timer && stageIndex <= alarm.completedStage)) return@withLock false
         val stage = alarm.stages().firstOrNull { it.index == stageIndex } ?: return@withLock false
         if (stage.atEpochMs > now()) return@withLock false
         if (alarm.stages().any { it.index > stageIndex && it.atEpochMs <= now() }) return@withLock false
+        if (timer) {
+            // Ringing is a durable state, not a consumed event: recovery can retry a failed presentation.
+            val ringing = alarm.copy(completedStage = 0)
+            if (alarm.completedStage != 0) {
+                store.updateData { it.copy(alarms = it.alarms + (taskId to ringing)) }
+            }
+            platform.present(ringing, stage)
+            return@withLock true
+        }
         // Post a replaceable notification before marking delivery: a crash can repeat it, never erase it.
         platform.present(alarm, stage)
         store.updateData { it.copy(alarms = it.alarms + (taskId to alarm.copy(completedStage = stageIndex))) }

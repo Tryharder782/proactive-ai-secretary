@@ -1073,6 +1073,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - **Depends on:** P-10a, P-15a
 - [ ] Persist a stable timer identity and expose a shared, owner-scoped cancellation tool and Android AppFunction
 - [ ] Cancel the exact timer and its local reminder; reconcile server/device state and report partial failures
+- [ ] Reconcile P-17's local expiry-stop action to the server with retry/offline handling, so a stopped signal does not leave a pending timer in active state
 - [ ] Replace P-15's temporary unsupported-cancellation instruction only after the tool and receipts actually work
 - [ ] Do not treat opening Clock, choosing an app, dismissing expired timers or a model sentence as cancellation
 - [ ] Test immediate cancellation, multiple timers, retries, unknown/already-finished timers and actual silence on the phone
@@ -1081,10 +1082,17 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - **Depends on:** P-10a, A-13
 - **Owner evidence (2026-11-10):** The five-minute timer notification opened FullScreenLockActivity
   at SOFT_PUSH with Pareto/fallback study buttons, although no study task was requested.
-- [ ] Route timer expiry to a dedicated, dismissible timer notification/screen with its title and stop action
-- [ ] Preserve FullScreenLockActivity exit invariants for actual study interventions; never route ordinary timers there
-- [ ] Keep timer/reminder effects coherent so one countdown does not create duplicate unrelated interventions
+- [x] Route timer expiry to a dedicated, dismissible timer notification/screen with its title and stop action
+- [x] Preserve FullScreenLockActivity exit invariants for actual study interventions; never route ordinary timers there
+- [x] Keep timer/reminder effects coherent so one countdown does not create duplicate unrelated interventions
 - [ ] Test ordinary timer expiry and cancellation on the owner's Android 16 phone, including background/reopen
+- **Implementation (2026-11-10):** Added a single, durable ringing stage; private timer Activity/notification/stop receiver;
+  a shared native alarm-audio foreground service with generation-fenced cleanup and recovery; separate task affinity,
+  ordinary Back/Close and accessible scrolling. Twelve selected API 37 checks passed, including actual exact-alarm
+  delivery, UI stop, service recovery, stale stop rejection, study-reminder protection, AppFunctions/receipts and an
+  explicit opt-in native Ringtone/AudioFocus start/stop check. The test emulator has no audio output, so this proves
+  the Android playback path, not audible delivery on the owner's phone. Physical acceptance remains pending.
+  Local signal stop is not server cancellation; P-16 completes reconciliation. No deployment or phone update.
 
 ### P-19 — Separate graceful-close delivery from forced-close test timing · done
 - **Depends on:** A-12
@@ -1127,6 +1135,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-10 | Codex | P-17 (implementation) | Separated app-owned countdown expiry from study escalation: one durable ringing stage, private dismissible timer UI/notification/stop receiver and one shared native alarm-audio foreground service. Generation fences protect replacement/other timers; persisted ringing supports recovery and admitted local stops finish cleanup despite UI closure. FullScreenLockActivity is unchanged. Ruff/455 PostgreSQL tests, all 96 JVM tests, APK/test APK builds and lint pass. Final 12 selected API 37 tests pass, including exact-alarm delivery, UI/notification stop, service recovery, stale actions, study protection, AppFunctions/receipts and opt-in native Ringtone/AudioFocus playback. Reviewed the final UI screenshot. Headless emulator audio is not a physical audible test. P-17 stays open for owner's API 36 phone; P-16 tracks server reconciliation of local stops. ADR-051 added; no deployment or phone update. |
 | 2026-11-10 | Codex | P-20 | A second WebSocket test race exposed rejected capability writes being misclassified as microphone errors. Routed them through existing bounded transport retries before audio allocation. The established-session fixture now closes only after receiving negotiation; a fake-socket regression rejects both capability writes and verifies bounded retries/zero microphone allocations. All 96 JVM tests and Android build/lint pass; retry limits unchanged. Backend Ruff/455 PostgreSQL tests pass. |
 | 2026-11-10 | Codex | P-19 | A full JVM run during P-17 exposed the graceful WebSocket test assuming goodbye delivery despite the one-second forced-close watchdog. Gave only that delivery fixture an explicit ten-second grace window/five-second assertion wait. Production remains one second; dedicated stalled-peer race coverage retains 30ms. All 95 JVM tests, Android build/lint and Ruff/455 PostgreSQL tests pass. No production source change for this ticket. |
 | 2026-11-10 | Codex | P-10a | Added strict explicit countdown seconds (1-14400), server-computed exact UTC duration, task timezone/DST validation, append-only migration 010 and stable timer identity/second-precision compact SQL slice. create_task now returns its own local effect; REST includes every distinct directive, with per-effect Android application and partial-failure warnings. Typed timers persist metadata and never launch external Clock; added generated AppFunction start_timer and prevented timer-to-task identity downgrade. Kept physical P-10/P-15/P-16/P-17 acceptance open, using implementation checkpoints to remove dependency cycles without weakening phone gates. Ruff/455 PostgreSQL-backed tests, 92 JVM tests, APK/test APK builds and lint pass; eight API 37 AppFunctions/receipt tests pass. Fixed the test helper's stale four-function inventory wait. Real Live validates 30s/3m/named-30s calls without execution; actual input 4617 with tools, 0 cached. No deployment or phone update. ADR-050 and SDK/budget references updated. |

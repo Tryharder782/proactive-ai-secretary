@@ -72,6 +72,31 @@ class AlarmCoordinatorTest {
     }
 
     @Test
+    fun countdownHasOneRecoverableRingingStageAndNeverEscalatesToStudy() = runBlocking {
+        val store = MemoryStore()
+        val platform = FakePlatform()
+        var time = 0L
+        val coordinator = AlarmCoordinator(store, platform) { time }
+        val base = alarm()
+        val timer = base.copy(directive = base.directive.copy(timerSeconds = 30))
+        coordinator.schedule(timer)
+        assertEquals(1, timer.stages().size)
+        time = 1000L
+        platform.failPresent = true
+        try { coordinator.deliver(timer.taskId, timer.generation, 0); fail("Failure hidden") } catch (_: SecurityException) { }
+        assertEquals(0, store.data.first().alarms[timer.taskId]!!.completedStage)
+        platform.failPresent = false
+        coordinator.restore()
+        assertEquals(listOf(0, 0), platform.armed.map { it.second.index })
+        assertTrue(coordinator.deliver(timer.taskId, timer.generation, 0))
+        time = 900000L
+        assertFalse(coordinator.deliver(timer.taskId, timer.generation, 1))
+        assertTrue(coordinator.cancel(timer.taskId, timer.generation))
+        coordinator.restore()
+        assertFalse(coordinator.deliver(timer.taskId, timer.generation, 0))
+    }
+
+    @Test
     fun restartRestoresOnlyUndeliveredStagesFromAnActualDataStoreFile() = runBlocking {
         val file = temp.newFile("alarms.json").also { it.delete() }
         val firstJob = SupervisorJob()

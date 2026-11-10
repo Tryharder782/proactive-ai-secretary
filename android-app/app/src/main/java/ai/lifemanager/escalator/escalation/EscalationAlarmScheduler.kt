@@ -10,9 +10,13 @@ import androidx.datastore.dataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 import java.util.UUID
 
@@ -93,6 +97,31 @@ object EscalationAlarmScheduler {
 
     suspend fun snapshotGenerations(context: Context): Map<String, String> = withContext(Dispatchers.IO) {
         storageMutex.withLock { context.applicationContext.alarmDataStore.data.first().alarms.mapValues { it.value.generation } }
+    }
+
+    fun ringingTimers(context: Context): Flow<List<StoredAlarm>> = context.applicationContext.alarmDataStore.data.map { ledger ->
+        ledger.alarms.values.filter { it.directive.timerSeconds != null && it.completedStage == 0 }
+    }
+
+    suspend fun withRingingTimers(context: Context, block: suspend (List<StoredAlarm>) -> Unit) = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            block(context.applicationContext.alarmDataStore.data.first().alarms.values
+                .filter { it.directive.timerSeconds != null && it.completedStage == 0 })
+        }
+    }
+
+    suspend fun stopTimerSignal(context: Context, taskId: String, generation: String): Boolean = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            val current = coordinator(context).current(taskId)
+            currentCoroutineContext().ensureActive()
+            if (current == null) {
+                ai.lifemanager.escalator.timers.TimerNotifications.dismissIdentity(context, taskId, generation)
+                return@withLock false
+            }
+            if (current?.generation != generation || current.directive.timerSeconds == null || current.completedStage != 0) return@withLock false
+            // Once admitted, finish both durable removal and local sound/notification cleanup even if the UI closes.
+            withContext(NonCancellable) { coordinator(context).cancel(taskId, generation).also { collectAudio(context) } }
+        }
     }
 
     internal suspend fun ifCurrent(context: Context, taskId: String, generation: String, block: suspend (StoredAlarm) -> Unit): Boolean =

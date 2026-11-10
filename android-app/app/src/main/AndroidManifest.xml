@@ -151,6 +151,13 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <service android:name=".timers.TimerRingingService" android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <receiver android:name=".timers.TimerStopReceiver" android:exported="false" />
+        <activity android:name=".timers.TimerExpiryActivity" android:exported="false"
+            android:excludeFromRecents="true" android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.timers" />
+
         <!-- Un-swipeable FullScreenIntent Activity over Games, Video, & LockScreen -->
         <activity
             android:name=".escalation.FullScreenLockActivity"

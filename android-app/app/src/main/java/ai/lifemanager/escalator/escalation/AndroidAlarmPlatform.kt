@@ -33,8 +33,14 @@ internal class AndroidAlarmPlatform(private val context: Context) : AlarmPlatfor
         }
     }
 
-    override fun present(alarm: StoredAlarm, stage: StoredAlarm.Stage) = EscalationNotifications.show(context, alarm, stage)
-    override fun dismiss(alarm: StoredAlarm) = EscalationNotifications.dismiss(context, alarm)
+    override fun present(alarm: StoredAlarm, stage: StoredAlarm.Stage) {
+        if (alarm.directive.timerSeconds != null) ai.lifemanager.escalator.timers.TimerNotifications.show(context, alarm)
+        else EscalationNotifications.show(context, alarm, stage)
+    }
+    override fun dismiss(alarm: StoredAlarm) {
+        if (alarm.directive.timerSeconds != null) ai.lifemanager.escalator.timers.TimerNotifications.dismiss(context, alarm)
+        else EscalationNotifications.dismiss(context, alarm)
+    }
 
     private fun triggerIntent(alarm: StoredAlarm, stage: StoredAlarm.Stage) = Intent(context, EscalationAlarmReceiver::class.java)
         .setAction(EscalationAlarmScheduler.ACTION_TRIGGER_ESCALATION)
