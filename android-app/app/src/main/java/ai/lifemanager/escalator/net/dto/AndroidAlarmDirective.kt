@@ -10,10 +10,13 @@ data class AndroidAlarmDirective(
     @SerialName("escalation_level") val escalationLevel: EscalationLevel,
     @SerialName("tts_kick_script") val ttsKickScript: String,
     @SerialName("tts_audio_base64") val ttsAudioBase64: String? = null,
-    @SerialName("auto_open_live_mic") val autoOpenLiveMic: Boolean = true
+    @SerialName("auto_open_live_mic") val autoOpenLiveMic: Boolean = true,
+    @SerialName("timer_seconds") val timerSeconds: Int? = null
 ) {
     init {
         require(taskId.isNotBlank())
         require(triggerAtEpochMs > 0)
+        require(timerSeconds == null || (timerSeconds in 1..14400 &&
+            escalationLevel == EscalationLevel.SOFT_PUSH && !autoOpenLiveMic))
     }
 }

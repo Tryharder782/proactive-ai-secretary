@@ -88,4 +88,18 @@ class LiveProtocolTest {
         assertNotNull(action.directive)
         assertEquals(1893467220000L, action.directive!!.triggerAtEpochMs)
     }
+
+    @Test
+    fun typedTimerUsesAuthoritativeDirectiveAndRejectsInconsistentIdentity() {
+        val directive = """{"task_id":"$task","trigger_at_epoch_ms":1893467220000,"escalation_level":"soft_push","tts_kick_script":"Чай","auto_open_live_mic":false,"timer_seconds":30}"""
+        val payload = """{"status":"created","task_id":"$task","kind":"timer","title":"Чай","timer_seconds":30,"alarm_directive":$directive}"""
+        val action = LiveToolAction.parse(event(payload, "create_task"), null) as LiveToolAction.TaskCreated
+        assertEquals(30, action.directive!!.timerSeconds)
+        assertFalse(action.directive.autoOpenLiveMic)
+        for (bad in listOf(payload.replace("\"timer_seconds\":30,\"alarm_directive\"", "\"timer_seconds\":180,\"alarm_directive\""),
+            payload.replace("\"kind\":\"timer\"", "\"kind\":\"task\""),
+            payload.replace("\"auto_open_live_mic\":false", "\"auto_open_live_mic\":true"))) {
+            assertTrue(LiveToolAction.parse(event(bad, "create_task"), null) is LiveToolAction.Rejected)
+        }
+    }
 }

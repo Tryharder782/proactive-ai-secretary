@@ -103,7 +103,7 @@ async def test_each_declared_tool_returns_result_and_side_effects(
     elif name == "search_memory":
         ctx.repo.search_episodic_memory.assert_awaited_once_with(USER_ID, [0.1, 0.2], 3, "task_snoozed")
         assert result.action["matches_count"] == 1
-    if name != "sync_android_alarm_state":
+    if name not in {"sync_android_alarm_state", "create_task"}:
         assert result.alarm_directive is None
     if name != "spawn_study_subagent":
         assert result.subagent_session is None
@@ -179,6 +179,8 @@ async def test_create_task_timer_shifts_now_schedule_and_computes_timer_seconds(
         "create_task",
         {
             "title": "Таймер на 3 минуты",
+            "kind": "timer",
+            "timer_seconds": 180,
             "category": "life",
             "scheduled_at_iso": now_iso,
             "duration_min": 3,

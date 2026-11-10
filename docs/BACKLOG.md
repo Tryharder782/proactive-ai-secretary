@@ -978,15 +978,34 @@ are unknown; API version 2026.11.1 is reused across commits.
   to P-11; false cancellation success and the Clock chooser are recorded in P-15/P-16, not accepted
   as working cancellation or beta readiness.
 
+### P-10a — Typed timer contract and transport implementation · done
+- **Depends on:** P-09
+- **Dependency clarification (2026-11-10):** P-10 retains physical-phone acceptance. Its implementation
+  is tracked separately so P-17 can implement the expiry UI before the combined phone test; P-16/P-17
+  depend on the implemented contracts rather than a phone gate that itself needs those screens.
+- [x] Add explicit timer intent/seconds, timezone normalization, persistent timer identity and matching validation
+- [x] Produce one server-authoritative alarm directive for REST/AppFunctions/Live on create_task itself
+- [x] Preserve typed timer metadata on Android, keep device receipts truthful, and avoid external Clock launches for new timers
+- [x] Cover seconds/minutes/renamed timers, validation/timezones, persistence and replay behavior with automated tests
+- [x] Pass backend lint/full PostgreSQL tests, Android build/JVM checks and a real SDK schema/routing probe
+- Phone ringing/cancellation/expiry acceptance remains in P-10/P-16/P-17; do not deploy this implementation alone.
+- **Evidence (2026-11-10):** Ruff/full backend suite: 455 passed with real PostgreSQL; strengthened
+  timer/idempotent-migration tests also pass separately. Android assembleDebug, assembleDebugAndroidTest,
+  lintDebug and all 92 JVM tests pass. All eight selected API 37 AppFunctions/device-receipt tests pass,
+  including actual system execution of start_timer and injected Clock failure/no Clock dependency.
+  Real Live routing validated 30/180/30 seconds without executing functions. Actual Interactions
+  input: 2569 without tools, 4617 with/repeated; cached=0. No cloud rollout, phone update or real ringing.
+
 ### P-10 — Typed timers and truthful receipts · todo
+- **Depends on:** P-10a, P-17
 The tool schema still requires >=5 minute durations, dispatch bypasses this for 1-4, timers depend on title
 keywords and have no seconds argument. Naive timer timestamps fail. REST create_task does not itself produce
 alarm_directive; the native Clock launch swallows errors while the UI claims Clock+alarm success.
 - A real synthetic Live request on 2026-11-10 also refused an ordinary five-minute timer as outside
   task reminders and made no tool call; one successful owner request does not establish reliable routing.
-- [ ] Define explicit timer intent/seconds and timezone handling with matching model schemas and dispatch validation
-- [ ] Make required alarm effects consistent for REST/AppFunctions/Live without relying on a second model call
-- [ ] Report DB/reminder/native Clock outcomes separately; no success claim for a failed/unconfirmed device action
+- [x] Define explicit timer intent/seconds and timezone handling with matching model schemas and dispatch validation
+- [x] Make required alarm effects consistent for REST/AppFunctions/Live without relying on a second model call
+- [x] Report DB/reminder/native Clock outcomes separately; no success claim for a failed/unconfirmed device action
 - [ ] Verify 30-second, 3-minute and renamed timers, unavailable Clock handling, retries and actual ringing on a phone
 
 ### P-11 — Real voice responsiveness · todo
@@ -1020,8 +1039,15 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Provide a normal assistant home after setup, with access to text, voice, tasks and screen questions
 - [ ] Test the owner's actual invocation gesture/device, cancellation and reopen; avoid permanent setup loops
 
-### P-15 — Device feedback before spoken tool confirmation · todo
+### P-15a — Device-feedback implementation checkpoint · done
 - **Depends on:** P-09, A-09, B-18
+- **Acceptance evidence:** Implementation commits 20db7fd/8b423c3, 435 passing backend tests with
+  PostgreSQL, 89 passing JVM tests, build/lint, one isolated real-scheduler instrumentation test on API 37,
+  and a real BLOCKING Live synthetic tool/failure-response probe. Cloud 8b423c3 is verified healthy.
+  This checkpoint covers implementation only; physical acceptance remains open in P-15.
+
+### P-15 — Device feedback before spoken tool confirmation · todo
+- **Depends on:** P-15a
 - **Owner priority (2026-11-10):** Receive device feedback and base the spoken result on it. A claimed
   timer/alarm cancellation did not happen; a chooser appeared, and selecting Clock did not stop it.
 - [x] Return typed device receipts to the Live server before the model receives its function result
@@ -1044,7 +1070,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
   on the disconnected phone. The current phone APK is still the earlier P-09 revision 875c95a.
 
 ### P-16 — Cancel the correct running timer · todo
-- **Depends on:** P-10, P-15
+- **Depends on:** P-10a, P-15a
 - [ ] Persist a stable timer identity and expose a shared, owner-scoped cancellation tool and Android AppFunction
 - [ ] Cancel the exact timer and its local reminder; reconcile server/device state and report partial failures
 - [ ] Replace P-15's temporary unsupported-cancellation instruction only after the tool and receipts actually work
@@ -1052,7 +1078,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Test immediate cancellation, multiple timers, retries, unknown/already-finished timers and actual silence on the phone
 
 ### P-17 — Ordinary timers must not open a study lock · todo
-- **Depends on:** P-10, A-13
+- **Depends on:** P-10a, A-13
 - **Owner evidence (2026-11-10):** The five-minute timer notification opened FullScreenLockActivity
   at SOFT_PUSH with Pareto/fallback study buttons, although no study task was requested.
 - [ ] Route timer expiry to a dedicated, dismissible timer notification/screen with its title and stop action
@@ -1081,6 +1107,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-10 | Codex | P-10a | Added strict explicit countdown seconds (1-14400), server-computed exact UTC duration, task timezone/DST validation, append-only migration 010 and stable timer identity/second-precision compact SQL slice. create_task now returns its own local effect; REST includes every distinct directive, with per-effect Android application and partial-failure warnings. Typed timers persist metadata and never launch external Clock; added generated AppFunction start_timer and prevented timer-to-task identity downgrade. Kept physical P-10/P-15/P-16/P-17 acceptance open, using implementation checkpoints to remove dependency cycles without weakening phone gates. Ruff/455 PostgreSQL-backed tests, 92 JVM tests, APK/test APK builds and lint pass; eight API 37 AppFunctions/receipt tests pass. Fixed the test helper's stale four-function inventory wait. Real Live validates 30s/3m/named-30s calls without execution; actual input 4617 with tools, 0 cached. No deployment or phone update. ADR-050 and SDK/budget references updated. |
 | 2026-11-10 | Codex | P-15 (final cloud rollout) | Deployed 8b423c3 API-only with rollback source/image preserved. Public health=200; authenticated status/diagnostics=200 and unauthenticated=401; runtime confirms SDK 2.34.0 and all six Live declarations BLOCKING. Prepared clean matching-revision APK with the same signing certificate; it is not installed on the disconnected phone, so physical P-15 acceptance remains open. Stopped the test emulator and local dev-API, retaining test PostgreSQL and all data; the cloud server remains running. |
 | 2026-11-10 | Codex | P-15 (provider ordering) | Deployed 20db7fd API-only; public revision/SDK/auth checks pass, original artifact volume retained. Current Google docs revealed 3.8 Live defaults to nonblocking tools; verified Behavior.BLOCKING in installed SDK, made it explicit and reran Ruff/all 435 backend tests. A real synthetic blocking Live probe made one create_task call, accepted an injected device failure and returned 255840 PCM bytes plus a failure-acknowledging Russian transcript; no DB/device effects or playback. Kept P-15 open for physical APK/receipt acceptance; moved future cost tracking P-18 to post-beta. |
 | 2026-11-10 | Codex | P-15 (implementation); P-17 | Added negotiated, same-WebSocket device receipts before Live function responses, a three-second supported-client timeout, immediate unknown for legacy APKs, strict receipt validation and cached receipts without replaying lock actions. Android separates persisted reminders from unconfirmed/failed Clock requests; removed unconditional timer-start UI claims. Added truthful unsupported-cancellation guidance while P-16 remains open. Ruff/435 PostgreSQL-backed tests, 89 JVM tests, APK/test APK builds and lint pass. One isolated API 37 instrumentation test passes with real scheduler storage and injected Clock failure; no provider/mic calls or global data reset. Final prompt probe: 2550 input without tools, 4581 with tools/repeated, 0 cached. Recorded the owner's inappropriate study-lock timer expiry as P-17. P-15 remains open for phone acceptance. |

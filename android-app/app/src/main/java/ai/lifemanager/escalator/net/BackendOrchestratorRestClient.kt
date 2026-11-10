@@ -62,21 +62,22 @@ class BackendOrchestratorRestClient(
             BackendJson.format.encodeToString(VoiceTurnRequest(transcript, triggerSource, previousInteractionId))
         )
         if (result !is BackendResult.Success) return result
-        val directive = result.value.alarmDirective ?: return result
+        val directives = result.value.alarmDirectives.ifEmpty { listOfNotNull(result.value.alarmDirective) }
+            .associateBy { it.taskId }.values
+        if (directives.isEmpty()) return result
         // Automatically arm Android AlarmManager if backend returned an `alarm_directive`.
         // The server has already committed: a local failure must not masquerade as a failed request.
         return withContext(Dispatchers.IO) {
-            try {
-                onAlarmDirective(directive)
-                result
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                result.copy(warning = BackendResult.Failure(
-                    BackendResult.Kind.LOCAL_ALARM,
-                    "Сервер подтвердил действие, но будильник на телефоне не установлен. Проверьте разрешение на точные будильники."
-                ))
+            var failed = false
+            for (directive in directives) {
+                try { onAlarmDirective(directive) }
+                catch (error: CancellationException) { throw error }
+                catch (_: Exception) { failed = true }
             }
+            if (!failed) result else result.copy(warning = BackendResult.Failure(
+                    BackendResult.Kind.LOCAL_ALARM,
+                    "Сервер подтвердил действие, но не все сигналы установлены на телефоне. Проверьте разрешение на точные будильники."
+                ))
         }
     }
 

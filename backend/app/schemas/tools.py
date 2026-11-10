@@ -1,7 +1,7 @@
 from enum import Enum
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt, model_validator
 
 from app.schemas.function_parameters import to_function_parameters
 
@@ -24,37 +24,53 @@ class EscalationLevelEnum(str, Enum):
 
 
 class CreateTaskArgs(BaseModel):
-    title: str = Field(..., description="Concise, actionable task title (e.g., 'Подготовка к тесту по сетям').")
+    title: str = Field(..., min_length=1, max_length=255, description="Task or timer label.")
+    kind: Literal["task", "timer"] = Field(default="task", description="timer = ordinary countdown, independent of study tasks.")
+    timer_seconds: Optional[StrictInt] = Field(default=None, ge=1, le=14400, description="Required for timer: 30s=30, 3m=180; otherwise omit.")
     category: TaskCategoryEnum = Field(
         ...,
-        description="Task category based on user_persona_state.priority_matrix."
+        description="Use life for timers; otherwise the task category."
     )
-    scheduled_at_iso: str = Field(
-        ...,
-        description="ISO-8601 timestamp for execution/reminder (e.g., '2026-11-03T19:00:00+03:00')."
+    scheduled_at_iso: Optional[str] = Field(
+        default=None,
+        description="Task ISO time (naive=owner timezone); omit for timer."
     )
     duration_min: int = Field(
         default=45,
-        ge=5,
+        ge=1,
         le=240,
-        description="Planned duration in minutes (default 45-60m for study_exam sprints)."
+        description="Task duration 5-240m; timer duration is derived from timer_seconds."
     )
     deadline_iso: Optional[str] = Field(
         default=None,
-        description="Optional hard deadline in ISO-8601 format."
+        description="Optional task deadline, ISO-8601."
     )
     escalation_level: EscalationLevelEnum = Field(
         default=EscalationLevelEnum.SOFT_PUSH,
-        description="Initial alarm escalation level. Use 'voice_nag' or 'fullscreen_lock' for high-stakes exams."
+        description="Timers require soft_push. Use voice_nag/fullscreen_lock for important study tasks."
     )
     delegatable_to_ai: bool = Field(
         default=False,
-        description="True if routine homework ('халтура') should be immediately drafted by background AI worker."
+        description="Delegate routine homework only; timers require false."
     )
     fallback_action: Optional[str] = Field(
         default=None,
-        description="Minimum 10-15 min action if user tries to bail out later (e.g., 'Прогнать 3 главных билета')."
+        description="Minimum study action on postponement; omit for timers."
     )
+
+    @model_validator(mode="after")
+    def validate_intent(self) -> Self:
+        if not self.title.strip():
+            raise ValueError("A title is required")
+        if self.kind == "timer":
+            if self.timer_seconds is None:
+                raise ValueError("timer_seconds is required for a timer")
+            if (self.category != TaskCategoryEnum.LIFE or self.delegatable_to_ai
+                    or self.escalation_level != EscalationLevelEnum.SOFT_PUSH or self.fallback_action is not None):
+                raise ValueError("A timer must be a nondelegated life countdown without study escalation")
+        elif self.timer_seconds is not None or not self.scheduled_at_iso or self.duration_min < 5:
+            raise ValueError("A task requires a scheduled time, at least five minutes and no timer_seconds")
+        return self
 
 
 class RescheduleTaskArgs(BaseModel):
@@ -157,9 +173,9 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "type": "function",
         "name": "create_task",
         "description": (
-            "Creates a new task in tasks_state_machine (Layer 2). "
-            "Apply user_persona_state.priority_matrix: if routine homework ('халтура'), set category='study_routine' "
-            "and delegatable_to_ai=True. If important exam/test, set category='study_exam' and schedule a 45-60 min live sprint."
+            "Creates tasks or ordinary countdowns. For any timer use kind=timer, timer_seconds and category=life, "
+            "even without an associated task. Routine homework: study_routine, delegatable_to_ai=True. "
+            "Exam: study_exam, 45-60 minute live sprint."
         ),
         "parameters": to_function_parameters(CreateTaskArgs)
     },

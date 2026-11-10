@@ -39,6 +39,12 @@ rules: prompt-only 2550 input / 0 cached / 3 output; full cold 4581 / 0 / 4; ide
 regression limits were retained. This is a new measurement, not a claim of cached savings or the
 cost of an entire multi-round Live conversation.
 
+P-10a remeasurement (2026-11-10), with explicit countdown fields and concise descriptions:
+prompt-only 2569 input / 0 cached / 3 output; full cold 4617 / 0 / 3; identical repeat
+4617 / 0 / 3. Six declarations remain; prompt characters=6789, tool characters=7205,
+prompt char/4=1698, full char/4=3499. Existing regression bounds were not relaxed. The
+fixture contains ten ordinary study tasks; real timer rows add timer_s and retain second precision.
+
 Reproduce from backend (the second command incurs API usage):
 
 ```powershell

@@ -32,7 +32,8 @@ class AppFunctionsTest {
     private val reschedule = ProactiveMcpAppFunctionService.FUNCTION_ID_RESCHEDULE_FREEFORM
     private val homework = ProactiveMcpAppFunctionService.FUNCTION_ID_DELEGATE_HOMEWORK
     private val study = ProactiveMcpAppFunctionService.FUNCTION_ID_START_EXAM_PREP
-    private val ids = setOf(schedule, reschedule, homework, study)
+    private val timer = ProactiveMcpAppFunctionService.FUNCTION_ID_START_TIMER
+    private val ids = setOf(schedule, reschedule, homework, study, timer)
 
     @Test
     fun platformIndexesGeneratedInventoryAndRequiredParameterDescriptions() = runBlocking {
@@ -49,7 +50,7 @@ class AppFunctionsTest {
         assertTrue(listing.contains(ProactiveMcpAppFunctionService::class.java.name))
         context.assets.open("proactive_app_functions.xml").bufferedReader().use { input ->
             val xml = input.readText()
-            assertEquals(4, "<appfunction>".toRegex().findAll(xml).count())
+            assertEquals(5, "<appfunction>".toRegex().findAll(xml).count())
         }
         assertTrue(context.assets.open("app_functions_schema.xsd").use { it.read() >= 0 })
         context.resources.getXml(R.xml.app_function_metadata).use { parser ->
@@ -89,6 +90,19 @@ class AppFunctionsTest {
         assertEquals(4, fake.requests.size)
         assertTrue(fake.headers.all { it == "Bearer test-device" })
         assertTrue(fake.paths.all { it == "/api/v1/orchestrator/voice-turn" })
+    }
+
+    @Test
+    fun timerFunctionForwardsExactSecondsAndConfirmsTheActualLocalEffect() = withBackend { manager, functions, fake ->
+        fake.reply = confirmed().dropLast(1) + ",\"alarm_directive\":{\"task_id\":\"${fake.task}\",\"trigger_at_epoch_ms\":1893466800000,\"escalation_level\":\"soft_push\",\"tts_kick_script\":\"Чай\",\"auto_open_live_mic\":false,\"timer_seconds\":30}}"
+        val result = execute(manager, functions.getValue(timer)) { setInt("seconds", 30); setString("title", "Чай") }
+        assertEquals("Таймер сохранён на этом телефоне: 30 с.", result)
+        assertEquals(30, EscalationAlarmScheduler.current(context, fake.task)!!.directive.timerSeconds)
+        assertTrue(fake.requests.single()["voice_transcript"]!!.jsonPrimitive.content.contains("30 секунд"))
+        val data = AppFunctionData.Builder(functions.getValue(timer).parameters, functions.getValue(timer).packageMetadata.components)
+            .setInt("seconds", 0).build()
+        assertTrue(manager.executeAppFunction(ExecuteAppFunctionRequest(context.packageName, timer, data)) is ExecuteAppFunctionResponse.Error)
+        assertEquals(1, fake.requests.size)
     }
 
     @Test
@@ -138,8 +152,8 @@ class AppFunctionsTest {
         var functions: List<AppFunctionMetadata>
         do {
             functions = manager.searchAppFunctions(AppFunctionSearchSpec(packageNames = setOf(context.packageName)))
-            if (functions.size != 4) delay(200)
-        } while (functions.size != 4)
+            if (functions.size != ids.size) delay(200)
+        } while (functions.size != ids.size)
         functions.associateBy { it.name.functionIdentifier }
     }
 

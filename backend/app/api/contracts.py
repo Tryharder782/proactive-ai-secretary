@@ -55,6 +55,7 @@ class AndroidAlarmDirective(BaseModel):
     tts_kick_script: str
     tts_audio_base64: Optional[str] = None
     auto_open_live_mic: bool = True
+    timer_seconds: Optional[int] = Field(default=None, ge=1, le=14400)
 
 
 class ActiveSubagentSession(BaseModel):
@@ -73,6 +74,7 @@ class VoiceTurnResponse(BaseModel):
     tts_audio_base64: Optional[str] = Field(default=None, description="Synthesized audio from gemini-3.8-flash-tts.")
     executed_actions: List[Dict[str, Any]] = Field(default_factory=list)
     alarm_directive: Optional[AndroidAlarmDirective] = None
+    alarm_directives: List[AndroidAlarmDirective] = Field(default_factory=list)
     subagent_session: Optional[ActiveSubagentSession] = None
 
 

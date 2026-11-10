@@ -538,15 +538,17 @@ class MemoryRepository:
 
     async def create_task_record(self, user_id: UUID, args: CreateTaskArgs) -> str:
         async with self.pool.acquire() as conn:
+            if args.scheduled_at_iso is None:
+                raise ValueError("Normalize the schedule before persistence")
             scheduled_dt = datetime.fromisoformat(args.scheduled_at_iso)
             deadline_dt = datetime.fromisoformat(args.deadline_iso) if args.deadline_iso else None
             task_id = await conn.fetchval(
                 """
                 INSERT INTO tasks_state_machine (
                     user_id, title, category, status, scheduled_at, deadline,
-                    duration_min, escalation_level, delegatable_to_ai, fallback_action
+                    duration_min, escalation_level, delegatable_to_ai, fallback_action, timer_seconds
                 )
-                VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10)
+                VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, $11)
                 RETURNING id::text
                 """,
                 user_id,
@@ -559,6 +561,7 @@ class MemoryRepository:
                 args.escalation_level.value,
                 args.delegatable_to_ai,
                 args.fallback_action,
+                args.timer_seconds,
             )
             return task_id
 

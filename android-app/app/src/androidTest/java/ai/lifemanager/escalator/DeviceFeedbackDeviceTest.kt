@@ -21,7 +21,12 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class DeviceFeedbackDeviceTest {
     @Test
-    fun persistedReminderAndFailedClockLaunchProduceSeparateReceipts() = runBlocking {
+    fun persistedReminderAndFailedClockLaunchProduceSeparateReceipts() = probe(typed = false)
+
+    @Test
+    fun typedTimerDoesNotLaunchExternalClockAndRetainsReplayReceipt() = probe(typed = true)
+
+    private fun probe(typed: Boolean) = runBlocking {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val taskId = UUID.randomUUID().toString()
         val context = object : ContextWrapper(target) {
@@ -42,15 +47,17 @@ class DeviceFeedbackDeviceTest {
             conversation.start()
             callbacks!!.onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "test"))
             val deadline = OffsetDateTime.now().plusDays(1)
+            val typedFields = if (typed) """, "kind":"timer", "alarm_directive":{"task_id":"$taskId","trigger_at_epoch_ms":${deadline.toInstant().toEpochMilli()},"escalation_level":"soft_push","tts_kick_script":"Test","auto_open_live_mic":false,"timer_seconds":30}""" else ""
             val payload = BackendJson.format.parseToJsonElement("""{
                 "status":"created","task_id":"$taskId","title":"Receipt isolation test",
-                "scheduled_at":"$deadline","escalation_level":"soft_push","timer_seconds":30
+                "scheduled_at":"$deadline","escalation_level":"soft_push","timer_seconds":30$typedFields
             }""").jsonObject
             val event = LiveEvent.ToolResult("receipt-probe", "create_task", true, payload)
             callbacks!!.onEvent(event)
             val receipt = receipts.single()
             assertEquals("armed", receipt.reminderStatus)
-            assertEquals("failed", receipt.clockStatus)
+            assertEquals(if (typed) "not_requested" else "failed", receipt.clockStatus)
+            assertEquals(if (typed) 30 else null, EscalationAlarmScheduler.current(target, taskId)!!.directive.timerSeconds)
             assertNotNull(EscalationAlarmScheduler.current(target, taskId))
             callbacks!!.onEvent(event)
             assertEquals(receipt, receipts.last())

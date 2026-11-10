@@ -393,7 +393,7 @@ async def test_tool_errors_are_returned_to_model_and_batch_continues(
     response = await post_tool_turn(app)
     assert response.status_code == 200
     assert len(response.json()["executed_actions"]) == 1
-    assert response.json()["alarm_directive"] is None
+    assert response.json()["alarm_directive"]["task_id"] == TASK_ID
     repo.create_task_record.assert_awaited_once()
     results = client.requests[1]["input"]
     assert [result["call_id"] for result in results] == ["bad-call", "good-call"]

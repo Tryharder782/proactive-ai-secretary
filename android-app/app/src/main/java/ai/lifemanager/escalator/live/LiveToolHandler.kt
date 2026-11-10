@@ -30,7 +30,7 @@ class LiveToolHandler private constructor(
             val completed = when (action) {
                 is LiveToolAction.TaskCreated -> {
                     val updated = action.directive?.let { replace(it) }
-                    val clockStatus = if (action.timerSeconds != null && action.timerSeconds > 0) {
+                    val clockStatus = if (action.directive?.timerSeconds == null && action.timerSeconds != null && action.timerSeconds > 0) {
                         startSystemClockTimer(action.timerSeconds, action.title)
                     } else ClockTimerRequestStatus.NOT_REQUESTED
                     action.copy(generation = updated?.generation, clockStatus = clockStatus)

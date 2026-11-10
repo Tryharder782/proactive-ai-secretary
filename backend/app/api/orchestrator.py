@@ -85,6 +85,7 @@ async def handle_orchestrator_voice_turn(
 
         executed_actions: List[Dict[str, Any]] = []
         alarm_directive: Optional[AndroidAlarmDirective] = None
+        alarm_directives: dict[str, AndroidAlarmDirective] = {}
         subagent_session: Optional[ActiveSubagentSession] = None
         tool_outputs_for_model: List[Dict[str, Any]] = []
         handled_call_ids: set[str] = set()
@@ -128,6 +129,7 @@ async def handle_orchestrator_voice_turn(
                     executed_actions.append(outcome.action)
                 if outcome.alarm_directive is not None:
                     alarm_directive = outcome.alarm_directive
+                    alarm_directives[alarm_directive.task_id] = alarm_directive
                 if outcome.subagent_session is not None:
                     subagent_session = outcome.subagent_session
                 for job in outcome.background_jobs:
@@ -196,5 +198,6 @@ async def handle_orchestrator_voice_turn(
             tts_audio_base64=reply_tts_b64,
             executed_actions=executed_actions,
             alarm_directive=alarm_directive,
+            alarm_directives=list(alarm_directives.values()),
             subagent_session=subagent_session,
         )

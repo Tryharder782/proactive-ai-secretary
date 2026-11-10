@@ -3,7 +3,8 @@
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from math import ceil
 from typing import Any, Awaitable, Callable
 from uuid import UUID
 
@@ -25,6 +26,7 @@ from app.schemas.tools import (
 from app.services.embeddings import compute_embedding
 from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
+from app.services.task_schedule import normalize_task_time
 from app.workers.homework import run_background_homework_worker
 
 logger = logging.getLogger("proactive_ai_backend")
@@ -36,6 +38,7 @@ class ToolContext:
     persona: UserPersonaState
     repo: MemoryRepository
     state: AppState
+    created_timers: dict[str, AndroidAlarmDirective] = field(default_factory=dict)
 
 
 @dataclass
@@ -98,44 +101,40 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     outcome = ToolOutcome({})
 
     if name == "create_task":
-        raw_duration_min: int | None = None
-        if (
-            isinstance(args, dict)
-            and isinstance(args.get("duration_min"), (int, float))
-            and not isinstance(args.get("duration_min"), bool)
-        ):
-            requested_min = int(args["duration_min"])
-            if 1 <= requested_min < 5:
-                raw_duration_min = requested_min
-                args = {**args, "duration_min": 5}
         parsed = CreateTaskArgs.model_validate(args)
-        if raw_duration_min is not None:
-            parsed = parsed.model_copy(update={"duration_min": raw_duration_min})
-
+        if parsed.kind == "timer":
+            scheduled_dt = (datetime.now(timezone.utc) + timedelta(seconds=parsed.timer_seconds)).astimezone(ctx.persona.timezone_info)
+            updates = {"scheduled_at_iso": scheduled_dt.isoformat(), "duration_min": ceil(parsed.timer_seconds / 60)}
+        else:
+            updates = {"scheduled_at_iso": normalize_task_time(parsed.scheduled_at_iso, ctx.persona.timezone_info)}
+        if parsed.deadline_iso is not None:
+            updates["deadline_iso"] = normalize_task_time(parsed.deadline_iso, ctx.persona.timezone_info)
+        parsed = CreateTaskArgs.model_validate({**parsed.model_dump(), **updates})
         scheduled_dt = datetime.fromisoformat(parsed.scheduled_at_iso)
-        now_dt = datetime.now(scheduled_dt.tzinfo or ctx.persona.timezone_info)
-        title_lower = parsed.title.lower()
-        is_timer = any(word in title_lower for word in ("таймер", "timer", "секундомер"))
-        if is_timer and scheduled_dt <= now_dt + timedelta(seconds=60):
-            scheduled_dt = now_dt + timedelta(minutes=parsed.duration_min)
-            parsed = parsed.model_copy(update={"scheduled_at_iso": scheduled_dt.isoformat()})
-
-        timer_seconds: int | None = None
-        if is_timer and not parsed.delegatable_to_ai:
-            delta_sec = int(round((scheduled_dt - now_dt).total_seconds()))
-            timer_seconds = delta_sec if delta_sec > 0 else parsed.duration_min * 60
 
         task_id = await ctx.repo.create_task_record(ctx.user_id, parsed)
         outcome.payload = {
             "status": "created",
             "task_id": task_id,
             "delegated": parsed.delegatable_to_ai,
+            "kind": parsed.kind,
             "title": parsed.title,
             "scheduled_at": parsed.scheduled_at_iso,
             "duration_min": parsed.duration_min,
             "escalation_level": parsed.escalation_level.value,
-            "timer_seconds": timer_seconds,
+            "timer_seconds": parsed.timer_seconds,
         }
+        if not parsed.delegatable_to_ai:
+            outcome.alarm_directive = AndroidAlarmDirective(
+                task_id=task_id,
+                trigger_at_epoch_ms=int(scheduled_dt.timestamp() * 1000),
+                escalation_level=parsed.escalation_level,
+                tts_kick_script=("Таймер завершён: " if parsed.kind == "timer" else "Пора: ") + parsed.title,
+                auto_open_live_mic=parsed.kind != "timer",
+                timer_seconds=parsed.timer_seconds,
+            )
+            if parsed.kind == "timer":
+                ctx.created_timers[task_id] = outcome.alarm_directive
 
     elif name == "delegate_homework_worker":
         parsed = DelegateHomeworkWorkerArgs.model_validate(args)
@@ -163,6 +162,8 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 
     elif name == "sync_android_alarm_state":
         parsed = SyncAndroidAlarmStateArgs.model_validate(args)
+        if parsed.task_id in ctx.created_timers:
+            return ToolOutcome({"error": "timer_already_scheduled", "message": "Таймер уже получил собственный сигнал; учебный будильник не нужен."}, is_error=True)
         tts_b64 = await synthesize_tts_kick(
             text=parsed.tts_kick_script, state=ctx.state, style_hint=ctx.persona.identity_summary.communication_style
         )

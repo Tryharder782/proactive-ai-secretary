@@ -2,6 +2,11 @@
 
 Verified 2026-11-06 against published Google Maven sources and the API 37 emulator.
 
+P-10a (2026-11-10): current inventory contains five functions, adding start_timer(seconds: Int,
+title: String? = null). The API 37 system indexed the generated ID and executed the function
+with an injected HTTP backend, retaining timer_seconds=30 in the real local scheduler and
+returning its local confirmation. Zero seconds was rejected before another HTTP call.
+
 - Runtime and compiler: `androidx.appfunctions:appfunctions:1.0.0-rc01` and
   `androidx.appfunctions:appfunctions-compiler:1.0.0-rc01`.
 - KSP: `com.google.devtools.ksp` 2.3.13; built successfully with AGP 9.2.1, built-in Kotlin 2.2.10,

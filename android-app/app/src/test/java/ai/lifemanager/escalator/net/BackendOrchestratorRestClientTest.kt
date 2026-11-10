@@ -24,6 +24,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -98,6 +99,21 @@ class BackendOrchestratorRestClientTest {
         client.sendVoiceTurn("Привет", TriggerSource.POWER_BUTTON, onAlarmDirective = {})
         val payload = BackendJson.format.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertEquals(setOf("voice_transcript"), payload.keys)
+    }
+
+    @Test
+    fun appliesEveryTimerDirectiveAndKeepsTryingAfterOneLocalFailure() = runBlocking {
+        val first = alarm.replace("fullscreen_lock", "soft_push").dropLast(1) + ",\"auto_open_live_mic\":false,\"timer_seconds\":30}"
+        val second = first.replace("task-1", "task-2").replace("\"timer_seconds\":30", "\"timer_seconds\":180")
+        server.enqueue(MockResponse().setBody(valid.dropLast(1) + ",\"alarm_directive\":$second,\"alarm_directives\":[$first,$second]}"))
+        val applied = mutableListOf<String>()
+        val result = turn { directive ->
+            applied.add(directive.taskId)
+            if (directive.taskId == "task-1") throw IOException("Local scheduling failure")
+        } as BackendResult.Success
+        assertEquals(listOf("task-1", "task-2"), applied)
+        assertEquals(BackendResult.Kind.LOCAL_ALARM, result.warning!!.kind)
+        assertEquals(listOf(30, 180), result.value.alarmDirectives.map { it.timerSeconds })
     }
 
     @Test
@@ -183,7 +199,7 @@ class BackendOrchestratorRestClientTest {
         assertEquals("turn-2", result.value.interactionId)
         assertEquals(BackendResult.Kind.LOCAL_ALARM, result.warning!!.kind)
         assertTrue(result.userMessage().startsWith("Готово\n\n"))
-        assertTrue(result.userMessage().contains("будильник на телефоне не установлен"))
+        assertTrue(result.userMessage().contains("не все сигналы установлены"))
         assertTrue(result.messageWithWarning("Вопрос?").contains(result.warning!!.message))
         assertFalse(result.userMessage().contains("private-platform-detail"))
         assertEquals(1, server.requestCount)

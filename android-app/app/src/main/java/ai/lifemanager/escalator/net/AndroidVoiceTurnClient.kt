@@ -50,6 +50,15 @@ object AndroidVoiceTurnClient {
                 }
             }
         }
+        if (result is BackendResult.Success) {
+            val timers = result.value.alarmDirectives.ifEmpty { listOfNotNull(result.value.alarmDirective) }
+                .filter { it.timerSeconds != null }.distinctBy { it.taskId }
+            if (timers.isEmpty()) return result
+            val text = if (result.warning == null && timers.size == 1) "Таймер сохранён на этом телефоне: ${timers.single().timerSeconds} с."
+                else if (result.warning == null) "На этом телефоне сохранено таймеров: ${timers.size}."
+                else "Таймер записан на сервере, но запуск на телефоне не подтверждён."
+            return result.copy(value = result.value.copy(spokenReply = text, ttsAudioBase64 = null))
+        }
         return result
     }
 }

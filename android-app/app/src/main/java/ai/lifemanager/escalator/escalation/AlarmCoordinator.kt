@@ -19,6 +19,9 @@ class AlarmCoordinator(
     suspend fun schedule(alarm: StoredAlarm, beforeCommit: () -> Unit = {}) = mutex.withLock {
         alarm.stages() // Validate overflow before committing a new directive.
         val previous = store.data.first().alarms[alarm.taskId]
+        require(previous == null || (previous.directive.timerSeconds == null) == (alarm.directive.timerSeconds == null)) {
+            "Alarm replacement cannot change timer identity"
+        }
         store.updateData {
             currentCoroutineContext().ensureActive()
             beforeCommit() // Admission linearizes here; closing cannot authorize another mutation afterward.

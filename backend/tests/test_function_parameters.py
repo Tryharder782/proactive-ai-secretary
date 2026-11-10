@@ -39,13 +39,15 @@ def test_enum_expansion_preserves_title_parameter_and_constraints() -> None:
     assert props["category"]["enum"] == [category.value for category in TaskCategoryEnum]
     assert props["escalation_level"]["enum"] == [level.value for level in EscalationLevelEnum]
     assert props["escalation_level"]["default"] == "soft_push"
-    assert props["duration_min"]["minimum"] == 5
+    assert props["duration_min"]["minimum"] == 1
     assert props["duration_min"]["maximum"] == 240
     assert props["duration_min"]["default"] == 45
     assert (
         props["category"]["description"] == CreateTaskArgs.model_json_schema()["properties"]["category"]["description"]
     )
-    assert schema["required"] == ["title", "category", "scheduled_at_iso"]
+    assert schema["required"] == ["title", "category"]
+    assert props["kind"]["enum"] == ["task", "timer"]
+    assert props["timer_seconds"]["anyOf"][0] == {"maximum": 14400, "minimum": 1, "type": "integer"}
     assert props["deadline_iso"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
 
 

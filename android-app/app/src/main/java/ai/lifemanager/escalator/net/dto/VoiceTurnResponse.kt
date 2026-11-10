@@ -11,7 +11,8 @@ data class VoiceTurnResponse(
     @SerialName("tts_audio_base64") val ttsAudioBase64: String? = null,
     @SerialName("executed_actions") val executedActions: List<JsonObject> = emptyList(),
     @SerialName("alarm_directive") val alarmDirective: AndroidAlarmDirective? = null,
-    @SerialName("subagent_session") val subagentSession: ActiveSubagentSession? = null
+    @SerialName("subagent_session") val subagentSession: ActiveSubagentSession? = null,
+    @SerialName("alarm_directives") val alarmDirectives: List<AndroidAlarmDirective> = emptyList()
 ) {
     init {
         require(interactionId.isNotBlank() && spokenReply.isNotBlank())

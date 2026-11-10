@@ -26,6 +26,26 @@ abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
     private val backendRestClient get() = AppFunctionClientProvider.createClient()
 
     /**
+     * Starts an ordinary countdown owned by this app, without a study sprint or external Clock.
+     * @param seconds Exact countdown seconds, 1-14400.
+     * @param title Timer label; omit or pass null for a default label.
+     * @return Russian confirmation based on the actual local alarm result, or an explicit failure.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun start_timer(seconds: Int, title: String? = null): String {
+        if (seconds !in 1..14400) invalid("Таймер должен быть от 1 секунды до 4 часов.")
+        val label = title ?: "Таймер"
+        nonblank(label, "Название таймера")
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Запусти обычный таймер '$label' ровно на $seconds секунд.",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
      * Schedules a smart task or exam sprint with Pareto 20/80 filtering and Escalation Engine.
      * @param title Concise task title.
      * @param category One of study_exam, study_routine, life or project.

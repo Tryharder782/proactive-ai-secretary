@@ -223,6 +223,12 @@ sessions; Android playback and the complete device/backend path remain unverifie
 - Setting `thinking_budget` or `thinking_level` on `types.ThinkingConfig` for `gemini-3.8-live` is rejected by the server with `APIError 1007`.
 - `content.model_turn.parts` may include parts with `part.thought == True`; filter `not getattr(part, "thought", False)` before forwarding `part.text` as user-facing assistant transcript.
 
+P-10a real SDK routing check (2026-11-10, 2.34.0): the application Live config accepted
+create_task's added kind enum, nullable integer timer_seconds and optional scheduled_at_iso.
+Three fresh sessions received a runtime input and send_realtime_input(text=...) for 30 seconds,
+three minutes, and a named 30-second timer. Each emitted one create_task call validating as
+kind=timer with exactly 30/180/30 seconds; sessions closed without executing any function.
+
 ## 8. Embeddings ✅ signature / ⚠ model
 
 ```python

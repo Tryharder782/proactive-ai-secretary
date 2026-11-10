@@ -48,6 +48,20 @@ class AlarmCoordinatorTest {
     }
 
     @Test
+    fun aGenericAlarmCannotDiscardPersistedTimerIdentity() = runBlocking {
+        val store = MemoryStore()
+        val platform = FakePlatform()
+        val coordinator = AlarmCoordinator(store, platform) { 0L }
+        val base = alarm()
+        val timer = base.copy(directive = base.directive.copy(timerSeconds = 30))
+        coordinator.schedule(timer)
+        try { coordinator.schedule(alarm()); fail("Timer identity was discarded") }
+        catch (_: IllegalArgumentException) { }
+        assertEquals(timer, store.data.first().alarms[timer.taskId])
+        assertTrue(platform.cancelled.isEmpty())
+    }
+
+    @Test
     fun otherLevelsHaveOnlyOneAlarmAndFullscreenIsPreserved() = runBlocking {
         for (level in listOf(EscalationLevel.VOICE_NAG, EscalationLevel.FULLSCREEN_LOCK)) {
             val platform = FakePlatform()

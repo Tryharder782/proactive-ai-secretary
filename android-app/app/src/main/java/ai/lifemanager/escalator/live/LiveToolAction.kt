@@ -41,7 +41,16 @@ sealed interface LiveToolAction {
                         val scheduledAt = (event.result["scheduled_at"] as? JsonPrimitive)?.takeIf { it.isString }?.content
                         val levelRaw = (event.result["escalation_level"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "soft_push"
                         val timerSeconds = (event.result["timer_seconds"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()?.takeIf { it > 0 }
-                        val directive = if (!delegated && scheduledAt != null) {
+                        val suppliedDirective = event.result["alarm_directive"]?.let {
+                            BackendJson.format.decodeFromJsonElement<AndroidAlarmDirective>(it)
+                        }
+                        require(suppliedDirective == null || (!delegated && suppliedDirective.taskId == taskId))
+                        val kind = event.result["kind"]?.jsonPrimitive?.content
+                        require(kind == null || kind in setOf("task", "timer"))
+                        if (kind == "timer") {
+                            require(timerSeconds != null && suppliedDirective?.timerSeconds == timerSeconds)
+                        } else require(suppliedDirective?.timerSeconds == null)
+                        val directive = suppliedDirective ?: if (!delegated && scheduledAt != null) {
                             val triggerAtEpochMs = OffsetDateTime.parse(scheduledAt).toInstant().toEpochMilli()
                             require(triggerAtEpochMs > 0)
                             val level = BackendJson.format.decodeFromString<EscalationLevel>("\"$levelRaw\"")
