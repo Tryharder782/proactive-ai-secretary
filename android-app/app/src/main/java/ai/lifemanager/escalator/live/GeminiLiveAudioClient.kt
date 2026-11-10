@@ -77,7 +77,10 @@ class GeminiLiveAudioClient(
                     is Signal.Open -> {
                         if (!signal.attempt.opened.compareAndSet(false, true)) continue
                         try {
-                            check(signal.attempt.sendControl("{\"type\":\"client_capabilities\",\"device_receipts\":1}"))
+                            if (!signal.attempt.sendControl("{\"type\":\"client_capabilities\",\"device_receipts\":1}")) {
+                                lost(signal.attempt, null)
+                                continue
+                            }
                             val audio = OwnedAudio(audioFactory())
                             if (!signal.attempt.install(audio)) { audio.close(); continue }
                             if (!current(signal.attempt)) continue

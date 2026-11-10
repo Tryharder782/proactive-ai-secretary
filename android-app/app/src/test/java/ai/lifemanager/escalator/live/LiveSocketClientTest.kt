@@ -118,7 +118,9 @@ class LiveSocketClientTest {
     fun reconnectAfterEstablishedSocketFailureDoesNotResetBudgetOrReplayAudio() = runBlocking {
         repeat(3) {
             server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.close(1011, "Temporary") }
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (text.contains("client_capabilities")) webSocket.close(1011, "Temporary")
+                }
             }))
         }
         val live = start()

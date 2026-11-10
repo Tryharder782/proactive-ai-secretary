@@ -1096,6 +1096,16 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - **Verification:** all 95 JVM tests, assembleDebug and lintDebug pass; the separate fake-socket
   stalled-peer test still uses a 30ms forced-close deadline. Backend Ruff/455 PostgreSQL tests pass.
 
+### P-20 — Capability-send failure is a transport failure, not microphone denial · done
+- **Depends on:** A-12, P-15a
+- **Evidence (2026-11-10):** Immediate peer close can reject the first capability frame before
+  audio allocation. A generic check exception incorrectly ends the session with a microphone error.
+- [x] Use the existing bounded reconnect path without allocating microphone resources for that failed attempt
+- [x] Exercise rejected control writes explicitly; make the established-session fixture wait for actual negotiation
+- [x] Verify all JVM/race checks and Android build/lint; keep production retry limits unchanged
+- **Verification:** all 96 JVM tests, assembleDebug, assembleDebugAndroidTest and lintDebug pass.
+  Rejected capability writes exhaust the configured retry budget with zero microphone allocations.
+
 ## Phase 7 — Post-beta observability
 
 ### P-18 — Detailed token usage and USD cost history · todo
@@ -1117,6 +1127,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-10 | Codex | P-20 | A second WebSocket test race exposed rejected capability writes being misclassified as microphone errors. Routed them through existing bounded transport retries before audio allocation. The established-session fixture now closes only after receiving negotiation; a fake-socket regression rejects both capability writes and verifies bounded retries/zero microphone allocations. All 96 JVM tests and Android build/lint pass; retry limits unchanged. Backend Ruff/455 PostgreSQL tests pass. |
 | 2026-11-10 | Codex | P-19 | A full JVM run during P-17 exposed the graceful WebSocket test assuming goodbye delivery despite the one-second forced-close watchdog. Gave only that delivery fixture an explicit ten-second grace window/five-second assertion wait. Production remains one second; dedicated stalled-peer race coverage retains 30ms. All 95 JVM tests, Android build/lint and Ruff/455 PostgreSQL tests pass. No production source change for this ticket. |
 | 2026-11-10 | Codex | P-10a | Added strict explicit countdown seconds (1-14400), server-computed exact UTC duration, task timezone/DST validation, append-only migration 010 and stable timer identity/second-precision compact SQL slice. create_task now returns its own local effect; REST includes every distinct directive, with per-effect Android application and partial-failure warnings. Typed timers persist metadata and never launch external Clock; added generated AppFunction start_timer and prevented timer-to-task identity downgrade. Kept physical P-10/P-15/P-16/P-17 acceptance open, using implementation checkpoints to remove dependency cycles without weakening phone gates. Ruff/455 PostgreSQL-backed tests, 92 JVM tests, APK/test APK builds and lint pass; eight API 37 AppFunctions/receipt tests pass. Fixed the test helper's stale four-function inventory wait. Real Live validates 30s/3m/named-30s calls without execution; actual input 4617 with tools, 0 cached. No deployment or phone update. ADR-050 and SDK/budget references updated. |
 | 2026-11-10 | Codex | P-15 (final cloud rollout) | Deployed 8b423c3 API-only with rollback source/image preserved. Public health=200; authenticated status/diagnostics=200 and unauthenticated=401; runtime confirms SDK 2.34.0 and all six Live declarations BLOCKING. Prepared clean matching-revision APK with the same signing certificate; it is not installed on the disconnected phone, so physical P-15 acceptance remains open. Stopped the test emulator and local dev-API, retaining test PostgreSQL and all data; the cloud server remains running. |

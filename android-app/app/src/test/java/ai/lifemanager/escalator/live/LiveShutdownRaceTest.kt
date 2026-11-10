@@ -174,6 +174,24 @@ class LiveShutdownRaceTest {
         assertEquals(1, second.sockets.size)
     }
 
+    @Test
+    fun rejectedCapabilityFrameRetriesWithoutOpeningTheMicrophone() = runBlocking {
+        val fixture = Fixture()
+        val live = fixture.client(retries = listOf(1))
+        live.start(); fixture.ready(1)
+        fixture.sockets[0].acceptControl = false
+        fixture.sockets[0].open()
+        fixture.ready(2)
+        fixture.sockets[1].acceptControl = false
+        fixture.sockets[1].open()
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertEquals(2, fixture.sockets.size)
+        assertTrue(fixture.audio.isEmpty())
+        assertFalse(live.state.value.message.contains("микрофон", ignoreCase = true))
+        live.close()
+        withTimeout(2000) { live.awaitClosed() }
+    }
+
     private class Fixture {
         val sockets = CopyOnWriteArrayList<Socket>()
         val audio = CopyOnWriteArrayList<Audio>()
@@ -212,9 +230,10 @@ class LiveShutdownRaceTest {
         val cancelled = AtomicInteger()
         val binary = CopyOnWriteArrayList<ByteString>()
         val texts = CopyOnWriteArrayList<String>()
+        var acceptControl = true
         override fun request() = req
         override fun queueSize() = 0L
-        override fun send(text: String): Boolean { texts.add(text); return true }
+        override fun send(text: String): Boolean { texts.add(text); return acceptControl }
         override fun send(bytes: ByteString): Boolean { binary.add(bytes); return true }
         override fun close(code: Int, reason: String?) = true
         override fun cancel() { cancelled.incrementAndGet() }
