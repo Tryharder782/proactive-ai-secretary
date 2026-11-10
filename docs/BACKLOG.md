@@ -1086,6 +1086,16 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Keep timer/reminder effects coherent so one countdown does not create duplicate unrelated interventions
 - [ ] Test ordinary timer expiry and cancellation on the owner's Android 16 phone, including background/reopen
 
+### P-19 — Separate graceful-close delivery from forced-close test timing · done
+- **Depends on:** A-12
+- **Evidence (2026-11-10):** LiveSocketClientTest's graceful-delivery assertion failed under concurrent
+  build/emulator load: its production one-second forced-close watchdog may discard queued goodbye
+  frames before MockWebServer consumes them. Forced close is allowed behavior, not guaranteed delivery.
+- [x] Give only the graceful-path fixture a longer explicit watchdog; preserve production's one-second bound
+- [x] Retain the dedicated stalled-peer race test's short forced-close verification and rerun all JVM checks
+- **Verification:** all 95 JVM tests, assembleDebug and lintDebug pass; the separate fake-socket
+  stalled-peer test still uses a 30ms forced-close deadline. Backend Ruff/455 PostgreSQL tests pass.
+
 ## Phase 7 — Post-beta observability
 
 ### P-18 — Detailed token usage and USD cost history · todo
@@ -1107,6 +1117,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-10 | Codex | P-19 | A full JVM run during P-17 exposed the graceful WebSocket test assuming goodbye delivery despite the one-second forced-close watchdog. Gave only that delivery fixture an explicit ten-second grace window/five-second assertion wait. Production remains one second; dedicated stalled-peer race coverage retains 30ms. All 95 JVM tests, Android build/lint and Ruff/455 PostgreSQL tests pass. No production source change for this ticket. |
 | 2026-11-10 | Codex | P-10a | Added strict explicit countdown seconds (1-14400), server-computed exact UTC duration, task timezone/DST validation, append-only migration 010 and stable timer identity/second-precision compact SQL slice. create_task now returns its own local effect; REST includes every distinct directive, with per-effect Android application and partial-failure warnings. Typed timers persist metadata and never launch external Clock; added generated AppFunction start_timer and prevented timer-to-task identity downgrade. Kept physical P-10/P-15/P-16/P-17 acceptance open, using implementation checkpoints to remove dependency cycles without weakening phone gates. Ruff/455 PostgreSQL-backed tests, 92 JVM tests, APK/test APK builds and lint pass; eight API 37 AppFunctions/receipt tests pass. Fixed the test helper's stale four-function inventory wait. Real Live validates 30s/3m/named-30s calls without execution; actual input 4617 with tools, 0 cached. No deployment or phone update. ADR-050 and SDK/budget references updated. |
 | 2026-11-10 | Codex | P-15 (final cloud rollout) | Deployed 8b423c3 API-only with rollback source/image preserved. Public health=200; authenticated status/diagnostics=200 and unauthenticated=401; runtime confirms SDK 2.34.0 and all six Live declarations BLOCKING. Prepared clean matching-revision APK with the same signing certificate; it is not installed on the disconnected phone, so physical P-15 acceptance remains open. Stopped the test emulator and local dev-API, retaining test PostgreSQL and all data; the cloud server remains running. |
 | 2026-11-10 | Codex | P-15 (provider ordering) | Deployed 20db7fd API-only; public revision/SDK/auth checks pass, original artifact volume retained. Current Google docs revealed 3.8 Live defaults to nonblocking tools; verified Behavior.BLOCKING in installed SDK, made it explicit and reran Ruff/all 435 backend tests. A real synthetic blocking Live probe made one create_task call, accepted an injected device failure and returned 255840 PCM bytes plus a failure-acknowledging Russian transcript; no DB/device effects or playback. Kept P-15 open for physical APK/receipt acceptance; moved future cost tracking P-18 to post-beta. |

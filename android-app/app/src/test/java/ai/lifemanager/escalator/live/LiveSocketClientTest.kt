@@ -41,11 +41,11 @@ class LiveSocketClientTest {
         server.shutdown()
     }
 
-    private fun start(retries: List<Long> = listOf(20, 40)): GeminiLiveAudioClient = GeminiLiveAudioClient(
+    private fun start(retries: List<Long> = listOf(20, 40), closeTimeoutMs: Long = 1000): GeminiLiveAudioClient = GeminiLiveAudioClient(
         server.url("/prefix/").toString(), "test-token", LiveCallbacks(onEvent = { received.add(it) }),
         { FakeAudio().also(devices::add) }, WebSocket.Factory { request, listener ->
             http.newWebSocket(request, listener).also(sockets::add)
-        }, retries
+        }, retries, closeTimeoutMs = closeTimeoutMs
     ).also { client = it; it.start() }
 
     private suspend fun await(condition: () -> Boolean) = withTimeout(5000) { while (!condition()) delay(10) }
@@ -62,7 +62,8 @@ class LiveSocketClientTest {
             override fun onMessage(webSocket: WebSocket, text: String) { controls.add(text); if (text.contains("session_end")) stopped.countDown() }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
         }))
-        val live = start()
+        // This case checks graceful frame delivery; stalled-peer deadlines have dedicated race tests.
+        val live = start(closeTimeoutMs = 10000)
         withTimeout(5000) { live.isConnected.first { it } }
         val request = server.takeRequest(3, TimeUnit.SECONDS)!!
         assertEquals("/prefix/ws/v1/live-voice", request.path)
@@ -82,7 +83,7 @@ class LiveSocketClientTest {
         await { controls.any { it.contains("device_result") } }
         assertTrue(controls.single { it.contains("device_result") }.contains("\"reminder_status\":\"failed\""))
         live.close()
-        assertTrue(stopped.await(3, TimeUnit.SECONDS))
+        assertTrue(stopped.await(5, TimeUnit.SECONDS))
         assertTrue(controls.any { it.contains("audio_stream_end") })
         await { devices.single().closed == 1 }
         assertFalse(live.isConnected.value)
