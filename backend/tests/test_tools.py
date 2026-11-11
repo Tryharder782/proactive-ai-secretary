@@ -23,6 +23,7 @@ def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
     repo = Mock(
         queue_homework=AsyncMock(return_value=USER_ID),
         create_task_record=AsyncMock(return_value=TASK_ID),
+        finish_timer=AsyncMock(return_value={"status": "server_stopped", "task_id": TASK_ID, "end_reason": "cancelled"}),
         reschedule_task_record=AsyncMock(return_value={"snooze_count": 2}),
         search_episodic_memory=AsyncMock(return_value=[{"event_type": "task_snoozed"}]),
     )
@@ -30,6 +31,7 @@ def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
 
 
 ARGS = {
+    "cancel_timer": {"task_id": TASK_ID},
     "create_task": task_call("test")["arguments"],
     "reschedule_task": {
         "task_id": TASK_ID,

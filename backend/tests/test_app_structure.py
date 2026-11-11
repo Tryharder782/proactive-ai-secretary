@@ -33,6 +33,13 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "Manually run the latest due local day; shares deduplication with the scheduler."
     )
     actual = main.create_app().openapi()
+    stop_route = actual["paths"].pop("/api/v1/timers/{task_id}/stop")["post"]
+    assert stop_route["security"] == [{"HTTPBearer": []}]
+    stopped_schema = actual["components"]["schemas"].pop("TimerCancellation")
+    assert set(stopped_schema["required"]) == {"task_id", "end_reason"}
+    actual["components"]["schemas"].pop("TimerStopRequest")
+    cancellations = actual["components"]["schemas"]["VoiceTurnResponse"]["properties"].pop("timer_cancellations")
+    assert cancellations["type"] == "array"
     directive_list = actual["components"]["schemas"]["VoiceTurnResponse"]["properties"].pop("alarm_directives")
     assert directive_list["type"] == "array"
     timer_field = actual["components"]["schemas"]["AndroidAlarmDirective"]["properties"].pop("timer_seconds")

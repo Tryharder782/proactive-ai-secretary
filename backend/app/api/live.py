@@ -64,6 +64,8 @@ def device_tool_result(name: str, call_id: str | None, outcome: ToolOutcome) -> 
     if not outcome.is_error:
         if outcome.alarm_directive is not None:
             result["alarm_directive"] = outcome.alarm_directive.model_dump(mode="json")
+        if outcome.timer_cancellation is not None:
+            result["timer_cancellation"] = outcome.timer_cancellation.model_dump(mode="json")
         if outcome.subagent_session is not None:
             result["subagent_session"] = outcome.subagent_session.model_dump(mode="json")
     return jsonable_encoder(
@@ -107,6 +109,7 @@ class LiveToolQueue:
             frame["cancel_requested"] = True
         needs_receipt = not outcome.is_error and (
             outcome.alarm_directive is not None
+            or outcome.timer_cancellation is not None
             or call.name == "reschedule_task"
             or (call.name == "create_task" and not outcome.payload.get("delegated", False))
         )
@@ -120,7 +123,10 @@ class LiveToolQueue:
             if future is not None:
                 try:
                     async with asyncio.timeout(DEVICE_RECEIPT_TIMEOUT_SECONDS):
-                        return (await future).result()
+                        receipt = await future
+                        if outcome.timer_cancellation is not None and receipt.reminder_status not in {"cancelled", "failed"}:
+                            return {"status": "unconfirmed", "reminder_status": "unknown", "clock_status": "unknown"}
+                        return receipt.result()
                 except TimeoutError:
                     pass
             return {"status": "unconfirmed", "reminder_status": "unknown", "clock_status": "unknown"}

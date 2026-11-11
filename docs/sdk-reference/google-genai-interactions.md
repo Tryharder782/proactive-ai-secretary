@@ -8,6 +8,12 @@
 
 The imported code (now in `backend/app/api/`, `services/` and `workers/`) was written against a **non-existent** API shape:
 `types.InteractionConfig`, `types.ThinkingConfig` inside it, `interaction.tool_calls`, `interaction.outputs[*].inline_data`.
+
+P-16 (2026-11-11, installed 2.34.0): shared declarations now include cancel_timer (seven tools).
+The side-effect-free real Interactions probe with tool_choice=none completed with 2584 input tokens
+without tools and 4710 with tools/repeated, 0 cached, and 3/3/4 output tokens. These are measured
+usage counters; character guards (1713/3597) are separate. Live uses BLOCKING for the new declaration
+and waits for its matching cancelled/failed device receipt; fake SDK-backed tests cover dispatch.
 None of those exist on the Interactions API. **B-04** migrated the Interactions consumers to the shapes below
 through `backend/app/services/llm.py`. Live API migration remains in B-10.
 

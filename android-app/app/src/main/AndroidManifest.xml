@@ -154,6 +154,7 @@
         <service android:name=".timers.TimerRingingService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
         <receiver android:name=".timers.TimerStopReceiver" android:exported="false" />
+        <service android:name=".timers.TimerSyncJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity android:name=".timers.TimerExpiryActivity" android:exported="false"
             android:excludeFromRecents="true" android:launchMode="singleTask"
             android:taskAffinity="${applicationId}.timers" />

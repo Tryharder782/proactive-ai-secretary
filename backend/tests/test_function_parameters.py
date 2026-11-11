@@ -10,6 +10,7 @@ from app.schemas.function_parameters import to_function_parameters
 from app.schemas.tools import (
     ORCHESTRATOR_TOOL_DECLARATIONS,
     CreateTaskArgs,
+    CancelTimerArgs,
     DelegateHomeworkWorkerArgs,
     EscalationLevelEnum,
     RescheduleTaskArgs,
@@ -20,6 +21,7 @@ from app.schemas.tools import (
 )
 
 TOOL_MODELS = (
+    CancelTimerArgs,
     CreateTaskArgs,
     RescheduleTaskArgs,
     DelegateHomeworkWorkerArgs,

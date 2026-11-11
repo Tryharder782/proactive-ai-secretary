@@ -14,6 +14,7 @@ from app.api.contracts import (
     AndroidAlarmDirective,
     VoiceTurnRequest,
     VoiceTurnResponse,
+    TimerCancellation,
 )
 from app.db.repository import MemoryRepository
 from app.prompts import (
@@ -86,6 +87,7 @@ async def handle_orchestrator_voice_turn(
         executed_actions: List[Dict[str, Any]] = []
         alarm_directive: Optional[AndroidAlarmDirective] = None
         alarm_directives: dict[str, AndroidAlarmDirective] = {}
+        timer_cancellations: dict[str, TimerCancellation] = {}
         subagent_session: Optional[ActiveSubagentSession] = None
         tool_outputs_for_model: List[Dict[str, Any]] = []
         handled_call_ids: set[str] = set()
@@ -130,6 +132,12 @@ async def handle_orchestrator_voice_turn(
                 if outcome.alarm_directive is not None:
                     alarm_directive = outcome.alarm_directive
                     alarm_directives[alarm_directive.task_id] = alarm_directive
+                if outcome.timer_cancellation is not None:
+                    stopped_id = str(outcome.timer_cancellation.task_id)
+                    timer_cancellations[stopped_id] = outcome.timer_cancellation
+                    alarm_directives.pop(stopped_id, None)
+                    if alarm_directive and alarm_directive.task_id == stopped_id:
+                        alarm_directive = None
                 if outcome.subagent_session is not None:
                     subagent_session = outcome.subagent_session
                 for job in outcome.background_jobs:
@@ -199,5 +207,6 @@ async def handle_orchestrator_voice_turn(
             executed_actions=executed_actions,
             alarm_directive=alarm_directive,
             alarm_directives=list(alarm_directives.values()),
+            timer_cancellations=list(timer_cancellations.values()),
             subagent_session=subagent_session,
         )

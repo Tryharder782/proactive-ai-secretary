@@ -73,6 +73,10 @@ class CreateTaskArgs(BaseModel):
         return self
 
 
+class CancelTimerArgs(BaseModel):
+    task_id: Optional[str] = Field(default=None, description="Timer UUID; omit only for a sole active timer.")
+
+
 class RescheduleTaskArgs(BaseModel):
     task_id: str = Field(..., description="UUID of the active task from tasks_state_machine slice.")
     new_scheduled_at_iso: str = Field(
@@ -169,6 +173,12 @@ class SyncAndroidAlarmStateArgs(BaseModel):
 # =============================================================================
 
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": "cancel_timer",
+        "description": "Cancel an app timer; ambiguity requires clarification, phone silence requires device receipt.",
+        "parameters": to_function_parameters(CancelTimerArgs),
+    },
     {
         "type": "function",
         "name": "create_task",

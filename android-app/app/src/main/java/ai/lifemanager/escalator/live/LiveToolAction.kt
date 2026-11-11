@@ -4,6 +4,7 @@ import ai.lifemanager.escalator.net.BackendJson
 import ai.lifemanager.escalator.net.dto.ActiveSubagentSession
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.net.dto.TimerCancellation
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,6 +23,7 @@ sealed interface LiveToolAction {
     ) : LiveToolAction
     data class Rescheduled(val confirmation: RescheduleConfirmation) : LiveToolAction
     data class AlarmSynced(val directive: AndroidAlarmDirective, val generation: String? = null) : LiveToolAction
+    data class TimerCancelled(val cancellation: TimerCancellation) : LiveToolAction
     data class StudyStarted(val session: ActiveSubagentSession) : LiveToolAction
     data class Other(val name: String) : LiveToolAction
     data class Rejected(val message: String) : LiveToolAction
@@ -31,6 +33,15 @@ sealed interface LiveToolAction {
             if (!event.ok) return Rejected("Команда не выполнена сервером. Попробуйте ещё раз.")
             return try {
                 when (event.name) {
+                    "cancel_timer" -> {
+                        strings(event.result, "status", "task_id", "end_reason")
+                        require(event.result["status"]?.jsonPrimitive?.content == "server_stopped")
+                        val cancellation = BackendJson.format.decodeFromJsonElement<TimerCancellation>(event.result.getValue("timer_cancellation"))
+                        require(cancellation.taskId == event.result["task_id"]?.jsonPrimitive?.content)
+                        require(cancellation.endReason == event.result["end_reason"]?.jsonPrimitive?.content)
+                        require(cancellation.taskId != lockedTaskId)
+                        TimerCancelled(cancellation)
+                    }
                     "create_task" -> {
                         strings(event.result, "status", "task_id")
                         require(event.result["status"]?.jsonPrimitive?.content == "created")

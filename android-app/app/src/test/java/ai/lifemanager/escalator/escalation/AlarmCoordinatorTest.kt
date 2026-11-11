@@ -325,6 +325,43 @@ class AlarmCoordinatorTest {
         assertNull(lifetime.ifActive { delivered = true })
     }
 
+    @Test fun timerStopIsDurableRetryableAndBlocksLateRearming() = runBlocking {
+        val store = MemoryStore()
+        val platform = FakePlatform()
+        val coordinator = AlarmCoordinator(store, platform)
+        val timer = alarm().let { it.copy(directive = it.directive.copy(timerSeconds = 30)) }
+        val other = alarm("other").let { it.copy(directive = it.directive.copy(timerSeconds = 30)) }
+        coordinator.schedule(timer); coordinator.schedule(other)
+        assertFalse(coordinator.stopTimer(timer.taskId, UUID.randomUUID().toString()))
+        assertFalse(coordinator.stopTimer(timer.taskId, timer.generation, onlyRinging = true))
+        platform.failCancel = true
+        try { coordinator.stopTimer(timer.taskId, timer.generation); fail("Cleanup should fail") }
+        catch (_: SecurityException) { }
+        assertNull(coordinator.current(timer.taskId))
+        assertTrue(coordinator.pendingTimerStops().getValue(timer.taskId).cleanupPending)
+        assertEquals(other, coordinator.current(other.taskId))
+        try { coordinator.schedule(timer); fail("Stopped timer resurrected") } catch (_: IllegalArgumentException) { }
+        platform.failCancel = false
+        coordinator.restore()
+        assertFalse(coordinator.pendingTimerStops().getValue(timer.taskId).cleanupPending)
+        assertTrue(coordinator.pendingTimerStops().getValue(timer.taskId).serverPending)
+        coordinator.acknowledgeTimerStop(timer.taskId)
+        assertTrue(coordinator.pendingTimerStops().isEmpty())
+        assertTrue(store.data.first().stoppedTimers.containsKey(timer.taskId))
+    }
+
+    @Test fun timerCancelCannotDeleteStudyAndAbsentServerStopFencesLateCreate() = runBlocking {
+        val coordinator = AlarmCoordinator(MemoryStore(), FakePlatform())
+        val study = alarm(level = EscalationLevel.FULLSCREEN_LOCK)
+        coordinator.schedule(study)
+        assertFalse(coordinator.stopTimer(study.taskId, serverConfirmed = true))
+        assertEquals(study, coordinator.current(study.taskId))
+        assertTrue(coordinator.stopTimer("absent", serverConfirmed = true))
+        val timer = alarm("absent").let { it.copy(directive = it.directive.copy(timerSeconds = 30)) }
+        try { coordinator.schedule(timer); fail("Late create was admitted") } catch (_: IllegalArgumentException) { }
+        assertTrue(coordinator.pendingTimerStops().isEmpty())
+    }
+
     private class MemoryStore(initial: AlarmLedger = AlarmLedger()) : DataStore<AlarmLedger> {
         private val state = MutableStateFlow(initial)
         var failWrite = false

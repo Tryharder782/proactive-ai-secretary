@@ -28,6 +28,11 @@ class LiveToolHandler private constructor(
         val action = LiveToolAction.parse(event, lockedTaskId)
         try {
             val completed = when (action) {
+                is LiveToolAction.TimerCancelled -> {
+                    check(EscalationAlarmScheduler.applyTimerCancellation(context, action.cancellation.taskId, checkActive))
+                    expected.remove(action.cancellation.taskId)
+                    action
+                }
                 is LiveToolAction.TaskCreated -> {
                     val updated = action.directive?.let { replace(it) }
                     val clockStatus = if (action.directive?.timerSeconds == null && action.timerSeconds != null && action.timerSeconds > 0) {

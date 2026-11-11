@@ -98,6 +98,7 @@ class ProactivePowerButtonSession(
                     activeStudyTaskIdState.value = action.session.taskId
                 }
                 lastExecutedToolState.value = when (action) {
+                    is LiveToolAction.TimerCancelled -> "Таймер остановлен на этом телефоне"
                     is LiveToolAction.Rejected -> action.message
                     is LiveToolAction.TaskCreated -> when {
                         action.directive?.timerSeconds != null -> "Таймер сохранён на телефоне: ${action.title}"

@@ -26,6 +26,25 @@ abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
     private val backendRestClient get() = AppFunctionClientProvider.createClient()
 
     /**
+     * Cancels the exact app-owned timer; does not dismiss study reminders or external Clock alarms.
+     * @param taskId Timer UUID returned by the assistant when the countdown was created.
+     * @return Russian result based on server acknowledgement and actual local signal cleanup.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun cancel_timer(taskId: String): String {
+        try { require(UUID.fromString(taskId).toString() == taskId) }
+        catch (_: IllegalArgumentException) { invalid("Некорректный идентификатор таймера.") }
+        val result = backendRestClient.stopTimer(taskId)
+        if (result is ai.lifemanager.escalator.net.BackendResult.Failure) return result.message
+        require(result is ai.lifemanager.escalator.net.BackendResult.Success)
+        return try {
+            check(ai.lifemanager.escalator.escalation.EscalationAlarmScheduler.applyTimerCancellation(applicationContext, taskId))
+            "Таймер остановлен на сервере и на этом телефоне."
+        } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+        catch (_: Exception) { "Сервер обработал отмену, но остановка сигнала на телефоне не подтверждена." }
+    }
+
+    /**
      * Starts an ordinary countdown owned by this app, without a study sprint or external Clock.
      * @param seconds Exact countdown seconds, 1-14400.
      * @param title Timer label; omit or pass null for a default label.

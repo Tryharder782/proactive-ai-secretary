@@ -11,12 +11,13 @@ from uuid import UUID
 import asyncpg
 from pydantic import ValidationError
 
-from app.api.contracts import ActiveSubagentSession, AndroidAlarmDirective
+from app.api.contracts import ActiveSubagentSession, AndroidAlarmDirective, TimerCancellation
 from app.db.repository import MemoryRepository
 from app.runtime import AppState
 from app.schemas.persona import UserPersonaState
 from app.schemas.tools import (
     CreateTaskArgs,
+    CancelTimerArgs,
     DelegateHomeworkWorkerArgs,
     RescheduleTaskArgs,
     SearchMemoryArgs,
@@ -54,6 +55,7 @@ class ToolOutcome:
     is_error: bool = False
     action: dict[str, Any] | None = None
     alarm_directive: AndroidAlarmDirective | None = None
+    timer_cancellation: TimerCancellation | None = None
     subagent_session: ActiveSubagentSession | None = None
     background_jobs: list[BackgroundJob] = field(default_factory=list)
 
@@ -88,6 +90,7 @@ async def dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     known = {
         "create_task",
+        "cancel_timer",
         "delegate_homework_worker",
         "reschedule_task",
         "sync_android_alarm_state",
@@ -100,7 +103,16 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         args = json.loads(args)
     outcome = ToolOutcome({})
 
-    if name == "create_task":
+    if name == "cancel_timer":
+        parsed = CancelTimerArgs.model_validate(args)
+        result = await ctx.repo.finish_timer(ctx.user_id, parsed.task_id)
+        if "error" in result:
+            return ToolOutcome({**result, "message": "Уточните таймер; остановка не подтверждена."}, is_error=True)
+        outcome.payload = result
+        outcome.timer_cancellation = TimerCancellation(task_id=result["task_id"], end_reason=result["end_reason"])
+        ctx.created_timers.pop(result["task_id"], None)
+
+    elif name == "create_task":
         parsed = CreateTaskArgs.model_validate(args)
         if parsed.kind == "timer":
             scheduled_dt = (datetime.now(timezone.utc) + timedelta(seconds=parsed.timer_seconds)).astimezone(ctx.persona.timezone_info)

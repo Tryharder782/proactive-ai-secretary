@@ -11,6 +11,17 @@ class LiveProtocolTest {
     private fun event(result: String, name: String = "reschedule_task", ok: Boolean = true) =
         LiveEvent.ToolResult("call-1", name, ok, BackendJson.format.parseToJsonElement(result).jsonObject)
 
+    @Test fun cancellationRequiresMatchingServerEffectAndCannotReleaseLockedStudy() {
+        val payload = """{"status":"server_stopped","task_id":"$task","end_reason":"cancelled","timer_cancellation":{"task_id":"$task","end_reason":"cancelled"}}"""
+        val action = LiveToolAction.parse(event(payload, "cancel_timer"), null)
+        assertTrue(action is LiveToolAction.TimerCancelled)
+        assertEquals("cancelled", DeviceEffectReceipt.from("cancel", action).reminderStatus)
+        assertTrue(LiveToolAction.parse(event(payload, "cancel_timer"), task) is LiveToolAction.Rejected)
+        val mismatch = payload.replace("\"timer_cancellation\":{\"task_id\":\"$task\"", "\"timer_cancellation\":{\"task_id\":\"${java.util.UUID.randomUUID()}\"")
+        assertTrue(LiveToolAction.parse(event(mismatch, "cancel_timer"), null) is LiveToolAction.Rejected)
+        assertTrue(LiveToolAction.parse(event("{}", "cancel_timer"), null) is LiveToolAction.Rejected)
+    }
+
     @Test
     fun rawAndLegacyCallsCannotProduceConfirmedToolResults() {
         for (type in listOf("tool_call_executed", "function_call", "tool_call", "future_event")) {

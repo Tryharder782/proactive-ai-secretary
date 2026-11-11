@@ -516,6 +516,7 @@ class FullScreenLockActivity : ComponentActivity() {
                 if (activeInterventionState.value?.taskId != active.taskId) return@LiveConversation
                 voiceToolFailed.value = action is LiveToolAction.Rejected
                 when (action) {
+                    is LiveToolAction.TimerCancelled -> voiceNotice.value = "Отдельный таймер остановлен. Учебная задача остаётся активной."
                     is LiveToolAction.Rescheduled -> {
                         voiceNotice.value = "Перенос подтверждён. Минимум: ${action.confirmation.fallbackAction}"
                         // User successfully negotiated a snooze with fallback_action -> release screen lock.

@@ -58,6 +58,16 @@ class AndroidAlarmDirective(BaseModel):
     timer_seconds: Optional[int] = Field(default=None, ge=1, le=14400)
 
 
+class TimerCancellation(BaseModel):
+    task_id: UUID
+    end_reason: Literal["cancelled", "elapsed"]
+
+
+class TimerStopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Literal["cancelled", "elapsed"] = "cancelled"
+
+
 class ActiveSubagentSession(BaseModel):
     subagent_interaction_id: str
     task_id: str
@@ -75,6 +85,7 @@ class VoiceTurnResponse(BaseModel):
     executed_actions: List[Dict[str, Any]] = Field(default_factory=list)
     alarm_directive: Optional[AndroidAlarmDirective] = None
     alarm_directives: List[AndroidAlarmDirective] = Field(default_factory=list)
+    timer_cancellations: List[TimerCancellation] = Field(default_factory=list)
     subagent_session: Optional[ActiveSubagentSession] = None
 
 

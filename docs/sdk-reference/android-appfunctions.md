@@ -2,6 +2,11 @@
 
 Verified 2026-11-06 against published Google Maven sources and the API 37 emulator.
 
+P-16 (2026-11-11): inventory now contains six functions, including cancel_timer(taskId: String).
+It validates the exact UUID and calls the authenticated idempotent timer-stop endpoint directly,
+then confirms typed local cleanup. API 37 indexing/execution and repeat cancellation pass with an
+injected backend. The inventory test compares the XML count to the generated ID set.
+
 P-10a (2026-11-10): current inventory contains five functions, adding start_timer(seconds: Int,
 title: String? = null). The API 37 system indexed the generated ID and executed the function
 with an injected HTTP backend, retaining timer_seconds=30 in the real local scheduler and

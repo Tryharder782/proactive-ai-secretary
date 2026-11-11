@@ -1,6 +1,7 @@
 package ai.lifemanager.escalator.escalation
 
 import androidx.datastore.core.DataStore
+import ai.lifemanager.escalator.timers.StoppedTimer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -19,6 +20,7 @@ class AlarmCoordinator(
     suspend fun schedule(alarm: StoredAlarm, beforeCommit: () -> Unit = {}) = mutex.withLock {
         alarm.stages() // Validate overflow before committing a new directive.
         val previous = store.data.first().alarms[alarm.taskId]
+        require(alarm.taskId !in store.data.first().stoppedTimers) { "Timer identity was already stopped" }
         require(previous == null || (previous.directive.timerSeconds == null) == (alarm.directive.timerSeconds == null)) {
             "Alarm replacement cannot change timer identity"
         }
@@ -34,6 +36,11 @@ class AlarmCoordinator(
 
     suspend fun restore() = mutex.withLock {
         var failure: Exception? = null
+        for ((id, stopped) in store.data.first().stoppedTimers) {
+            if (stopped.cleanupPending) try { cleanupTimer(id, stopped) }
+            catch (error: CancellationException) { throw error }
+            catch (error: Exception) { failure = error }
+        }
         for (alarm in store.data.first().alarms.values) {
             currentCoroutineContext().ensureActive()
             try {
@@ -82,6 +89,44 @@ class AlarmCoordinator(
     }
 
     suspend fun current(taskId: String): StoredAlarm? = store.data.first().alarms[taskId]
+
+    suspend fun stopTimer(taskId: String, generation: String? = null, serverConfirmed: Boolean = false,
+        reason: String = "cancelled", onlyRinging: Boolean = false, beforeCommit: () -> Unit = {}): Boolean = mutex.withLock {
+        val ledger = store.data.first()
+        val current = ledger.alarms[taskId]
+        val previous = ledger.stoppedTimers[taskId]
+        if (current != null && (current.directive.timerSeconds == null ||
+            (generation != null && current.generation != generation) || (onlyRinging && current.completedStage != 0))) return@withLock false
+        if (current == null && previous == null && !serverConfirmed) return@withLock false
+        if (previous != null && generation != null && previous.alarm?.generation != generation) return@withLock false
+        val stopped = previous?.copy(serverPending = previous.serverPending && !serverConfirmed)
+            ?: StoppedTimer(current, reason, !serverConfirmed)
+        store.updateData {
+            currentCoroutineContext().ensureActive(); beforeCommit()
+            it.copy(alarms = it.alarms - taskId, stoppedTimers = it.stoppedTimers + (taskId to stopped))
+        }
+        cleanupTimer(taskId, stopped)
+        true
+    }
+
+    suspend fun pendingTimerStops(): Map<String, StoppedTimer> = store.data.first().stoppedTimers
+        .filterValues { it.serverPending || it.cleanupPending }
+
+    suspend fun acknowledgeTimerStop(taskId: String) = mutex.withLock {
+        store.updateData { ledger ->
+            val stopped = ledger.stoppedTimers[taskId] ?: return@updateData ledger
+            ledger.copy(stoppedTimers = ledger.stoppedTimers + (taskId to stopped.copy(serverPending = false)))
+        }
+    }
+
+    private suspend fun cleanupTimer(taskId: String, stopped: StoppedTimer) {
+        if (!stopped.cleanupPending) return
+        stopped.alarm?.let { try { platform.cancel(it) } finally { platform.dismiss(it) } }
+        store.updateData { ledger ->
+            val latest = ledger.stoppedTimers.getValue(taskId)
+            ledger.copy(stoppedTimers = ledger.stoppedTimers + (taskId to latest.copy(cleanupPending = false)))
+        }
+    }
 
     suspend fun ifCurrent(taskId: String, generation: String, block: suspend (StoredAlarm) -> Unit): Boolean = mutex.withLock {
         val alarm = store.data.first().alarms[taskId] ?: return@withLock false

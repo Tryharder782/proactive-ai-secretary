@@ -1071,12 +1071,20 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 ### P-16 — Cancel the correct running timer · todo
 - **Depends on:** P-10a, P-15a
-- [ ] Persist a stable timer identity and expose a shared, owner-scoped cancellation tool and Android AppFunction
-- [ ] Cancel the exact timer and its local reminder; reconcile server/device state and report partial failures
-- [ ] Reconcile P-17's local expiry-stop action to the server with retry/offline handling, so a stopped signal does not leave a pending timer in active state
-- [ ] Replace P-15's temporary unsupported-cancellation instruction only after the tool and receipts actually work
-- [ ] Do not treat opening Clock, choosing an app, dismissing expired timers or a model sentence as cancellation
+- [x] Persist a stable timer identity and expose a shared, owner-scoped cancellation tool and Android AppFunction
+- [x] Cancel the exact timer and its local reminder; reconcile server/device state and report partial failures
+- [x] Reconcile P-17's local expiry-stop action to the server with retry/offline handling, so a stopped signal does not leave a pending timer in active state
+- [x] Replace P-15's temporary unsupported-cancellation instruction only after the tool and receipts actually work
+- [x] Do not treat opening Clock, choosing an app, dismissing expired timers or a model sentence as cancellation
 - [ ] Test immediate cancellation, multiple timers, retries, unknown/already-finished timers and actual silence on the phone
+- **Implementation (2026-11-11):** Added cancel_timer to the shared REST/Live dispatcher and generated Android inventory,
+  an authenticated idempotent timer-stop endpoint, typed cancellation effects and explicit cancelled device receipts.
+  Multiple unnamed timers require clarification; unrelated owners/study tasks are not cancellable through this route.
+  Durable local stop records retain cleanup/server retries and fence delayed create responses. Native JobScheduler
+  reconciles expiry stops without model calls, with persisted network-constrained retries and periodic recovery.
+  Automated PostgreSQL/JVM/API 37 coverage passes; actual phone silence/background acceptance and rollout remain pending.
+  Measured synthetic ten-task input: 2584 without tools, 4710 with seven tools/repeated, 0 cached. Character-size
+  guards deliberately updated from 1700/3500 to 1720/3600 for this added capability; they are not token estimates.
 
 ### P-17 — Ordinary timers must not open a study lock · todo
 - **Depends on:** P-10a, A-13
@@ -1092,7 +1100,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
   delivery, UI stop, service recovery, stale stop rejection, study-reminder protection, AppFunctions/receipts and an
   explicit opt-in native Ringtone/AudioFocus start/stop check. The test emulator has no audio output, so this proves
   the Android playback path, not audible delivery on the owner's phone. Physical acceptance remains pending.
-  Local signal stop is not server cancellation; P-16 completes reconciliation. No deployment or phone update.
+  At this checkpoint local signal stop was not server cancellation; P-16 now adds its durable reconciliation.
+  No deployment or phone update.
 
 ### P-19 — Separate graceful-close delivery from forced-close test timing · done
 - **Depends on:** A-12
@@ -1135,6 +1144,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-11 | Codex | P-16 (implementation) | Added owner-scoped cancel_timer, typed REST/Live effects, cancelled receipts and exact native AppFunction cancellation without an LLM round. Migration 011 preserves the first terminal timer reason; ambiguity, foreign/study IDs and early expiry are rejected. Durable local tombstones/outbox keep cleanup and server retries, reject late rearming and reconcile expiry stops through persisted network-constrained JobScheduler with backoff/periodic recovery. Updated declared-tool/API/migration expectations and isolated instrumentation background HTTP. Ruff/all 464 PostgreSQL-backed tests, all 100 JVM tests, APK/test APK builds and lint pass. Seventeen selected API 37 checks pass, including native playback, immediate/multiple/repeated cancellation, REST/Live/AppFunctions, failed/mismatched sync and actual platform job completion with injected HTTP. Actual usage: 2584 input prompt-only, 4710 full/repeat, 0 cached; separately adjusted size guards for the new declaration. ADR-052 recorded. P-16/P-17 stay open for real API 36 phone signal/silence/background acceptance; cloud and phone are not updated. |
 | 2026-11-10 | Codex | P-17 (implementation) | Separated app-owned countdown expiry from study escalation: one durable ringing stage, private dismissible timer UI/notification/stop receiver and one shared native alarm-audio foreground service. Generation fences protect replacement/other timers; persisted ringing supports recovery and admitted local stops finish cleanup despite UI closure. FullScreenLockActivity is unchanged. Ruff/455 PostgreSQL tests, all 96 JVM tests, APK/test APK builds and lint pass. Final 12 selected API 37 tests pass, including exact-alarm delivery, UI/notification stop, service recovery, stale actions, study protection, AppFunctions/receipts and opt-in native Ringtone/AudioFocus playback. Reviewed the final UI screenshot. Headless emulator audio is not a physical audible test. P-17 stays open for owner's API 36 phone; P-16 tracks server reconciliation of local stops. ADR-051 added; no deployment or phone update. |
 | 2026-11-10 | Codex | P-20 | A second WebSocket test race exposed rejected capability writes being misclassified as microphone errors. Routed them through existing bounded transport retries before audio allocation. The established-session fixture now closes only after receiving negotiation; a fake-socket regression rejects both capability writes and verifies bounded retries/zero microphone allocations. All 96 JVM tests and Android build/lint pass; retry limits unchanged. Backend Ruff/455 PostgreSQL tests pass. |
 | 2026-11-10 | Codex | P-19 | A full JVM run during P-17 exposed the graceful WebSocket test assuming goodbye delivery despite the one-second forced-close watchdog. Gave only that delivery fixture an explicit ten-second grace window/five-second assertion wait. Production remains one second; dedicated stalled-peer race coverage retains 30ms. All 95 JVM tests, Android build/lint and Ruff/455 PostgreSQL tests pass. No production source change for this ticket. |

@@ -23,7 +23,7 @@ from fastapi import FastAPI
 from google import genai
 from pydantic import ValidationError
 
-from app.api import artifacts, diagnostics, health, internal, live, materials, orchestrator, subagent, system, tasks
+from app.api import artifacts, diagnostics, health, internal, live, materials, orchestrator, subagent, system, tasks, timers
 from app.build_info import API_VERSION
 from app.config import Settings
 from app.db.pool import init_connection
@@ -96,6 +96,7 @@ def create_app() -> FastAPI:
         artifacts.router,
         materials.router,
         tasks.router,
+        timers.router,
         diagnostics.router,
         system.router,
         health.router,

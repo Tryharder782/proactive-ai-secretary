@@ -71,6 +71,21 @@ class BackendOrchestratorRestClientTest {
         assertTrue(client.fetchSystemStatus() is BackendResult.Failure)
     }
 
+    @Test fun timerStopRequiresMatchingTypedAcknowledgementAndDoesNotReplayFailures() = runBlocking {
+        val id = java.util.UUID.randomUUID().toString()
+        server.enqueue(MockResponse().setBody("""{"task_id":"$id","end_reason":"cancelled"}"""))
+        assertTrue(client.stopTimer(id) is BackendResult.Success)
+        val request = server.takeRequest()
+        assertEquals("/prefix/api/v1/timers/$id/stop", request.path)
+        assertEquals("Bearer $token", request.getHeader("Authorization"))
+        assertEquals("cancelled", BackendJson.format.parseToJsonElement(request.body.readUtf8()).jsonObject["reason"]!!.jsonPrimitive.content)
+        server.enqueue(MockResponse().setBody("""{"task_id":"${java.util.UUID.randomUUID()}","end_reason":"elapsed"}"""))
+        assertTrue(client.stopTimer(id, "elapsed") is BackendResult.Failure)
+        server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+        assertTrue(client.stopTimer(id) is BackendResult.Failure)
+        assertEquals(3, server.requestCount)
+    }
+
     @Test
     fun voiceRequestHasBearerAndOnlyContractFieldsAndAcceptsOptionalDefaults() = runBlocking {
         server.enqueue(MockResponse().setBody(valid.dropLast(1) + ",\"future_field\":true}"))

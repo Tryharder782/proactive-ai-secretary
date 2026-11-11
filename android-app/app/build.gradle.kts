@@ -114,7 +114,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "2026.11.1"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "ai.lifemanager.escalator.IsolatedAndroidTestRunner"
         buildConfigField("String", "DEVICE_API_TOKEN", "\"$deviceApiToken\"")
         buildConfigField("String", "SOURCE_REVISION", javaString(sourceRevision))
         buildConfigField("boolean", "SOURCE_DIRTY", sourceDirty.toString())

@@ -28,6 +28,21 @@ object AndroidVoiceTurnClient {
             require(expectedTaskId == null || directive.taskId == expectedTaskId)
             EscalationAlarmScheduler.scheduleFromDirective(context, directive)
         }
+        var cancellationMessage: String? = null
+        var cancellationWarning: BackendResult.Failure? = null
+        if (result is BackendResult.Success && result.value.timerCancellations.isNotEmpty()) {
+            var failed = result.warning != null
+            for (cancellation in result.value.timerCancellations.distinctBy { it.taskId }) {
+                try {
+                    require(cancellation.taskId != expectedTaskId)
+                    check(EscalationAlarmScheduler.applyTimerCancellation(context, cancellation.taskId))
+                } catch (error: CancellationException) { throw error }
+                catch (_: Exception) { failed = true }
+            }
+            cancellationMessage = if (failed) "Сервер обработал отмену, но остановка всех сигналов на этом телефоне не подтверждена."
+                else "Таймеры из запроса остановлены на сервере и на этом телефоне."
+            if (failed) cancellationWarning = BackendResult.Failure(BackendResult.Kind.LOCAL_ALARM, cancellationMessage)
+        }
         if (result is BackendResult.Success) {
             val session = result.value.subagentSession
             val taskMatches = session != null && (expectedTaskId == null || session.taskId == expectedTaskId)
@@ -53,6 +68,10 @@ object AndroidVoiceTurnClient {
         if (result is BackendResult.Success) {
             val timers = result.value.alarmDirectives.ifEmpty { listOfNotNull(result.value.alarmDirective) }
                 .filter { it.timerSeconds != null }.distinctBy { it.taskId }
+            if (cancellationMessage != null) {
+                val text = cancellationMessage + if (timers.isNotEmpty()) " Новых таймеров в запросе: ${timers.size}." else ""
+                return result.copy(value = result.value.copy(spokenReply = text, ttsAudioBase64 = null), warning = cancellationWarning)
+            }
             if (timers.isEmpty()) return result
             val text = if (result.warning == null && timers.size == 1) "Таймер сохранён на этом телефоне: ${timers.single().timerSeconds} с."
                 else if (result.warning == null) "На этом телефоне сохранено таймеров: ${timers.size}."

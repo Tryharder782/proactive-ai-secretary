@@ -72,8 +72,9 @@ def test_owner_approved_ten_task_baseline_has_a_size_regression_guard() -> None:
     assert not report["prompt_estimate_within_600"]
     assert report["tool_characters"] > 7000
     assert report["full_char_div_4"] > report["prompt_char_div_4"] > 600
-    assert report["prompt_char_div_4"] <= 1700
-    assert report["full_char_div_4"] <= 3500
+    assert report["prompt_char_div_4"] <= 1720
+    assert report["full_char_div_4"] <= 3600
+    # P-16 adds one cancellation declaration and receipt guidance; these remain size guards, not token counts.
     # Owner accepts the measured 4435-token baseline; char/4 is only a separate size guard.
 
 

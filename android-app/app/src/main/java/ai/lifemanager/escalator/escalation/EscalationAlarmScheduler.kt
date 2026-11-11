@@ -80,7 +80,8 @@ object EscalationAlarmScheduler {
     )
 
     suspend fun restore(context: Context) = withContext(Dispatchers.IO) {
-        storageMutex.withLock { coordinator(context).restore(); collectAudio(context) }
+        try { storageMutex.withLock { coordinator(context).restore(); collectAudio(context) } }
+        finally { ai.lifemanager.escalator.timers.TimerSyncJob.schedule(context) }
     }
 
     suspend fun deliver(context: Context, taskId: String, generation: String, stage: Int): Boolean =
@@ -120,9 +121,25 @@ object EscalationAlarmScheduler {
             }
             if (current?.generation != generation || current.directive.timerSeconds == null || current.completedStage != 0) return@withLock false
             // Once admitted, finish both durable removal and local sound/notification cleanup even if the UI closes.
-            withContext(NonCancellable) { coordinator(context).cancel(taskId, generation).also { collectAudio(context) } }
+            withContext(NonCancellable) {
+                try { coordinator(context).stopTimer(taskId, generation, reason = "elapsed", onlyRinging = true).also { collectAudio(context) } }
+                finally { ai.lifemanager.escalator.timers.TimerSyncJob.schedule(context) }
+            }
         }
     }
+
+    suspend fun applyTimerCancellation(context: Context, taskId: String, beforeCommit: () -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            beforeCommit()
+            withContext(NonCancellable) {
+                try { coordinator(context).stopTimer(taskId, serverConfirmed = true, beforeCommit = beforeCommit).also { collectAudio(context) } }
+                finally { ai.lifemanager.escalator.timers.TimerSyncJob.schedule(context) }
+            }
+        }
+    }
+
+    suspend fun pendingTimerStops(context: Context) = coordinator(context).pendingTimerStops()
+    suspend fun acknowledgeTimerStop(context: Context, taskId: String) = coordinator(context).acknowledgeTimerStop(taskId)
 
     internal suspend fun ifCurrent(context: Context, taskId: String, generation: String, block: suspend (StoredAlarm) -> Unit): Boolean =
         coordinator(context).ifCurrent(taskId, generation, block)

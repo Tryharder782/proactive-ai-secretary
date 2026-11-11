@@ -10,7 +10,7 @@ class DeviceReceipt(BaseModel):
 
     type: Literal["device_result"]
     call_id: str = Field(min_length=1, max_length=256)
-    reminder_status: Literal["armed", "failed", "not_requested"]
+    reminder_status: Literal["armed", "cancelled", "failed", "not_requested"]
     clock_status: Literal["request_sent", "failed", "not_requested"]
 
     def result(self) -> dict[str, str]:
@@ -20,7 +20,7 @@ class DeviceReceipt(BaseModel):
             else "partial"
             if self.clock_status == "request_sent"
             else "confirmed"
-            if self.reminder_status == "armed"
+            if self.reminder_status in {"armed", "cancelled"}
             else "not_requested"
         )
         return {

@@ -565,6 +565,43 @@ class MemoryRepository:
             )
             return task_id
 
+    async def finish_timer(self, user_id: UUID, task_id: str | None, reason: str = "cancelled") -> dict[str, Any]:
+        """End one immutable timer identity; repeat calls retain the first terminal outcome."""
+        if reason not in {"cancelled", "elapsed"}:
+            raise ValueError("Invalid timer outcome")
+        identifier = UUID(task_id) if task_id is not None else None
+        async with self.pool.acquire() as conn, conn.transaction():
+            if identifier is None:
+                candidates = await conn.fetch("""
+                    SELECT id::text, title FROM tasks_state_machine
+                    WHERE user_id=$1 AND timer_seconds IS NOT NULL AND status='pending'
+                    ORDER BY scheduled_at, id LIMIT 10
+                """, user_id)
+                if len(candidates) != 1:
+                    return {"error": "ambiguous_timer" if candidates else "timer_not_found",
+                            "candidates": [dict(row) for row in candidates]}
+                identifier = UUID(candidates[0]["id"])
+            row = await conn.fetchrow("""
+                SELECT id::text, title, status::text, timer_end_reason, scheduled_at
+                FROM tasks_state_machine WHERE id=$1 AND user_id=$2 AND timer_seconds IS NOT NULL
+                FOR UPDATE
+            """, identifier, user_id)
+            if not row:
+                return {"error": "timer_not_found"}
+            repeated = row["status"] == "completed"
+            if not repeated:
+                if row["status"] != "pending":
+                    return {"error": "timer_not_active"}
+                if reason == "elapsed" and row["scheduled_at"] > datetime.now(timezone.utc):
+                    return {"error": "timer_not_due"}
+                await conn.execute("""
+                    UPDATE tasks_state_machine SET status='completed', timer_end_reason=$3
+                    WHERE id=$1 AND user_id=$2
+                """, identifier, user_id, reason)
+            return {"status": "server_stopped", "task_id": str(identifier), "title": row["title"],
+                    "end_reason": (row["timer_end_reason"] or "elapsed") if repeated else reason,
+                    "already_finished": repeated}
+
     async def reschedule_task_record(self, user_id: UUID, args: RescheduleTaskArgs) -> Dict[str, Any]:
         async with self.pool.acquire() as conn:
             async with conn.transaction():

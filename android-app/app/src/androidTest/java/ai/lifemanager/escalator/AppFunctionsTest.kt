@@ -33,7 +33,23 @@ class AppFunctionsTest {
     private val homework = ProactiveMcpAppFunctionService.FUNCTION_ID_DELEGATE_HOMEWORK
     private val study = ProactiveMcpAppFunctionService.FUNCTION_ID_START_EXAM_PREP
     private val timer = ProactiveMcpAppFunctionService.FUNCTION_ID_START_TIMER
-    private val ids = setOf(schedule, reschedule, homework, study, timer)
+    private val cancelTimer = ProactiveMcpAppFunctionService.FUNCTION_ID_CANCEL_TIMER
+    private val ids = setOf(schedule, reschedule, homework, study, timer, cancelTimer)
+
+    @Test fun cancelFunctionStopsExactTimerThroughIdempotentRoute() = withBackend { manager, functions, fake ->
+        val directive = ai.lifemanager.escalator.net.dto.AndroidAlarmDirective(fake.task, System.currentTimeMillis() + 60000,
+            ai.lifemanager.escalator.net.dto.EscalationLevel.SOFT_PUSH, "Чай", autoOpenLiveMic = false, timerSeconds = 60)
+        EscalationAlarmScheduler.scheduleFromDirective(context, directive)
+        fake.reply = """{"task_id":"${fake.task}","end_reason":"cancelled"}"""
+        val result = execute(manager, functions.getValue(cancelTimer)) { setString("taskId", fake.task) }
+        assertEquals("Таймер остановлен на сервере и на этом телефоне.", result)
+        assertNull(EscalationAlarmScheduler.current(context, fake.task))
+        assertEquals("/api/v1/timers/${fake.task}/stop", fake.paths.single())
+        assertEquals("cancelled", fake.requests.single()["reason"]!!.jsonPrimitive.content)
+        assertEquals("Bearer test-device", fake.headers.single())
+        val again = execute(manager, functions.getValue(cancelTimer)) { setString("taskId", fake.task) }
+        assertEquals(result, again)
+    }
 
     @Test
     fun platformIndexesGeneratedInventoryAndRequiredParameterDescriptions() = runBlocking {
@@ -50,7 +66,7 @@ class AppFunctionsTest {
         assertTrue(listing.contains(ProactiveMcpAppFunctionService::class.java.name))
         context.assets.open("proactive_app_functions.xml").bufferedReader().use { input ->
             val xml = input.readText()
-            assertEquals(5, "<appfunction>".toRegex().findAll(xml).count())
+            assertEquals(ids.size, "<appfunction>".toRegex().findAll(xml).count())
         }
         assertTrue(context.assets.open("app_functions_schema.xsd").use { it.read() >= 0 })
         context.resources.getXml(R.xml.app_function_metadata).use { parser ->

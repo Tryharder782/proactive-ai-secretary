@@ -3,6 +3,7 @@
 package ai.lifemanager.escalator.net
 
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
+import ai.lifemanager.escalator.net.dto.TimerCancellation
 import ai.lifemanager.escalator.net.dto.HomeworkReviewResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialListResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
@@ -107,6 +108,14 @@ class BackendOrchestratorRestClient(
 
     suspend fun fetchSystemStatus(): BackendResult<SystemStatusResponse> =
         get("/api/v1/system/status")
+
+    suspend fun stopTimer(taskId: String, reason: String = "cancelled"): BackendResult<TimerCancellation> {
+        require(java.util.UUID.fromString(taskId).toString() == taskId)
+        require(reason in setOf("cancelled", "elapsed"))
+        return post<TimerCancellation>("/api/v1/timers/$taskId/stop", "{\"reason\":\"$reason\"}") { raw ->
+            require(BackendJson.format.decodeFromString<TimerCancellation>(raw).taskId == taskId)
+        }
+    }
 
     suspend fun fetchHomeworkArtifact(taskId: String): BackendResult<String> {
         val trimmed = taskId.trim()
