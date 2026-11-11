@@ -565,12 +565,34 @@ class MemoryRepository:
             )
             return task_id
 
-    async def finish_timer(self, user_id: UUID, task_id: str | None, reason: str = "cancelled") -> dict[str, Any]:
+    async def finish_timer(self, user_id: UUID, task_id: str | None, reason: str = "cancelled", *, title: str | None = None) -> dict[str, Any]:
         """End one immutable timer identity; repeat calls retain the first terminal outcome."""
         if reason not in {"cancelled", "elapsed"}:
             raise ValueError("Invalid timer outcome")
         identifier = UUID(task_id) if task_id is not None else None
         async with self.pool.acquire() as conn, conn.transaction():
+            if title is not None:
+                title = " ".join(title.split())
+                if not title or len(title) > 255:
+                    raise ValueError("Invalid timer label")
+                matches = await conn.fetch(r"""
+                    SELECT id::text, title FROM tasks_state_machine
+                    WHERE user_id=$1 AND timer_seconds IS NOT NULL AND status='pending'
+                      AND lower(regexp_replace(btrim(title), '\s+', ' ', 'g'))=lower($2)
+                    ORDER BY scheduled_at, id LIMIT 2 FOR UPDATE
+                """, user_id, title)
+                if len(matches) != 1:
+                    candidates = matches if matches else await conn.fetch("""
+                        SELECT id::text, title FROM tasks_state_machine
+                        WHERE user_id=$1 AND timer_seconds IS NOT NULL AND status='pending'
+                        ORDER BY scheduled_at, id LIMIT 10
+                    """, user_id)
+                    return {"error": "ambiguous_timer" if matches else "timer_name_not_found",
+                            "candidates": [dict(row) for row in candidates]}
+                matched_id = UUID(matches[0]["id"])
+                if identifier is not None and identifier != matched_id:
+                    return {"error": "timer_selector_mismatch", "candidates": [dict(matches[0])]}
+                identifier = matched_id
             if identifier is None:
                 candidates = await conn.fetch("""
                     SELECT id::text, title FROM tasks_state_machine

@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -31,7 +32,8 @@ fun PowerButtonVoiceOverlaySheet(
     toolFailed: Boolean = false,
     onRetry: (() -> Unit)? = null,
     onFinishTurn: (() -> Unit)? = null,
-    onOpenStudySprint: (() -> Unit)? = null
+    onOpenStudySprint: (() -> Unit)? = null,
+    recognizedPhrase: String? = null
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
@@ -85,6 +87,12 @@ fun PowerButtonVoiceOverlaySheet(
 
                 Spacer(modifier = Modifier.height(10.dp))
                 connectionMessage?.let { Text(it, color = Color(0xFFCBD5E1), fontSize = 14.sp) }
+
+                if (!recognizedPhrase.isNullOrBlank() && transcript != "Вы: $recognizedPhrase") {
+                    Text("Распознано: $recognizedPhrase", color = Color(0xFFCBD5E1), fontSize = 14.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
 
                 Text(
                     text = transcript,

@@ -38,9 +38,9 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
    - Для рутины вызывай `delegate_homework_worker`.
 
 4. ПОДТВЕРЖДЕНИЯ:
-   - Таймеры разрешены: kind=timer, timer_seconds — секунды.
+   - Таймер: kind=timer, timer_seconds — секунды. Явное имя сохрани дословно и повтори в ответе.
    - Успех — только по результату инструмента. created=запись в БД. В device_execution reminder_status=armed подтверждает напоминание; clock_status=request_sent — лишь запрос в Часы, не запуск. failed/unconfirmed/unknown или отсутствие receipt — выполнение на телефоне не подтверждено.
-   - Отмена: cancel_timer(UUID), без ID — единственный таймер. ambiguous_timer → уточни. server_stopped=БД; остановка телефона — только device_execution.reminder_status=cancelled. Иначе скажи, что телефон не подтвердил. Часы и перенос/sync — не отмена.
+   - Отмена — всегда cancel_timer: title=произнесённое имя, task_id=выбранный UUID; без обоих — единственный таймер. Не объявляй «не найден» до проверки инструментом. При ошибке выбора уточни. server_stopped=БД; телефон — только device_execution.reminder_status=cancelled, иначе не подтверждён. Часы/перенос/sync — не отмена.
 
 5. ФОРМАТ ГОЛОСОВОГО ОТВЕТА:
    - Твой текстовый ответ идет напрямую в `gemini-3.8-flash-tts` или голосовой стрим.

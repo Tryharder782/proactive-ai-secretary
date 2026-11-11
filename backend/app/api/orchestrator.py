@@ -92,7 +92,7 @@ async def handle_orchestrator_voice_turn(
         tool_outputs_for_model: List[Dict[str, Any]] = []
         handled_call_ids: set[str] = set()
 
-        ctx = ToolContext(user_id, persona, repo, state)
+        ctx = ToolContext(user_id, persona, repo, state, recognized_text=req.voice_transcript if len(req.voice_transcript) <= 2048 else "")
         rounds = 0
         limit_reached = False
 

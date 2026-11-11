@@ -28,6 +28,7 @@ from app.services.embeddings import compute_embedding
 from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
 from app.services.task_schedule import normalize_task_time
+from app.services.timer_labels import creation_labels, cancellation_label
 from app.workers.homework import run_background_homework_worker
 
 logger = logging.getLogger("proactive_ai_backend")
@@ -40,6 +41,8 @@ class ToolContext:
     repo: MemoryRepository
     state: AppState
     created_timers: dict[str, AndroidAlarmDirective] = field(default_factory=dict)
+    recognized_text: str = ""
+    recognition_complete: bool = True
 
 
 @dataclass
@@ -105,7 +108,14 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 
     if name == "cancel_timer":
         parsed = CancelTimerArgs.model_validate(args)
-        result = await ctx.repo.finish_timer(ctx.user_id, parsed.task_id)
+        recognized_title = cancellation_label(ctx.recognized_text, complete=ctx.recognition_complete)
+        if not ctx.recognition_complete and recognized_title is None and cancellation_label(ctx.recognized_text) is not None:
+            return ToolOutcome({"error": "recognition_incomplete", "message": "Название ещё не распознано полностью; уточните таймер."}, is_error=True)
+        title = recognized_title or parsed.title
+        if title is not None:
+            result = await ctx.repo.finish_timer(ctx.user_id, parsed.task_id, title=title)
+        else:
+            result = await ctx.repo.finish_timer(ctx.user_id, parsed.task_id)
         if "error" in result:
             return ToolOutcome({**result, "message": "Уточните таймер; остановка не подтверждена."}, is_error=True)
         outcome.payload = result
@@ -115,6 +125,14 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     elif name == "create_task":
         parsed = CreateTaskArgs.model_validate(args)
         if parsed.kind == "timer":
+            labels = creation_labels(ctx.recognized_text, complete=ctx.recognition_complete)
+            if len(labels) == 1:
+                parsed = parsed.model_copy(update={"title": labels.pop()})
+            elif labels:
+                matching = [label for label in labels if label.casefold() == parsed.title.casefold()]
+                if len(matching) != 1:
+                    return ToolOutcome({"error": "ambiguous_timer_label", "message": "Уточните название одного таймера."}, is_error=True)
+                parsed = parsed.model_copy(update={"title": matching[0]})
             scheduled_dt = (datetime.now(timezone.utc) + timedelta(seconds=parsed.timer_seconds)).astimezone(ctx.persona.timezone_info)
             updates = {"scheduled_at_iso": scheduled_dt.isoformat(), "duration_min": ceil(parsed.timer_seconds / 60)}
         else:

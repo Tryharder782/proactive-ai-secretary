@@ -35,6 +35,7 @@ class ProactivePowerButtonSession(
     private var contentView: ComposeView? = null
     private var liveConnection: LiveConnection? = null
     private val transcriptState = mutableStateOf("Голосовой разговор")
+    private val recognizedPhraseState = mutableStateOf<String?>(null)
     private val lastExecutedToolState = mutableStateOf<String?>(null)
     private val activeStudyTaskIdState = mutableStateOf<String?>(null)
     private val connectionState = mutableStateOf(LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен"))
@@ -56,6 +57,7 @@ class ProactivePowerButtonSession(
                 val studyTaskId = activeStudyTaskIdState.value
                 PowerButtonVoiceOverlaySheet(
                     transcript = transcriptState.value,
+                    recognizedPhrase = recognizedPhraseState.value,
                     lastToolBadge = lastExecutedToolState.value,
                     onDismiss = { hide() },
                     connectionMessage = connectionState.value.message,
@@ -79,10 +81,14 @@ class ProactivePowerButtonSession(
     }
 
     private fun startConnection() {
+        recognizedPhraseState.value = null
         val allowed = { viewLifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED &&
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
         val connection = LiveConversation(context, null, "Пора вернуться к задаче.", allowed,
-            onTranscript = { transcriptState.value = it },
+            onTranscript = {
+                if (it.startsWith("Вы: ")) recognizedPhraseState.value = it.removePrefix("Вы: ").take(2048)
+                transcriptState.value = it
+            },
             onState = { state ->
                 connectionState.value = state
                 if (state.phase == LiveConnectionState.Phase.ERROR) {
@@ -157,6 +163,7 @@ class ProactivePowerButtonSession(
     }
 
     private fun closeConnection() {
+        recognizedPhraseState.value = null
         val connection = liveConnection
         liveConnection = null
         connection?.close()

@@ -173,6 +173,14 @@ Realtime audio is **not** Interactions — it uses `client.aio.live.connect(mode
 - `LiveConnectConfig` fields include: `response_modalities`, `system_instruction`, `tools`, `speech_config`,
   `thinking_config`, `input_audio_transcription`, `output_audio_transcription`, `realtime_input_config`,
   `session_resumption`, `context_window_compression`, `proactivity`.
+- P-21 (2026-11-11, installed 2.34.0): `types.Transcription.model_fields` confirms optional `text: str | None`
+  and `finished: bool | None`. A real synthetic speech create/cancel probe returned full punctuated recognition
+  before function calls while finished was absent. Do not assume that a missing flag means either a complete
+  or an incomplete name: bound the current utterance and validate explicit name boundaries. Live tool batches
+  snapshot recognition so newer fragments cannot alter already queued actions. The original bare named-timer
+  phrase and an explicit "с названием" phrase both routed without executing real tasks or playing audio.
+- P-21 side-effect-free Interactions usage probe: input 2617 without tools, 4794 full/repeat, cached 0,
+  output 3/4/3. Existing SDK calls and seven BLOCKING declarations are retained; cancel_timer adds title lookup.
 - **Tools format differs from Interactions:** use `types.Tool(function_declarations=[types.FunctionDeclaration(...)])`.
   B-10 converts the declarations using `parameters_json_schema=tool["parameters"]` (verified installed field).
 - Session methods: `send_realtime_input(audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000"), audio_stream_end=..., text=..., activity_start/end=...)`,

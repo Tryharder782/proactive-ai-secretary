@@ -21,6 +21,7 @@ from app.schemas.tools import ORCHESTRATOR_TOOL_DECLARATIONS
 from app.services.llm import connect_live
 from app.services.device_feedback import DeviceReceipt
 from app.services.tools import BackgroundJob, ToolContext, ToolOutcome, dispatch
+from app.services.timer_labels import CurrentRecognition
 
 logger = logging.getLogger("proactive_ai_backend")
 router = APIRouter()
@@ -85,7 +86,7 @@ class LiveToolQueue:
 
     def __init__(self, session: Any, websocket: WebSocket, ctx: ToolContext, jobs: list[asyncio.Task[None]]) -> None:
         self.session, self.websocket, self.ctx, self.jobs = session, websocket, ctx, jobs
-        self.queue: asyncio.Queue[tuple[list[types.FunctionCall], bool]] = asyncio.Queue()
+        self.queue: asyncio.Queue[tuple[list[types.FunctionCall], bool, str, bool]] = asyncio.Queue()
         self.completed: dict[str, ToolOutcome] = {}
         self.seen: set[str] = set()
         self.cancelled: set[str] = set()
@@ -136,13 +137,13 @@ class LiveToolQueue:
                 if not future.done():
                     future.cancel()
 
-    def enqueue(self, calls: list[types.FunctionCall]) -> None:
+    def enqueue(self, calls: list[types.FunctionCall], recognized_text: str = "", recognition_complete: bool = False) -> None:
         new_calls = any(not call.id or call.id not in self.seen | self.cancelled for call in calls)
         capped = new_calls and self.rounds >= self.ctx.state.settings.max_tool_rounds
         if new_calls and not capped:
             self.rounds += 1
         self.seen.update(call.id for call in calls if call.id)
-        self.queue.put_nowait((calls, capped))
+        self.queue.put_nowait((calls, capped, recognized_text, recognition_complete))
 
     async def cancel(self, ids: list[str]) -> None:
         self.cancelled.update(ids)
@@ -167,7 +168,9 @@ class LiveToolQueue:
 
     async def run(self) -> str:
         while True:
-            calls, capped = await self.queue.get()
+            calls, capped, recognized_text, recognition_complete = await self.queue.get()
+            self.ctx.recognized_text = recognized_text
+            self.ctx.recognition_complete = recognition_complete
             try:
                 outcomes = []
                 for call in calls:
@@ -274,6 +277,7 @@ async def live_voice_negotiation_ws(
                         raise ValueError("Unsupported Live control frame")
 
             async def gemini_to_client() -> str:
+                recognition = CurrentRecognition()
                 while True:
                     received = False
                     # SDK receive() stops at each completed model turn; keep listening for later turns.
@@ -281,6 +285,8 @@ async def live_voice_negotiation_ws(
                         received = True
                         content = response.server_content
                         if content is not None:
+                            if content.input_transcription is not None:
+                                recognition.append(content.input_transcription.text, content.input_transcription.finished)
                             if content.model_turn:
                                 for part in content.model_turn.parts or []:
                                     if part.inline_data and part.inline_data.data:
@@ -312,7 +318,9 @@ async def live_voice_negotiation_ws(
                             await executor.cancel(response.tool_call_cancellation.ids or [])
                         calls = response.tool_call.function_calls if response.tool_call else []
                         if calls:
-                            executor.enqueue(calls)
+                            executor.enqueue(calls, recognition.snapshot(), recognition.complete_phrase())
+                        if content is not None and content.turn_complete:
+                            recognition.complete_turn()
                         if response.go_away is not None:
                             await executor.queue.join()
                             return "server_closing"

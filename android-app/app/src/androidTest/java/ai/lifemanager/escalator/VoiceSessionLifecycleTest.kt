@@ -21,6 +21,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import ai.lifemanager.escalator.live.LiveCallbacks
+import ai.lifemanager.escalator.live.LiveEvent
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,6 +34,38 @@ import java.util.concurrent.atomic.AtomicInteger
 class VoiceSessionLifecycleTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+
+    @Test fun recognizedTimerNameRemainsVisibleAfterReplyAndClearsWhenSessionCloses() = runBlocking {
+        var session: ProactivePowerButtonSession? = null
+        val callbacks = AtomicReference<LiveCallbacks>()
+        try {
+            ActivityScenario.launch<QuickAssistOverlayActivity>(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)).use { scenario ->
+                scenario.onActivity { host ->
+                    session = ProactivePowerButtonSession(host) { received ->
+                        callbacks.set(received)
+                        object : VoiceSessionConnection { override fun start() {}; override fun close() {} }
+                    }
+                    session!!.onCreate()
+                    host.setContentView(session!!.onCreateContentView())
+                    session!!.onShow(null, 0)
+                }
+                waitUntil { callbacks.get() != null }
+                callbacks.get().onEvent(LiveEvent.Transcript("user", "Поставь таймер Тест на 30 секунд", finished = true))
+                callbacks.get().onEvent(LiveEvent.Transcript("assistant", "Таймер Тест сохранён", finished = true))
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Распознано: Поставь таймер Тест на 30 секунд") }
+                assertTrue(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Таймер Тест сохранён"))
+                instrumentation.waitForIdleSync()
+                instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
+                    java.io.File(context.cacheDir, "voice-label-preview.png").outputStream().use {
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    bitmap.recycle()
+                }
+                scenario.onActivity { session!!.onHide(); session!!.onShow(null, 0) }
+                waitUntil { !textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Распознано:") }
+            }
+        } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }
+    }
 
     @Test
     fun overlayRendersAndShowHideCyclesOwnLifecycleAndVoiceResources() {

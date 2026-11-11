@@ -74,7 +74,8 @@ class CreateTaskArgs(BaseModel):
 
 
 class CancelTimerArgs(BaseModel):
-    task_id: Optional[str] = Field(default=None, description="Timer UUID; omit only for a sole active timer.")
+    task_id: Optional[str] = Field(default=None, description="Exact timer UUID, or omit for title/sole timer lookup.")
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255, description="Spoken timer name; server checks exact match, never guesses.")
 
 
 class RescheduleTaskArgs(BaseModel):
@@ -176,7 +177,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "name": "cancel_timer",
-        "description": "Cancel an app timer; ambiguity requires clarification, phone silence requires device receipt.",
+        "description": "Check/cancel an app timer by spoken title or UUID. Missing/duplicate names require clarification; phone silence requires receipt.",
         "parameters": to_function_parameters(CancelTimerArgs),
     },
     {
