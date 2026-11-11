@@ -64,3 +64,25 @@ tests pass. Twenty-three selected API 37 instrumentation tests pass, including n
 pause/resume, silent AudioTrack playback-head progress, manual button states and existing timer,
 device-receipt, AppFunctions and voice lifecycle regressions. An emulator with silent output does
 not establish audible behavior on the physical phone. No physical p50/p95 is available yet.
+
+## Physical installation and first response — 2026-11-12
+
+The owner's API 36 phone now runs clean `ba8f51673534c9f873822781fb37fdf0d939d936`, matching
+the deployed API/SDK 2.34.0. Certificate and installed APK SHA-256 match the retained release
+manifest. `install -r` retained the original 2026-11-08 first-install timestamp and microphone
+permission. No uninstall/reset was performed.
+
+After the automatic ordinary 2+2 question, the owner reported that the wait was short and the
+result seemed normal. A numeric trace captured provider speech-start/EOS markers, recognition,
+PCM arrival/write, actual playback-head progress, model completion and drained audio, without
+a matching client error. Initial observations:
+
+| Diagnostic interval | Observations |
+|---|---|
+| App socket open to provider-ready receipt | 506ms and 517ms (two connections) |
+| Provider EOS-notice receipt to first playback-head progress | 539ms (one response) |
+| First PCM arrival to first playback-head progress | 243ms (same response) |
+
+Conditions/noise and acoustic speech-end timing were not measured. This small initial sample
+does not establish a physical end-to-end p50/p95, an owner-approved budget or beta readiness.
+Manual finish/resume, interruption and repeated quiet/noisy speech remain unverified on this APK.
