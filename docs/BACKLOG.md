@@ -1152,7 +1152,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
   has title="тест", completed/cancelled before due; the same local directive retained "Таймер завершён: тест",
   active record is absent and cleanup/server acknowledgement are complete. Named create/cancel is physically
   verified. The overlay was already closed when captured, so the actual phone recognition line was not read;
-  owner feedback about that line is pending. Do not invent its text from the successful command/result.
+  owner reports not having time to inspect that line. Its physical visual acceptance remains unverified;
+  do not invent its text from the successful command/result. Capture it in the next planned phone QA session.
 
 ### P-19 — Separate graceful-close delivery from forced-close test timing · done
 - **Depends on:** A-12
@@ -1195,6 +1196,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-11 | Owner / Codex | P-21 recognition feedback | Owner did not inspect the recognition line before closing the overlay. Keep phone recognition-display acceptance unverified; named creation/cancellation remains independently verified by the owner and matching server/local records. No immediate repeat test requested. |
 | 2026-11-11 | Owner / Codex | P-21 phone named sequence | Installed clean same-certificate 0f3224d APK over 258dc9a without resetting data; public server/auth checks confirm matching 0f3224d/SDK 2.34.0. Owner confirmed named 120s creation/cancellation. Verified exact server/local task ID: stored label тест, completed/cancelled before due, no local active entry, cleanup/serverPending=false. Phone screenshot shows MainActivity because the overlay was closed; asked for the recognition-line feedback instead of inferring raw ASR. Named effect acceptance passes; recognition feedback remains pending. |
 | 2026-11-11 | Codex | P-21 (cloud rollout) | Deployed the tested compatible API and then the final mixed-command guard as 0f3224d, preserving database/artifact volumes, credentials and rollback source/images/private DB dumps. Public health=200, authenticated status/diagnostics=200, unauthenticated=401; runtime confirms final full revision, SDK 2.34.0, title lookup and seven BLOCKING declarations; real provider setup accepted. Prepared clean same-certificate matching APK; phone remains disconnected/currently on 258dc9a. Physical named-label acceptance is still pending. |
 | 2026-11-11 | Codex | P-21 (mixed-command guard) | Final compound-command inspection reproduced an unquoted label spanning "Отмени таймер Тест. Поставь таймер Кофе…". Reject sentence/conjunction-boundary candidates rather than overriding the model with a combined name; quoted labels keep punctuation. Added regression coverage. Ruff/all 488 PostgreSQL tests pass; Android behavior is unchanged from the passing 100 JVM/21 selected API 37 tests. |
