@@ -31,6 +31,11 @@ def test_unnamed_requests_do_not_invent_a_label(text):
     assert creation_labels(text) == set()
 
 
+def test_multiple_commands_are_not_combined_into_a_timer_name():
+    assert creation_labels("Отмени таймер Тест. Поставь таймер Кофе на 60 секунд") == set()
+    assert creation_labels("Поставь таймер Чай на 30 секунд и таймер Кофе на минуту") == {"Чай", "Кофе"}
+
+
 @pytest.mark.parametrize("text,label", [
     ("Отмени таймер Тест.", "Тест"), ("Выключи таймер Тест пожалуйста", "Тест"),
     ("Останови таймер «Чай и кофе»", "Чай и кофе"),

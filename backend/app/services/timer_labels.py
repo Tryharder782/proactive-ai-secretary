@@ -27,7 +27,10 @@ def creation_labels(text: str, *, complete: bool = True) -> set[str]:
 
     def add(raw: str) -> None:
         label = clean_label(raw)
-        if label and len(label) <= 255 and (re.fullmatch(_QUOTED, raw.strip()) or not re.match(r"^(?:на|для|пожалуйста)\b", label, re.I)):
+        quoted = re.fullmatch(_QUOTED, raw.strip())
+        if not quoted and re.search(r"[.!?;,]|\bтаймер\b", raw, re.I):
+            return
+        if label and len(label) <= 255 and (quoted or not re.match(r"^(?:на|для|пожалуйста)\b", label, re.I)):
             labels.add(label)
 
     for match in _BEFORE_DURATION.finditer(text):
