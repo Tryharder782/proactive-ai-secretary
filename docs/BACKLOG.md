@@ -1146,6 +1146,13 @@ to the setup checklist. The supported invocation path must lead to an actual ass
   the title selector. Original volumes/secrets and private DB/source/image rollback copies are retained.
   Changes are compatible with the owner's existing 258dc9a APK. A clean same-certificate 0f3224d APK with
   the visible recognition line is built; it is not installed because the phone is disconnected.
+- **Phone progress (2026-11-11):** Updated the API 36 phone to the matching clean 0f3224d APK with install -r;
+  signing identity and original first-install timestamp/data are retained. Owner confirmed "Поставь таймер Тест
+  на две минуты" followed by "Отмени таймер Тест". Server record 9c3d2797-0044-4301-8119-b1cb7852a0b1
+  has title="тест", completed/cancelled before due; the same local directive retained "Таймер завершён: тест",
+  active record is absent and cleanup/server acknowledgement are complete. Named create/cancel is physically
+  verified. The overlay was already closed when captured, so the actual phone recognition line was not read;
+  owner feedback about that line is pending. Do not invent its text from the successful command/result.
 
 ### P-19 — Separate graceful-close delivery from forced-close test timing · done
 - **Depends on:** A-12
@@ -1188,6 +1195,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-11 | Owner / Codex | P-21 phone named sequence | Installed clean same-certificate 0f3224d APK over 258dc9a without resetting data; public server/auth checks confirm matching 0f3224d/SDK 2.34.0. Owner confirmed named 120s creation/cancellation. Verified exact server/local task ID: stored label тест, completed/cancelled before due, no local active entry, cleanup/serverPending=false. Phone screenshot shows MainActivity because the overlay was closed; asked for the recognition-line feedback instead of inferring raw ASR. Named effect acceptance passes; recognition feedback remains pending. |
 | 2026-11-11 | Codex | P-21 (cloud rollout) | Deployed the tested compatible API and then the final mixed-command guard as 0f3224d, preserving database/artifact volumes, credentials and rollback source/images/private DB dumps. Public health=200, authenticated status/diagnostics=200, unauthenticated=401; runtime confirms final full revision, SDK 2.34.0, title lookup and seven BLOCKING declarations; real provider setup accepted. Prepared clean same-certificate matching APK; phone remains disconnected/currently on 258dc9a. Physical named-label acceptance is still pending. |
 | 2026-11-11 | Codex | P-21 (mixed-command guard) | Final compound-command inspection reproduced an unquoted label spanning "Отмени таймер Тест. Поставь таймер Кофе…". Reject sentence/conjunction-boundary candidates rather than overriding the model with a combined name; quoted labels keep punctuation. Added regression coverage. Ruff/all 488 PostgreSQL tests pass; Android behavior is unchanged from the passing 100 JVM/21 selected API 37 tests. |
 | 2026-11-11 | Codex | P-21 (implementation) | Added bounded current-utterance grounding and per-tool-batch Live snapshots; explicit timer names survive generic model arguments without treating partial names as final. Existing cancel_timer now supports exact case/whitespace-insensitive owner-scoped title lookup; missing/duplicate names and UUID/name conflicts return clarification without mutation. Android retains the last recognition beside the answer and clears it on session close. Ruff/all 487 PostgreSQL-backed tests, 100 JVM tests, APK/test APK builds and lint pass. Twenty-one selected API 37 tests pass, including visible caption retention/clearing and timer regressions; reviewed the screenshot. Real synthetic Live speech (bare and explicit named creation, then cancellation) preserves тест and routes title lookup using fake tasks/receipts, without DB/device effects or playback. SDK finished was absent at calls, so conservative punctuation/duration boundaries and partial-name protection were tested. Actual input 2617 prompt-only/4794 full/repeat, cached 0; character-only guards updated explicitly. ADR-053 and SDK reference updated. Original phone utterance cause and physical named acceptance remain open. |
