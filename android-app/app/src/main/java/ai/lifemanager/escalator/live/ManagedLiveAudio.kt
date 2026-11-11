@@ -2,6 +2,8 @@ package ai.lifemanager.escalator.live
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -9,7 +11,10 @@ import java.util.concurrent.atomic.AtomicLong
 class ManagedLiveAudio(
     private val factory: PcmAudioFactory,
     private val recordingAllowed: () -> Boolean,
-    dispatcher: CoroutineDispatcher = Dispatchers.IO
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val maxQueuedAudioMs: Long = 4000,
+    private val maxPacketAgeMs: Long = 4000,
+    private val nanoTime: () -> Long = System::nanoTime
 ) : LiveAudioDevice {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -23,6 +28,17 @@ class ManagedLiveAudio(
     private val playbackEpoch = AtomicLong()
     private val failed = AtomicBoolean()
     private var failure: () -> Unit = {}
+    private var inputEnabled = true
+    private var captureReady = false
+    private var inputEpoch = 0L
+    private var inputResource: PcmResource<PcmAudioFactory.Input>? = null
+    private val inputTransitions = Mutex()
+    private var queuedBytes = 0L
+    private var busy = false
+    private var wrote = false
+    private var rendered = false
+    private var renderBaseline = 0L
+    @Volatile private var outputObserver: (AudioOutputEvent) -> Unit = {}
 
     override fun start(onInput: (ByteArray) -> Unit, onFailure: () -> Unit) {
         synchronized(lock) { if (ended || startRequested) return; startRequested = true; failure = onFailure }
@@ -31,18 +47,23 @@ class ManagedLiveAudio(
             val output = resource(factory.output())
             if (!active() || !output.start()) return
             val input = resource(factory.input())
+            synchronized(lock) { inputResource = input }
             if (!active()) return
             check(recordingAllowed()) { "Microphone permission or visibility unavailable" }
             if (!input.start()) return
+            updateRecording()
             scope.launch {
                 try {
                     val buffer = ByteArray(3200) // 100ms of signed 16-bit 16kHz mono PCM; never a WAV header.
                     while (isActive && active()) {
                         if (!recordingAllowed()) { fail(); break }
+                        val epoch = synchronized(lock) { if (inputEnabled && captureReady) inputEpoch else null }
+                        if (epoch == null) { delay(10); continue }
                         val read = input.use { it.read(buffer) } ?: break
+                        if (synchronized(lock) { ended || epoch != inputEpoch || !captureReady }) continue
                         check(read in 0..buffer.size && read % 2 == 0) { "Audio input unavailable" }
                         if (read == 0) delay(10)
-                        else synchronized(lock) { if (!ended && recordingAllowed()) onInput(buffer.copyOf(read)) }
+                        else synchronized(lock) { if (!ended && inputEnabled && epoch == inputEpoch && recordingAllowed()) onInput(buffer.copyOf(read)) }
                     }
                 } catch (error: CancellationException) { throw error }
                 catch (_: Exception) { fail() }
@@ -55,10 +76,43 @@ class ManagedLiveAudio(
                         if (flushed != packet.epoch) { output.use { it.interrupt() }; flushed = packet.epoch }
                         var offset = 0
                         while (isActive && active() && offset < packet.bytes.size && packet.epoch == playbackEpoch.get()) {
+                            check((nanoTime() - packet.createdNs) / 1_000_000 <= maxPacketAgeMs) { "Stale playback audio" }
+                            val baseline = if (synchronized(lock) { !wrote }) output.use { it.progress()?.renderedFrames } else null
                             val written = output.use { it.write(packet.bytes, offset, packet.bytes.size - offset) } ?: break
                             check(written in 0..(packet.bytes.size - offset) && written % 2 == 0) { "Audio output unavailable" }
-                            if (written == 0) delay(5) else offset += written
+                            if (written == 0) delay(5) else {
+                                offset += written
+                                val first = synchronized(lock) {
+                                    if (packet.epoch != playbackEpoch.get()) false else {
+                                        queuedBytes = (queuedBytes - written).coerceAtLeast(0)
+                                        if (wrote) false else { wrote = true; renderBaseline = baseline ?: 0; true }
+                                    }
+                                }
+                                if (first) emitOutput(AudioOutputEvent.Kind.FIRST_WRITE, "write_accepted")
+                            }
                         }
+                    }
+                } catch (error: CancellationException) { throw error }
+                catch (_: Exception) { fail() }
+            }
+            scope.launch {
+                try {
+                    while (isActive && active()) {
+                        delay(20)
+                        val epoch = playbackEpoch.get()
+                        if (!synchronized(lock) { busy && wrote }) continue
+                        val progress = output.use { it.progress() }
+                        val notifications = synchronized(lock) {
+                            if (ended || epoch != playbackEpoch.get() || !busy || !wrote) emptyList() else buildList {
+                                if (progress != null && !rendered && progress.renderedFrames > renderBaseline) {
+                                    rendered = true; add(AudioOutputEvent.Kind.FIRST_RENDER to "playback_head")
+                                }
+                                if (queuedBytes == 0L && (progress == null || progress.pendingFrames == 0L)) {
+                                    busy = false; add(AudioOutputEvent.Kind.DRAINED to if (progress == null) "write_accepted" else "playback_head")
+                                }
+                            }
+                        }
+                        notifications.forEach { (kind, source) -> emitOutput(kind, source) }
                     }
                 } catch (error: CancellationException) { throw error }
                 catch (_: Exception) { fail() }
@@ -83,7 +137,13 @@ class ManagedLiveAudio(
         require(pcm.size % 2 == 0)
         synchronized(lock) {
             if (ended) return
-            check(packets.trySend(Packet(playbackEpoch.get(), pcm.copyOf())).isSuccess) { "Audio playback queue full" }
+            check(queuedBytes + pcm.size <= maxQueuedAudioMs * 48) { "Audio playback duration limit exceeded" }
+            if (!busy && pcm.isNotEmpty()) { busy = true; wrote = false; rendered = false }
+            queuedBytes += pcm.size
+            if (packets.trySend(Packet(playbackEpoch.get(), pcm.copyOf(), nanoTime())).isFailure) {
+                queuedBytes -= pcm.size
+                error("Audio playback queue full")
+            }
         }
     }
 
@@ -92,8 +152,36 @@ class ManagedLiveAudio(
             if (ended) return
             val epoch = playbackEpoch.incrementAndGet()
             while (packets.tryReceive().isSuccess) Unit
-            packets.trySend(Packet(epoch, byteArrayOf()))
+            queuedBytes = 0; busy = false; wrote = false; rendered = false
+            packets.trySend(Packet(epoch, byteArrayOf(), nanoTime()))
         }
+    }
+
+    override fun setInputEnabled(enabled: Boolean) {
+        synchronized(lock) {
+            if (ended || inputEnabled == enabled) return
+            inputEnabled = enabled; captureReady = false; inputEpoch++
+        }
+        updateRecording()
+    }
+
+    private fun updateRecording() {
+        scope.launch {
+            try {
+                inputTransitions.withLock {
+                    val state = synchronized(lock) { Triple(inputResource, inputEnabled && !ended, inputEpoch) }
+                    val changed = state.first?.use { it.setRecordingEnabled(state.second); true } == true
+                    synchronized(lock) { if (!ended && state.third == inputEpoch) captureReady = changed && state.second }
+                }
+            } catch (error: CancellationException) { throw error }
+            catch (_: Exception) { fail() }
+        }
+    }
+
+    override fun setOutputObserver(observer: (AudioOutputEvent) -> Unit) { outputObserver = observer }
+    override fun isPlaybackIdle(): Boolean = synchronized(lock) { !busy }
+    private fun emitOutput(kind: AudioOutputEvent.Kind, source: String) {
+        if (active()) runCatching { outputObserver(AudioOutputEvent(kind, nanoTime(), source)) }
     }
 
     override fun close() {
@@ -118,5 +206,5 @@ class ManagedLiveAudio(
     }
 
     override suspend fun awaitClosed() { closed.await() }
-    private data class Packet(val epoch: Long, val bytes: ByteArray)
+    private data class Packet(val epoch: Long, val bytes: ByteArray, val createdNs: Long)
 }

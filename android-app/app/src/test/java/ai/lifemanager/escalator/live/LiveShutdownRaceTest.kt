@@ -11,8 +11,130 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class LiveShutdownRaceTest {
+    @Test
+    fun incomingAudioWaitingBehindCallbackExpiresWithoutPlayback() = runBlocking {
+        val fixture = Fixture()
+        val clock = AtomicLong()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val live = fixture.client(nanoTime = clock::get, onEvent = { entered.complete(Unit); release.await() })
+        live.start(); fixture.ready(1); val socket = fixture.sockets.single(); socket.open()
+        withTimeout(2000) { live.isConnected.first { it } }
+        socket.text(transcript); withTimeout(2000) { entered.await() }
+        socket.listener.onMessage(socket, byteArrayOf(1, 0).toByteString())
+        clock.set(2_001_000_000)
+        release.complete(Unit)
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertEquals(0, fixture.audio.single().played.get())
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun incomingAudioIsLimitedByDurationEvenWithFewLargeFrames() = runBlocking {
+        val fixture = Fixture()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val live = fixture.client(onEvent = { entered.complete(Unit); release.await() })
+        live.start(); fixture.ready(1); val socket = fixture.sockets.single(); socket.open()
+        withTimeout(2000) { live.isConnected.first { it } }
+        socket.text(transcript); withTimeout(2000) { entered.await() }
+        socket.listener.onMessage(socket, ByteArray(192002).toByteString())
+        release.complete(Unit)
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertEquals(0, fixture.audio.single().played.get())
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun providerReadinessOwnsMicrophoneAndTimesOutWithoutAcquiringIt() = runBlocking {
+        val fixture = Fixture()
+        val live = fixture.client(readyTimeoutMs = 100)
+        live.start(); fixture.ready(1); fixture.sockets.single().open(ready = false)
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertTrue(fixture.audio.isEmpty())
+        assertFalse(live.isConnected.value)
+        assertEquals(1, fixture.sockets.size)
+        fixture.sockets.single().text(readyFrame)
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+        assertTrue(fixture.audio.isEmpty())
+    }
+
+    @Test
+    fun manualEndFencesPcmUntilExplicitResumeAndReadinessIsIdempotent() = runBlocking {
+        val fixture = Fixture()
+        val live = fixture.client()
+        live.start(); fixture.ready(1); val socket = fixture.sockets.single()
+        socket.open(ready = false)
+        withTimeout(2000) { while (socket.texts.isEmpty()) delay(5) }
+        assertTrue(fixture.audio.isEmpty()); assertFalse(live.isConnected.value)
+        socket.text(readyFrame); socket.text(readyFrame)
+        withTimeout(2000) { live.isConnected.first { it } }
+        val audio = fixture.audio.single()
+        audio.input!!(byteArrayOf(1, 0))
+        live.finishUserTurn(); live.finishUserTurn()
+        audio.input!!(byteArrayOf(2, 0)) // A native read already in flight cannot cross EOS.
+        withTimeout(2000) { live.state.first { it.inputPaused } }
+        assertEquals(listOf(false), audio.inputModes.toList())
+        assertEquals(1, socket.binary.size)
+        assertEquals(1, socket.texts.count { it.contains("audio_stream_end") })
+        live.resumeUserTurn(); live.resumeUserTurn()
+        audio.input!!(byteArrayOf(3, 0))
+        withTimeout(2000) { live.state.first { !it.inputPaused } }
+        assertEquals(listOf(false, true), audio.inputModes.toList())
+        assertEquals(2, socket.binary.size)
+        assertEquals(1, fixture.timings.count { it.event == "provider_ready" })
+        assertEquals(1, fixture.timings.count { it.event == "manual_input_end" })
+        assertEquals(2, fixture.timings.single { it.event == "input_resume_requested" }.turn)
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun blockedSocketCannotAccumulateMoreThanOneSecondOfMicrophonePcm() = runBlocking {
+        val fixture = Fixture()
+        val live = fixture.client()
+        live.start(); fixture.ready(1); val socket = fixture.sockets.single(); socket.open()
+        withTimeout(2000) { live.isConnected.first { it } }
+        socket.queued = 31000
+        fixture.audio.single().input!!(ByteArray(3200))
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertTrue(socket.binary.isEmpty())
+        assertTrue(live.state.value.message.contains("не успевает"))
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun interruptionBypassesSuspendedTranscriptAndDiscardsOlderQueuedPcm() = runBlocking {
+        val fixture = Fixture()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val live = fixture.client(onEvent = { entered.complete(Unit); release.await() })
+        live.start(); fixture.ready(1); val socket = fixture.sockets.single(); socket.open()
+        withTimeout(2000) { live.isConnected.first { it } }
+        socket.text(transcript); withTimeout(2000) { entered.await() }
+        socket.listener.onMessage(socket, byteArrayOf(1, 0).toByteString())
+        socket.text("""{"type":"transcript","source":"assistant","text":"","interrupted":true}""")
+        assertEquals(1, fixture.audio.single().interrupted.get())
+        release.complete(Unit)
+        socket.text("""{"type":"turn_state","state":"complete","source":"provider"}""")
+        withTimeout(2000) { while (fixture.timings.none { it.event == "model_turn_complete" }) delay(5) }
+        assertEquals(0, fixture.audio.single().played.get())
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun receivingToolsBeforeReadinessCannotRunAnAction() = runBlocking {
+        val fixture = Fixture()
+        val live = fixture.client()
+        live.start(); fixture.ready(1); fixture.sockets.single().open(ready = false)
+        fixture.sockets.single().text("""{"type":"tool_result","call_id":"fake","name":"create_task","ok":true,"result":{}}""")
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertTrue(fixture.received.isEmpty()); assertTrue(fixture.audio.isEmpty())
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
     @Test
     fun closeBeforeStartIsTerminalWithoutCreatingAnyResources() = runBlocking {
         val fixture = Fixture()
@@ -197,13 +319,15 @@ class LiveShutdownRaceTest {
         val audio = CopyOnWriteArrayList<Audio>()
         val received = CopyOnWriteArrayList<LiveEvent>()
         val states = CopyOnWriteArrayList<LiveConnectionState>()
+        val timings = CopyOnWriteArrayList<LiveTimingEvent>()
         var socketReturn: CountDownLatch? = null
         fun client(audioFactory: () -> LiveAudioDevice = { Audio().also(audio::add) },
-            retries: List<Long> = listOf(1), onEvent: suspend (LiveEvent) -> Unit = { received.add(it); Unit }) =
-            GeminiLiveAudioClient("http://localhost", "fake-token", LiveCallbacks(onEvent, { states.add(it) }), audioFactory,
+            retries: List<Long> = listOf(1), readyTimeoutMs: Long = 15000, nanoTime: () -> Long = System::nanoTime,
+            onEvent: suspend (LiveEvent) -> Unit = { received.add(it); Unit }) =
+            GeminiLiveAudioClient("http://localhost", "fake-token", LiveCallbacks(onEvent, { states.add(it) }, { timings.add(it); Unit }), audioFactory,
                 WebSocket.Factory { request, listener -> Socket(request, listener).also {
                     sockets.add(it); check(socketReturn?.await(3, TimeUnit.SECONDS) != false)
-                } }, retries, closeTimeoutMs = 30)
+                } }, retries, closeTimeoutMs = 30, readyTimeoutMs = readyTimeoutMs, nanoTime = nanoTime)
         suspend fun ready(count: Int) = withTimeout(2000) { while (sockets.size < count) delay(5) }
     }
 
@@ -211,6 +335,8 @@ class LiveShutdownRaceTest {
         val started = AtomicInteger()
         val closed = AtomicInteger()
         val played = AtomicInteger()
+        val interrupted = AtomicInteger()
+        val inputModes = CopyOnWriteArrayList<Boolean>()
         val entered = CountDownLatch(1)
         private val release = CountDownLatch(1)
         @Volatile var input: ((ByteArray) -> Unit)? = null
@@ -222,7 +348,8 @@ class LiveShutdownRaceTest {
             played.incrementAndGet()
             if (blockPlay) { entered.countDown(); check(release.await(3, TimeUnit.SECONDS)) }
         }
-        override fun interruptPlayback() {}
+        override fun interruptPlayback() { interrupted.incrementAndGet() }
+        override fun setInputEnabled(enabled: Boolean) { inputModes.add(enabled) }
         override fun close() { closed.incrementAndGet(); release.countDown() }
     }
 
@@ -231,15 +358,22 @@ class LiveShutdownRaceTest {
         val binary = CopyOnWriteArrayList<ByteString>()
         val texts = CopyOnWriteArrayList<String>()
         var acceptControl = true
+        var queued = 0L
         override fun request() = req
-        override fun queueSize() = 0L
+        override fun queueSize() = queued
         override fun send(text: String): Boolean { texts.add(text); return acceptControl }
         override fun send(bytes: ByteString): Boolean { binary.add(bytes); return true }
         override fun close(code: Int, reason: String?) = true
         override fun cancel() { cancelled.incrementAndGet() }
-        fun open() { listener.onOpen(this, Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(101).message("Upgrade").build()) }
+        fun open(ready: Boolean = true) {
+            listener.onOpen(this, Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(101).message("Upgrade").build())
+            if (ready) text("""{"type":"session_ready","protocol":1,"setup_ms":10}""")
+        }
         fun text(text: String) { listener.onMessage(this, text) }
     }
 
-    companion object { private const val transcript = """{"type":"transcript","source":"assistant","text":"Поздний ответ"}""" }
+    companion object {
+        private const val transcript = """{"type":"transcript","source":"assistant","text":"Поздний ответ"}"""
+        private const val readyFrame = """{"type":"session_ready","protocol":1,"setup_ms":10}"""
+    }
 }

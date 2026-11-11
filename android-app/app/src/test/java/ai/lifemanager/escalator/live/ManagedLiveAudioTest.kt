@@ -8,8 +8,86 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class ManagedLiveAudioTest {
+    @Test
+    fun pauseStopsNativeCaptureAndFencesAnAlreadyRunningReadUntilResume() = runBlocking {
+        val factory = Factory()
+        factory.input.ioGate = CountDownLatch(1)
+        val captured = AtomicInteger()
+        val audio = ManagedLiveAudio(factory, { true })
+        audio.start({ captured.incrementAndGet() }, {})
+        assertTrue(factory.input.ioEntered.await(2, TimeUnit.SECONDS))
+        audio.setInputEnabled(false)
+        withTimeout(2000) { while (!factory.input.modes.contains(false)) delay(5) }
+        factory.input.ioGate!!.countDown()
+        delay(40)
+        assertEquals(0, captured.get())
+        audio.setInputEnabled(true)
+        withTimeout(2000) { while (captured.get() == 0) delay(5) }
+        assertTrue(factory.input.modes.last())
+        audio.close(); withTimeout(2000) { audio.awaitClosed() }
+        val modeCount = factory.input.modes.size
+        audio.setInputEnabled(true)
+        assertEquals(modeCount, factory.input.modes.size)
+        assertEquals(0, factory.input.releasedDuringIo.get())
+    }
+
+    @Test
+    fun playbackDurationBudgetIncludesPacketCurrentlyBeingWritten() = runBlocking {
+        val factory = Factory()
+        factory.out.ioGate = CountDownLatch(1)
+        val audio = ManagedLiveAudio(factory, { true }, maxQueuedAudioMs = 100)
+        audio.start({}, {})
+        audio.play(ByteArray(4800)) // Exactly 100ms, despite being just one queued packet.
+        assertTrue(factory.out.ioEntered.await(2, TimeUnit.SECONDS))
+        try { audio.play(byteArrayOf(1, 0)); fail("Expected duration limit") } catch (_: IllegalStateException) { }
+        audio.close(); withTimeout(2000) { audio.awaitClosed() }
+        assertEquals(1, factory.out.writes.get())
+    }
+
+    @Test
+    fun delayedPlaybackFailsInsteadOfReadingOutStaleQueuedSpeech() = runBlocking {
+        val factory = Factory()
+        factory.out.ioGate = CountDownLatch(1)
+        val clock = AtomicLong()
+        val failures = AtomicInteger()
+        val audio = ManagedLiveAudio(factory, { true }, maxPacketAgeMs = 100, nanoTime = clock::get)
+        audio.start({}, { failures.incrementAndGet() })
+        audio.play(byteArrayOf(1, 0))
+        assertTrue(factory.out.ioEntered.await(2, TimeUnit.SECONDS))
+        audio.play(byteArrayOf(2, 0))
+        clock.set(101_000_000)
+        factory.out.ioGate!!.countDown()
+        withTimeout(2000) { audio.awaitClosed() }
+        assertEquals(1, failures.get())
+        assertArrayEquals(byteArrayOf(1, 0), factory.out.written.toByteArray())
+    }
+
+    @Test
+    fun writtenBytesAreNotReportedAsRenderedAndDrainWaitsForPlaybackHead() = runBlocking {
+        val factory = Factory()
+        factory.out.head = AtomicLong()
+        val observed = CopyOnWriteArrayList<AudioOutputEvent>()
+        val audio = ManagedLiveAudio(factory, { true })
+        audio.setOutputObserver(observed::add)
+        audio.start({}, {})
+        audio.play(byteArrayOf(1, 0, 2, 0))
+        withTimeout(2000) { while (observed.none { it.kind == AudioOutputEvent.Kind.FIRST_WRITE }) delay(5) }
+        delay(50)
+        assertTrue(observed.none { it.kind == AudioOutputEvent.Kind.FIRST_RENDER || it.kind == AudioOutputEvent.Kind.DRAINED })
+        assertFalse(audio.isPlaybackIdle())
+        factory.out.head!!.set(1)
+        withTimeout(2000) { while (observed.none { it.kind == AudioOutputEvent.Kind.FIRST_RENDER }) delay(5) }
+        assertFalse(audio.isPlaybackIdle())
+        factory.out.head!!.set(2)
+        withTimeout(2000) { while (observed.none { it.kind == AudioOutputEvent.Kind.DRAINED }) delay(5) }
+        assertTrue(audio.isPlaybackIdle())
+        assertEquals("playback_head", observed.single { it.kind == AudioOutputEvent.Kind.FIRST_RENDER }.source)
+        audio.close(); withTimeout(2000) { audio.awaitClosed() }
+    }
+
     @Test
     fun closeBeforeStartNeverAcquiresAnything() = runBlocking {
         val factory = Factory()
@@ -210,6 +288,8 @@ class ManagedLiveAudioTest {
         }
     }
     private class Input : Endpoint(), PcmAudioFactory.Input {
+        val modes = CopyOnWriteArrayList<Boolean>()
+        override fun setRecordingEnabled(enabled: Boolean) { modes.add(enabled) }
         override fun read(buffer: ByteArray) = io { if (ioGate == null) 0 else { buffer[0] = 1; buffer[1] = 0; 2 } }
     }
     private class Output : Endpoint(), PcmAudioFactory.Output {
@@ -217,6 +297,8 @@ class ManagedLiveAudioTest {
         val interrupted = AtomicInteger()
         val written = CopyOnWriteArrayList<Byte>()
         var partial = false
+        var head: AtomicLong? = null
+        override fun progress(): PlaybackProgress? = head?.let { PlaybackProgress(it.get(), (written.size / 2L - it.get()).coerceAtLeast(0)) }
         override fun write(buffer: ByteArray, offset: Int, count: Int) = io {
             val call = writes.incrementAndGet()
             val size = if (partial && call == 1) 0 else if (partial) minOf(2, count) else count

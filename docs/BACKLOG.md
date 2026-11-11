@@ -1012,10 +1012,19 @@ alarm_directive; the native Clock launch swallows errors while the UI claims Clo
 A 400ms VAD setting is not an end-to-end measurement. finishUserTurn leaves PCM capture running; channel sizes
 were increased to 512 without time-based playback limits or latency evidence. App-server CONNECTED precedes
 provider setup readiness. Current error telemetry cannot identify the owner's recognition/end-of-speech delay.
+- [x] Implementation: microphone starts only after versioned provider-ready acknowledgement; readiness timeout and late-frame fencing
+- [x] Implementation: manual EOS fences PCM and pauses native recording; explicit resume restores capture without reconnecting
+- [x] Implementation: bound outgoing PCM to 1s of socket backlog, incoming PCM to 4s/2s age and playback to 4s/4s age; interruption discards queued old epochs
+- [x] Implementation: numeric monotonic diagnostics distinguish receipt/write/playback-head progress; offline per-release p50/p95 report preserves missing samples
+- [x] Automated: 111 JVM tests, 23 selected API 37 tests (including native silence playback and manual button states); APK builds/lint and 493 PostgreSQL tests pass
 - [ ] Measure provider readiness, speech end, model response, tool result and audible playback on the physical phone
 - [ ] Implement coherent automatic/manual turn boundaries and visible listening/thinking/speaking/error states
 - [ ] Bound queued audio by age/duration and verify interruption, quiet/noisy speech and repeated conversations
 - [ ] Record measured p50/p95 and an owner-accepted responsiveness budget; settings-only tests cannot close this ticket
+
+Phone acceptance is still required; do not infer acoustic EOS, Russian recognition quality or heard sound from
+provider VAD settings, transcription receipt, AudioTrack writes or emulator silence. ADR-054 and
+`docs/audits/P-11-voice-measurement.md` define the remaining measurement and compatible rollout.
 
 ### P-12 — Ordinary assistant questions through Flash · todo
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
@@ -1193,6 +1202,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-11 | Codex | P-11 implementation | Added additive provider readiness/turn markers, readiness-gated microphone allocation, native manual pause/resume and visible resume control; bounded PCM queues by duration/age and fenced interruption epochs before queued playback. Numeric monotonic telemetry distinguishes received/written/rendered/drained audio and tool/receipt markers without transcript storage. Added offline per-release nearest-rank p50/p95 reporting with missing/interrupted/insufficient-sample limitations. Ruff/493 PostgreSQL tests, 111 JVM tests, APK/test APK builds and lint pass; 23 selected API 37 tests pass, including native silence playback-head progress and manual UI states. SDK reference corrects an old settings-as-measurement claim; ADR-054 documents protocol and measurement limits. Physical phone is disconnected; real quiet/noisy speech, heard playback and owner budget remain open, so P-11 stays todo. |
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|

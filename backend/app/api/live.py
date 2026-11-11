@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from time import monotonic
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -225,6 +226,7 @@ async def live_voice_negotiation_ws(
 ) -> None:
     """Stream PCM 16kHz up / 24kHz down and execute commands before confirming them to Android."""
     await websocket.accept()
+    setup_started = monotonic()
     jobs: list[asyncio.Task[None]] = []
     reason, close_code = "server_closed", 1000
     try:
@@ -239,10 +241,16 @@ async def live_voice_negotiation_ws(
             trigger_source="power_button",
         )
         async with connect_live(state.genai_client, model=state.settings.model_voice_live, config=config) as session:
+            if session.setup_complete is None:
+                raise RuntimeError("Provider setup was not confirmed")
             # Dynamic state is user input, never part of the cached system instruction.
             await session.send_client_content(
                 turns=types.Content(role="user", parts=[types.Part.from_text(text=dynamic_input)]), turn_complete=False
             )
+            await websocket.send_json({
+                "type": "session_ready", "protocol": 1,
+                "setup_ms": round((monotonic() - setup_started) * 1000),
+            })
 
             executor = LiveToolQueue(session, websocket, ctx, jobs)
 
@@ -266,6 +274,7 @@ async def live_voice_negotiation_ws(
                         raise ValueError("Invalid Live control frame")
                     if control.get("type") == "audio_stream_end":
                         await session.send_realtime_input(audio_stream_end=True)
+                        await websocket.send_json({"type": "turn_state", "state": "input_ended", "source": "manual"})
                     elif control.get("type") == "device_result":
                         executor.receive_receipt(control)
                     elif control.get("type") == "client_capabilities":
@@ -283,6 +292,16 @@ async def live_voice_negotiation_ws(
                     # SDK receive() stops at each completed model turn; keep listening for later turns.
                     async for response in session.receive():
                         received = True
+                        activity = response.voice_activity
+                        if activity and activity.voice_activity_type in {
+                            types.VoiceActivityType.ACTIVITY_START, types.VoiceActivityType.ACTIVITY_END,
+                        }:
+                            await websocket.send_json({
+                                "type": "turn_state",
+                                "state": "speech_start" if activity.voice_activity_type == types.VoiceActivityType.ACTIVITY_START
+                                else "input_ended",
+                                "source": "provider",
+                            })
                         content = response.server_content
                         if content is not None:
                             if content.input_transcription is not None:
@@ -314,6 +333,7 @@ async def live_voice_negotiation_ws(
                                 )
                             if content.turn_complete:
                                 executor.rounds = 0
+                                await websocket.send_json({"type": "turn_state", "state": "complete", "source": "provider"})
                         if response.tool_call_cancellation is not None:
                             await executor.cancel(response.tool_call_cancellation.ids or [])
                         calls = response.tool_call.function_calls if response.tool_call else []

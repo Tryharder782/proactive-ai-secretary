@@ -59,7 +59,7 @@ class LiveSocketClientTest {
         server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { socket[0] = webSocket }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) { inbound.add(bytes) }
-            override fun onMessage(webSocket: WebSocket, text: String) { controls.add(text); if (text.contains("session_end")) stopped.countDown() }
+            override fun onMessage(webSocket: WebSocket, text: String) { super.onMessage(webSocket, text); controls.add(text); if (text.contains("session_end")) stopped.countDown() }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
         }))
         // This case checks graceful frame delivery; stalled-peer deadlines have dedicated race tests.
@@ -73,6 +73,7 @@ class LiveSocketClientTest {
         await { inbound.isNotEmpty() }
         assertEquals(pcm.toByteString(), inbound.single())
         socket[0]!!.send(pcm.toByteString())
+        await { devices.single().played.isNotEmpty() }
         socket[0]!!.send("""{"type":"transcript","source":"assistant","text":"Ответ","finished":true}""")
         socket[0]!!.send("""{"type":"transcript","source":"assistant","text":"","interrupted":true}""")
         await { devices.single().interruptions == 1 && received.size == 2 }
@@ -119,6 +120,7 @@ class LiveSocketClientTest {
         repeat(3) {
             server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    super.onMessage(webSocket, text)
                     if (text.contains("client_capabilities")) webSocket.close(1011, "Temporary")
                 }
             }))
@@ -141,17 +143,17 @@ class LiveSocketClientTest {
         withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
         assertEquals("Лимит команд исчерпан.", live.state.value.message)
         assertEquals(1, server.requestCount)
-        await { devices.single().closed == 1 }
+        assertTrue(devices.isEmpty())
     }
 
     @Test
-    fun malformedFrameIsControlledErrorAndReleasesAudio() = runBlocking {
+    fun malformedFrameBeforeReadinessIsControlledErrorWithoutAudio() = runBlocking {
         server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send("{") }
         }))
         val live = start()
         withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
-        await { devices.single().closed == 1 }
+        assertTrue(devices.isEmpty())
         assertTrue(live.state.value.message.contains("Некорректный"))
         assertEquals(1, server.requestCount)
     }
@@ -164,10 +166,13 @@ class LiveSocketClientTest {
         val live = start()
         withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ENDED } }
         assertEquals(1, server.requestCount)
-        await { devices.single().closed == 1 }
+        assertTrue(devices.isEmpty())
     }
 
     private open class ReplyingListener : WebSocketListener() {
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (text.contains("client_capabilities")) webSocket.send("""{"type":"session_ready","protocol":1,"setup_ms":10}""")
+        }
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
     }
 

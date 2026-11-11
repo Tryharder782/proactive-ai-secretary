@@ -11,10 +11,22 @@ class AndroidPcmAudioFactory : PcmAudioFactory {
                 AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(6400))
         if (record.state != AudioRecord.STATE_INITIALIZED) { record.release(); error("Audio input unavailable") }
         return object : PcmAudioFactory.Input {
-            override fun start() = record.startRecording()
+            private val guard = Any()
+            private var stopped = false
+            private var recording = false
+            override fun start() = synchronized(guard) { check(!stopped); record.startRecording(); recording = true }
             override fun read(buffer: ByteArray) = record.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
-            override fun stop() = record.stop()
-            override fun release() = record.release()
+            override fun setRecordingEnabled(enabled: Boolean) = synchronized(guard) {
+                if (!stopped && recording != enabled) {
+                    if (enabled) record.startRecording() else record.stop()
+                    recording = enabled
+                }
+            }
+            override fun stop() = synchronized(guard) {
+                stopped = true
+                if (recording) { record.stop(); recording = false }
+            }
+            override fun release() = synchronized(guard) { stopped = true; record.release() }
         }
     }
 
@@ -27,9 +39,24 @@ class AndroidPcmAudioFactory : PcmAudioFactory {
             .setTransferMode(AudioTrack.MODE_STREAM).build()
         if (track.state != AudioTrack.STATE_INITIALIZED) { track.release(); error("Audio output unavailable") }
         return object : PcmAudioFactory.Output {
+            private val guard = Any()
+            private var written = 0L
+            private var lastHead = 0L
+            private var wrap = 0L
             override fun start() = track.play()
-            override fun write(buffer: ByteArray, offset: Int, count: Int) = track.write(buffer, offset, count, AudioTrack.WRITE_NON_BLOCKING)
-            override fun interrupt() { track.pause(); track.flush(); track.play() }
+            override fun write(buffer: ByteArray, offset: Int, count: Int): Int = synchronized(guard) {
+                track.write(buffer, offset, count, AudioTrack.WRITE_NON_BLOCKING).also { if (it > 0) written += it / 2 }
+            }
+            override fun progress(): PlaybackProgress = synchronized(guard) {
+                val head = track.playbackHeadPosition.toLong() and 0xffffffffL
+                if (head < lastHead && lastHead > 0xf0000000L) wrap += 0x100000000L
+                lastHead = head
+                val rendered = head + wrap
+                PlaybackProgress(rendered, (written - rendered).coerceAtLeast(0))
+            }
+            override fun interrupt() = synchronized(guard) {
+                track.pause(); track.flush(); written = 0; lastHead = 0; wrap = 0; track.play()
+            }
             override fun stop() = track.stop()
             override fun release() = track.release()
         }

@@ -233,9 +233,18 @@ Server execution/acknowledgments, replay suppression, errors and task cleanup ar
 sessions; Android playback and the complete device/backend path remain unverified until Android tickets.
 
 ✅ P-08 rechecked `LiveConnectConfig` on `gemini-3.8-live` (`google-genai==2.34.0`) on 2026-11-08:
-- `thinking_config=types.ThinkingConfig(include_thoughts=False)` and `realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH, end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH, prefix_padding_ms=80, silence_duration_ms=400))` are accepted by `gemini-3.8-live` and cut server-side end-of-speech latency to ~0.3–0.4s.
+- `thinking_config=types.ThinkingConfig(include_thoughts=False)` and `realtime_input_config=types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH, end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH, prefix_padding_ms=80, silence_duration_ms=400))` are accepted by `gemini-3.8-live`. The configured 400ms silence threshold is not a measured phone end-to-end latency (P-11 corrects the former 0.3–0.4s claim).
 - Setting `thinking_budget` or `thinking_level` on `types.ThinkingConfig` for `gemini-3.8-live` is rejected by the server with `APIError 1007`.
 - `content.model_turn.parts` may include parts with `part.thought == True`; filter `not getattr(part, "thought", False)` before forwarding `part.text` as user-facing assistant transcript.
+
+P-11 introspection (2026-11-11, installed 2.34.0): `LiveServerMessage.voice_activity` is optional
+`VoiceActivity(voice_activity_type=ACTIVITY_START/ACTIVITY_END, audio_offset=...)`. Forward these markers
+only when the provider emits them. `voice_activity_detection_signal.vad_signal_type` separately supports
+SOS/EOS and is documented as allowlisted; it is not a guaranteed end-of-speech callback. Neither
+transcription arrival nor `finished` proves acoustic speech end. `audio_stream_end=True` explicitly ends
+input; the client must stop sending microphone PCM until resuming. See
+[Live capabilities](https://aistudio.google.com/docs/live-api/capabilities): native audio chooses its language
+automatically, so adding `SpeechConfig.language_code` is not a supported recognition-language fix.
 
 P-10a real SDK routing check (2026-11-10, 2.34.0): the application Live config accepted
 create_task's added kind enum, nullable integer timer_seconds and optional scheduled_at_iso.

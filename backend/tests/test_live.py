@@ -63,6 +63,7 @@ class FakePhone:
 
 class FakeLiveSession:
     def __init__(self, batches: list[list[dict]], events: list) -> None:
+        self.setup_complete = SimpleNamespace()
         self.batches = [[types.LiveServerMessage.model_validate(value) for value in batch] for batch in batches]
         self.events = events
         self.responses: list[list[types.FunctionResponse]] = []
@@ -183,12 +184,41 @@ async def test_audio_transcripts_and_multiple_turns_keep_dynamic_state_out_of_sy
     create = next(tool for tool in config.tools[0].function_declarations if tool.name == "create_task")
     assert create.parameters_json_schema["properties"]["title"]["type"] == "string"
     assert phone.audio == [b"audio"]
+    assert phone.json[0]["type"] == "session_ready"
+    assert phone.json[0]["protocol"] == 1
+    assert 0 <= phone.json[0]["setup_ms"] < 2000
+    assert {"type": "turn_state", "state": "input_ended", "source": "manual"} in phone.json
+    assert sum(msg.get("state") == "complete" for msg in phone.json) == 2
     assert {msg.get("text") for msg in phone.json if msg["type"] == "transcript"} == {"Ответ", "Вопрос", "Второй ответ"}
     assert session.receive_calls == 3
     assert session.send_realtime_input.await_args_list[0].kwargs["audio"].mime_type == "audio/pcm;rate=16000"
     assert session.send_realtime_input.await_args_list[1].kwargs == {"audio_stream_end": True}
     assert phone.input_cancelled and phone.close_code == 1000
     assert phone.json[-1] == {"type": "session_end", "reason": "server_closed"}
+
+
+async def test_optional_provider_activity_signals_are_forwarded_without_inventing_speech_end(setup_live: tuple) -> None:
+    _, phone, _, _ = setup_live
+    await run_bridge(setup_live, [[
+        {"voice_activity": {"voice_activity_type": "ACTIVITY_START"}},
+        {"voice_activity": {"voice_activity_type": "ACTIVITY_END"}},
+    ], []])
+    assert [msg for msg in phone.json if msg["type"] == "turn_state"] == [
+        {"type": "turn_state", "state": "speech_start", "source": "provider"},
+        {"type": "turn_state", "state": "input_ended", "source": "provider"},
+    ]
+
+
+async def test_missing_provider_setup_never_announces_readiness_or_starts_audio(setup_live: tuple) -> None:
+    state, phone, _, events = setup_live
+    session = FakeLiveSession([], events)
+    session.setup_complete = None
+    state.genai_client = FakeLiveClient(session)
+    await asyncio.wait_for(live.live_voice_negotiation_ws(phone, USER_ID, state), timeout=2)
+    assert all(msg["type"] != "session_ready" for msg in phone.json)
+    assert phone.json[0]["type"] == "error"
+    session.send_client_content.assert_not_awaited()
+    session.send_realtime_input.assert_not_awaited()
 
 
 async def test_reschedule_is_confirmed_only_after_execution_and_model_response_and_not_replayed(

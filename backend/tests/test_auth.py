@@ -160,6 +160,7 @@ def test_live_header_resolves_owner_and_opens_bridge(
     state.genai_client = FakeLiveClient(FakeLiveSession([[]], []))
     client = TestClient(app)
     with client.websocket_connect("/ws/v1/live-voice", headers={"Authorization": "Bearer test-device-token"}) as ws:
+        assert ws.receive_json()["type"] == "session_ready"
         assert ws.receive_json()["type"] == "session_end"
     repo.get_persona_and_active_slice.assert_awaited_once_with(USER_ID)
     assert state.genai_client.closed

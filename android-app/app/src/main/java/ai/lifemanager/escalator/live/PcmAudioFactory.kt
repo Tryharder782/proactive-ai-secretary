@@ -9,9 +9,13 @@ interface PcmAudioFactory {
         fun stop()
         fun release()
     }
-    interface Input : Endpoint { fun read(buffer: ByteArray): Int }
+    interface Input : Endpoint {
+        fun read(buffer: ByteArray): Int
+        fun setRecordingEnabled(enabled: Boolean) {}
+    }
     interface Output : Endpoint {
         fun write(buffer: ByteArray, offset: Int, count: Int): Int
         fun interrupt()
+        fun progress(): PlaybackProgress? = null
     }
 }

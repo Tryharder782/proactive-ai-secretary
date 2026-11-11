@@ -109,6 +109,8 @@ class LiveConversation(
         connection.get()?.finishUserTurn()
     }
 
+    override fun resumeUserTurn() { connection.get()?.resumeUserTurn() }
+
     override fun close() {
         lifetime.close()
         connection.getAndSet(null)?.close()

@@ -10,6 +10,12 @@ object LiveProtocol {
     fun decode(text: String): LiveEvent {
         val json = BackendJson.format.parseToJsonElement(text).jsonObject
         return when (json["type"]?.jsonPrimitive?.content) {
+            "session_ready" -> BackendJson.format.decodeFromJsonElement<LiveEvent.Ready>(json).also {
+                require(it.protocol == 1 && it.setupMs in 0..120000)
+            }
+            "turn_state" -> BackendJson.format.decodeFromJsonElement<LiveEvent.TurnState>(json).also {
+                require(it.state in setOf("speech_start", "input_ended", "complete") && it.source in setOf("manual", "provider"))
+            }
             "transcript" -> BackendJson.format.decodeFromJsonElement<LiveEvent.Transcript>(json).also {
                 require(it.source in setOf("user", "assistant"))
             }

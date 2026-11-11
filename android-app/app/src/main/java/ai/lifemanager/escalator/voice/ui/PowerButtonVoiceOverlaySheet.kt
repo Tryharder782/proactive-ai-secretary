@@ -33,7 +33,8 @@ fun PowerButtonVoiceOverlaySheet(
     onRetry: (() -> Unit)? = null,
     onFinishTurn: (() -> Unit)? = null,
     onOpenStudySprint: (() -> Unit)? = null,
-    recognizedPhrase: String? = null
+    recognizedPhrase: String? = null,
+    onResumeTurn: (() -> Unit)? = null
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
@@ -134,6 +135,10 @@ fun PowerButtonVoiceOverlaySheet(
                     OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) {
                         Text("Подключиться снова", color = Color.White)
                     }
+                }
+
+                onResumeTurn?.let { resume ->
+                    Button(onClick = resume, modifier = Modifier.fillMaxWidth()) { Text("Говорить дальше") }
                 }
 
                 OutlinedButton(

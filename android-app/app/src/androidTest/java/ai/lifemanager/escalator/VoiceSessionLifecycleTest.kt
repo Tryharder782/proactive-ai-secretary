@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import ai.lifemanager.escalator.live.LiveCallbacks
 import ai.lifemanager.escalator.live.LiveEvent
+import ai.lifemanager.escalator.live.LiveConnectionState
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
@@ -34,6 +35,41 @@ import java.util.concurrent.atomic.AtomicInteger
 class VoiceSessionLifecycleTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+
+    @Test fun manualTurnButtonsFollowReadinessPauseAndResumeWithoutClosingSession() = runBlocking {
+        var session: ProactivePowerButtonSession? = null
+        val callbacks = AtomicReference<LiveCallbacks>()
+        val finishes = AtomicInteger()
+        val resumes = AtomicInteger()
+        try {
+            ActivityScenario.launch<QuickAssistOverlayActivity>(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)).use { scenario ->
+                scenario.onActivity { host ->
+                    session = ProactivePowerButtonSession(host) { received ->
+                        callbacks.set(received)
+                        object : VoiceSessionConnection {
+                            override fun start() {}
+                            override fun close() {}
+                            override fun finishUserTurn() { finishes.incrementAndGet() }
+                            override fun resumeUserTurn() { resumes.incrementAndGet() }
+                        }
+                    }
+                    session!!.onCreate(); host.setContentView(session!!.onCreateContentView()); session!!.onShow(null, 0)
+                }
+                waitUntil { callbacks.get() != null }
+                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Подключение"))
+                instrumentation.waitForIdleSync()
+                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас"))
+                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Микрофон включён"))
+                waitUntil { clickText(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас") }
+                assertEquals(1, finishes.get())
+                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Обрабатываю запрос…", inputPaused = true))
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Говорить дальше") }
+                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас"))
+                assertTrue(clickText(instrumentation.uiAutomation.rootInActiveWindow, "Говорить дальше"))
+                assertEquals(1, resumes.get())
+            }
+        } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }
+    }
 
     @Test fun recognizedTimerNameRemainsVisibleAfterReplyAndClearsWhenSessionCloses() = runBlocking {
         var session: ProactivePowerButtonSession? = null
@@ -216,6 +252,16 @@ class VoiceSessionLifecycleTest {
         if (node == null) return false
         if (node.text?.contains(text) == true) return true
         return (0 until node.childCount).any { textVisible(node.getChild(it), text) }
+    }
+
+    private fun clickText(node: AccessibilityNodeInfo?, text: String): Boolean {
+        if (node == null) return false
+        if (node.text?.contains(text) == true) {
+            var target: AccessibilityNodeInfo? = node
+            while (target != null && !target.isClickable) target = target.parent
+            return target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
+        return (0 until node.childCount).any { clickText(node.getChild(it), text) }
     }
 
     private fun waitUntil(condition: () -> Boolean) {
