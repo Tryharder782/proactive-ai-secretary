@@ -1085,6 +1085,17 @@ to the setup checklist. The supported invocation path must lead to an actual ass
   Automated PostgreSQL/JVM/API 37 coverage passes; actual phone silence/background acceptance and rollout remain pending.
   Measured synthetic ten-task input: 2584 without tools, 4710 with seven tools/repeated, 0 cached. Character-size
   guards deliberately updated from 1700/3500 to 1720/3600 for this added capability; they are not token estimates.
+- **Paired rollout / partial phone result (2026-11-11):** APK and cloud API now run clean source revision
+  258dc9a8c9a57396b6c54c17609558d3ba7a1c36 with SDK 2.34.0, seven BLOCKING tools and migration 011.
+  APK update retained the original install/data and matching signing certificate. Cloud source/image and a private
+  database dump are retained in rollback-P16-258dc9a; database/artifact volumes were preserved. HTTPS health,
+  authenticated status/diagnostics, unauthenticated 401 checks and real provider setup pass.
+  Owner confirmed cancellation of an unnamed two-minute timer; server reason=cancelled before due, local alarm
+  removed with cleanup/serverPending=false and green device acknowledgement visible. Named cancellation failed
+  because the created label did not retain "Тест" (P-21). Do not close the complete timer gate from this partial result.
+  A subsequent background 30-second countdown audibly rang on the phone. The owner confirmed that the notification's
+  stop action silenced it and removed the notification; local/server state both finished as elapsed with no pending
+  cleanup or synchronization. No extra screen is expected from that notification action.
 
 ### P-17 — Ordinary timers must not open a study lock · todo
 - **Depends on:** P-10a, A-13
@@ -1102,6 +1113,23 @@ to the setup checklist. The supported invocation path must lead to an actual ass
   the Android playback path, not audible delivery on the owner's phone. Physical acceptance remains pending.
   At this checkpoint local signal stop was not server cancellation; P-16 now adds its durable reconciliation.
   No deployment or phone update.
+- **Physical progress (2026-11-11):** Paired 258dc9a rollout is installed. Owner confirmed actual sound from a
+  30-second timer after closing the assistant and successful notification stop (sound ended, notification gone).
+  Server/local stop state is reconciled. The owner used the notification stop action, which intentionally does
+  not open an Activity; tapping the notification body to reopen TimerExpiryActivity remains unverified on API 36.
+  Keep this ticket open for that remaining phone path; the API 37 Activity/Back tests are not substituted for it.
+
+### P-21 — Preserve spoken timer labels and ground named cancellation · todo
+- **Depends on:** P-10a, P-15a
+- **Owner evidence (2026-11-11):** The requested named 30-second timer was persisted as
+  "Таймер на 30 секунд"; cancelling "Тест" produced a spoken not-found response. Creation and
+  expiry-stop synchronization worked, but named cancellation did not pass physical acceptance.
+- **Diagnostic limit:** Controlled real Live text inputs retained title="Тест" and selected cancel_timer for
+  both sole and correctly named synthetic timers, without executing any tool. The failed phone turn's original
+  recognition was not captured, so ASR loss versus audio-turn parsing remains unproven.
+- [ ] Preserve an explicitly requested countdown label from recognition through create_task and device effect
+- [ ] Ground named timer lookup in owner-scoped server state; clarify missing/duplicate labels instead of guessing
+- [ ] Verify a named create/cancel sequence through the real provider and on the phone; record actual recognition
 
 ### P-19 — Separate graceful-close delivery from forced-close test timing · done
 - **Depends on:** A-12
@@ -1144,6 +1172,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 | Date | Agent | Tickets | Notes |
 |---|---|---|---|
+| 2026-11-11 | Owner / Codex | P-16/P-17 paired rollout; P-21 | Installed clean same-certificate 258dc9a APK with install -r, retaining the 2026-11-08 first-install timestamp/data. Deployed matching API-only to the existing VM/project with private DB dump and source/image rollback retained; original artifact/database volumes and secrets preserved. HTTPS health=200, protected status/diagnostics=200, unauthenticated=401, SDK 2.34.0/seven BLOCKING tools/migration 011 verified; real Live setup accepted. First named 30s timer was created under a generic label and spoken named cancellation reported not found: P-21 records the unresolved recognition/label path. Its expiry stop reconciled to server as elapsed. Owner then confirmed cancellation of an unnamed 120s timer; DB reason=cancelled before due, no local active alarm and cached stop acknowledgement complete. A second 30s background timer audibly rang; owner confirmed notification stop silenced it and removed the notification, with server/local elapsed state reconciled. Tapping the notification body/reopening the dedicated Activity and named-label acceptance remain open; beta is not declared ready. Controlled Live text probes preserve the requested label/select cancel_timer without tool execution, so the audio failure's exact cause remains unproven. |
 | 2026-11-11 | Codex | P-16 (implementation) | Added owner-scoped cancel_timer, typed REST/Live effects, cancelled receipts and exact native AppFunction cancellation without an LLM round. Migration 011 preserves the first terminal timer reason; ambiguity, foreign/study IDs and early expiry are rejected. Durable local tombstones/outbox keep cleanup and server retries, reject late rearming and reconcile expiry stops through persisted network-constrained JobScheduler with backoff/periodic recovery. Updated declared-tool/API/migration expectations and isolated instrumentation background HTTP. Ruff/all 464 PostgreSQL-backed tests, all 100 JVM tests, APK/test APK builds and lint pass. Seventeen selected API 37 checks pass, including native playback, immediate/multiple/repeated cancellation, REST/Live/AppFunctions, failed/mismatched sync and actual platform job completion with injected HTTP. Actual usage: 2584 input prompt-only, 4710 full/repeat, 0 cached; separately adjusted size guards for the new declaration. ADR-052 recorded. P-16/P-17 stay open for real API 36 phone signal/silence/background acceptance; cloud and phone are not updated. |
 | 2026-11-10 | Codex | P-17 (implementation) | Separated app-owned countdown expiry from study escalation: one durable ringing stage, private dismissible timer UI/notification/stop receiver and one shared native alarm-audio foreground service. Generation fences protect replacement/other timers; persisted ringing supports recovery and admitted local stops finish cleanup despite UI closure. FullScreenLockActivity is unchanged. Ruff/455 PostgreSQL tests, all 96 JVM tests, APK/test APK builds and lint pass. Final 12 selected API 37 tests pass, including exact-alarm delivery, UI/notification stop, service recovery, stale actions, study protection, AppFunctions/receipts and opt-in native Ringtone/AudioFocus playback. Reviewed the final UI screenshot. Headless emulator audio is not a physical audible test. P-17 stays open for owner's API 36 phone; P-16 tracks server reconciliation of local stops. ADR-051 added; no deployment or phone update. |
 | 2026-11-10 | Codex | P-20 | A second WebSocket test race exposed rejected capability writes being misclassified as microphone errors. Routed them through existing bounded transport retries before audio allocation. The established-session fixture now closes only after receiving negotiation; a fake-socket regression rejects both capability writes and verifies bounded retries/zero microphone allocations. All 96 JVM tests and Android build/lint pass; retry limits unchanged. Backend Ruff/455 PostgreSQL tests pass. |
