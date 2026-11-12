@@ -7,8 +7,10 @@ Implementation verified on 2026-11-11; this is not a phone latency result.
 Use `deploy/gcp/RELEASE.md`: commit verified source, deploy API first with rollback retained,
 then build/install the same clean revision with the existing certificate and data preserved.
 The API's additive `session_ready` and `turn_state` frames are ignored by the previous APK.
-The new APK requires `session_ready(protocol=1)` before acquiring the microphone. An old server
-without it produces a visible timeout rather than pretending that voice is ready.
+The current APK starts user-invoked, visible local capture before provider setup (P-22/ADR-055),
+with microphone foreground ownership and silencing detection (P-24/ADR-057). Transmission and
+CONNECTED still require `session_ready(protocol=1)`. An old server without it produces a visible
+timeout and discards the bounded local audio rather than pretending that voice is ready.
 
 ## What the numeric trace means
 
@@ -101,3 +103,29 @@ with the generic playback error (P-23). Its 896ms provider-EOS-notice-to-first-r
 to failed playback and must not be counted as successful end-to-end acceptance. P-23 adds explicit
 failure codes/exclusion and supersedes the old four-second native output queue with generation-ahead
 capacity plus a distinct stall watchdog (ADR-056). P-11 remains open until complete physical acceptance.
+
+## Current phone evidence and owner-run checks — 2026-11-13
+
+Matching clean API/APK `2c6b004ffd938082799785f31452bb327865a78b` is installed with the existing
+certificate/data retained. The actual system voice session is foreground with microphone type 0x80;
+Android records `not silenced`, allowed running AppOps and no new rejection. Microphone start=140ms,
+socket open=2071ms, provider ready=2599ms. Owner confirms recognized 42+17 and a complete audible reply
+without cutoff/warning. Two numeric turns reach rendering, model completion and drained audio, with
+no recorded capture/playback fault. After the owner closes the overlay, native recording stops and
+foreground ownership is removed. P-23/P-24 are done.
+
+Provider EOS-notice-to-render is 568/1090ms and first PCM-to-render is 171/181ms (n=2). These are
+diagnostic receipt intervals, not measured acoustic end-to-heard latency or a stable p95.
+
+Per the owner's verification preference, the next step uses the installed phone and numeric logs,
+without another emulator run or APK rebuild:
+
+1. In one quiet conversation ask three short Russian questions, waiting for each answer.
+2. During a subsequent answer interrupt with «Стоп, сколько будет три плюс три?»; report whether
+   old speech stops, the new phrase is recognized and a new answer completes.
+3. Report missing prefixes, cutoffs, stuck states and rough perceived delays. Preserve failures.
+   After this short diagnostic batch, inspect logs before requesting further owner work.
+
+Quiet/noisy repeatability, pause-within-sentence behavior, acoustic timing and an agreed budget remain
+open. A small manual batch is useful for finding regressions; it does not waive the earlier sample-size
+or beta acceptance requirements. Documentation-only updates reuse the verified implementation checks.

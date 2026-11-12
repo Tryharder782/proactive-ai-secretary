@@ -90,6 +90,16 @@ A ticket is done only when: acceptance criteria in `docs/BACKLOG.md` are met, li
 new behaviour has tests (unless the ticket says otherwise), backlog status/session log updated.
 Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass once ticket A-01 is done.
 
+### Owner verification preference (2026-11-13)
+- Prefer short owner-run phone scenarios plus agent-read logs for recognition, sound, UI and timing.
+- Use emulator instrumentation only for a specific unresolved platform/lifecycle bug or when the owner asks;
+  do not repeat broad emulator suites after routine changes or documentation/acceptance updates.
+- Run targeted regression tests while developing and required checks once after code changes. Re-run only
+  after relevant edits, a failure or an unresolved concern. Documentation-only updates reuse prior code checks.
+- Keep tool output to useful summaries; use bounded waits rather than frequent unchanged polling.
+- Automated tests keep fake LLM clients. Real-provider probes must answer a concrete unresolved question;
+  never repeat them merely to re-confirm an unchanged path. Report what remains physically unverified.
+
 ## 6. Repository map
 
 - `backend/app/main.py` — `create_app()`, lifespan, router registration

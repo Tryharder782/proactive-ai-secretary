@@ -72,7 +72,7 @@
 | **Phase 6 — real assistant beta readiness (2026-11-10 audit)** ||||
 | P-09 | Match deployed API and installed APK to a verifiable release | done | P-06, P-07 |
 | P-10 | Reliable typed timers and truthful device execution receipts | todo | P-08 |
-| P-11 | Measure and fix real voice end-of-speech responsiveness | todo | P-09 |
+| P-11 | Measure and fix real voice end-of-speech responsiveness | doing | P-09 |
 | P-22 | Preserve speech spoken during assistant connection | done | P-09 |
 | P-23 | Prevent ordinary Live playback aborts | done | P-09 |
 | P-24 | Keep the assistant microphone eligible and detect OS silencing | done | P-09 |
@@ -1011,7 +1011,7 @@ alarm_directive; the native Clock launch swallows errors while the UI claims Clo
 - [x] Report DB/reminder/native Clock outcomes separately; no success claim for a failed/unconfirmed device action
 - [ ] Verify 30-second, 3-minute and renamed timers, unavailable Clock handling, retries and actual ringing on a phone
 
-### P-11 — Real voice responsiveness · todo
+### P-11 — Real voice responsiveness · doing
 A 400ms VAD setting is not an end-to-end measurement. finishUserTurn leaves PCM capture running; channel sizes
 were increased to 512 without time-based playback limits or latency evidence. App-server CONNECTED precedes
 provider setup readiness. Current error telemetry cannot identify the owner's recognition/end-of-speech delay.
@@ -1028,6 +1028,10 @@ provider setup readiness. Current error telemetry cannot identify the owner's re
 Phone acceptance is still required; do not infer acoustic EOS, Russian recognition quality or heard sound from
 provider VAD settings, transcription receipt, AudioTrack writes or emulator silence. ADR-054 and
 `docs/audits/P-11-voice-measurement.md` define the remaining measurement and compatible rollout.
+- **Next acceptance (2026-11-13):** P-22/P-23/P-24 fixes are installed and physically confirmed. Follow
+  the owner's short phone-run repeated-turn/interruption scenario and inspect numeric logs; no emulator
+  rerun is needed for this acceptance-only step. Keep quiet/noisy and acoustic timing gates explicitly open
+  until measured; do not substitute two successful responses for a p95 or an agreed responsiveness budget.
 
 ### P-22 — Preserve speech spoken during assistant connection · done
 - **Depends on:** P-09
@@ -1291,6 +1295,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Owner / Codex | P-11 acceptance and verification cost policy | Owner prefers doing phone scenarios personally, with agent diagnosis from logs, rather than spending time/context on repeated emulator work. Recorded this in AGENTS.md: targeted tests, required checks once after code changes, emulator only for a specific unresolved platform issue, compact outputs/bounded waits, fake LLMs in automated tests and concrete-purpose real-provider probes only. Resumed P-11 with one short repeated-turn/interruption scenario; updated the measurement document to current installed capture/playback policy and verified P-24 phone evidence. No application code, emulator run or provider generation for this documentation step; implementation checks remain those of 2c6b004. |
 
 | 2026-11-13 | Owner / Codex | P-24 and P-23 phone acceptance | Installed clean 2c6b004 APK over d9c27d4 with matching signature, exact installed hash and unchanged first-install time/runtime mic grant. Actual user-invoked system voice service owns microphone foreground type 0x80 and Android now records not silenced, with running allowed AppOps and no new rejection. Owner confirms recognized 42+17 and complete audible answer without cutoff/warning. Two numeric turns reach native render, model completion and audio drain with no capture/playback fault. Owner closes overlay; actual recording stops, AppOps stops running and foreground ownership is removed. P-24/P-23 done; P-11 broader responsiveness/noise/p50/p95 and beta gates remain open. Existing implementation checks: Ruff/495 backend, 138 JVM, 27 selected API 37, builds/lint; no production code changes during physical acceptance. |
 
