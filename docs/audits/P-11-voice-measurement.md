@@ -129,3 +129,10 @@ without another emulator run or APK rebuild:
 Quiet/noisy repeatability, pause-within-sentence behavior, acoustic timing and an agreed budget remain
 open. A small manual batch is useful for finding regressions; it does not waive the earlier sample-size
 or beta acceptance requirements. Documentation-only updates reuse the verified implementation checks.
+
+The owner then ran the repeated-question/interruption scenario and reported that it seemed normal,
+with roughly 0.5–1s interruption delay, currently acceptable to them. Saved numeric diagnostics contain
+38 events / four turn groups, one interruption and no recorded capture/playback error. This is best-effort
+telemetry across the earlier and current checks, not an exact count of all phrases the owner spoke.
+The three non-interrupted EOS-notice-to-render observations have min=568ms, median=635ms, max=1090ms;
+these remain receipt-time proxies with a small sample. No new emulator run or provider probe was needed.
