@@ -40,3 +40,11 @@ def test_missing_render_interruption_and_bad_values_are_not_success_samples() ->
 def test_nearest_rank_percentiles_and_empty_sample_are_explicit() -> None:
     assert distribution(list(range(1, 21))) == {"n": 20, "p50_ms": 10, "p95_ms": 19, "small_sample": False}
     assert distribution([]) == {"n": 0, "p50_ms": None, "p95_ms": None, "small_sample": True}
+
+
+def test_a_reply_that_started_then_failed_is_not_counted_as_successful_latency() -> None:
+    rows = [event("manual_input_end", 1), event("first_audio_render", 20, source="playback_head"),
+            event("playback_error", 30, source="playback_duration_limit")]
+    report, = summarize({"client_events": rows})
+    assert report["failed_turns_excluded"] == 1
+    assert report["metrics"]["manual_button_to_first_render"]["n"] == 0

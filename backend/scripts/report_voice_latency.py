@@ -48,10 +48,14 @@ def summarize(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         )}
         connections: dict[str, list[dict[str, Any]]] = defaultdict(list)
         interrupted = 0
+        failed = 0
         for (connection, _), events in turns.items():
             connections[connection].extend(events)
-            if any(e.get("event") == "response_interrupted" for e in events):
-                interrupted += 1
+            was_interrupted = any(e.get("event") == "response_interrupted" for e in events)
+            was_failed = any(e.get("event") == "playback_error" for e in events)
+            interrupted += int(was_interrupted)
+            failed += int(was_failed)
+            if was_interrupted or was_failed:
                 continue
             render = min((e["elapsed_ms"] for e in events
                           if e.get("event") == "first_audio_render" and e.get("source") == "playback_head"),
@@ -72,6 +76,7 @@ def summarize(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 metrics["socket_to_provider_ready"].append(ready - opened)
         reports.append({
             "device_info": device, "observed_turns": len(turns), "interrupted_turns_excluded": interrupted,
+            "failed_turns_excluded": failed,
             "metrics": {name: distribution(values) for name, values in metrics.items()},
             "limitations": "Best-effort bounded diagnostics; missing milestones are not zero. "
                            "Provider EOS is receipt time; manual EOS is button time; render is an OS playback-head proxy. "

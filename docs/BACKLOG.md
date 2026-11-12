@@ -1016,7 +1016,7 @@ were increased to 512 without time-based playback limits or latency evidence. Ap
 provider setup readiness. Current error telemetry cannot identify the owner's recognition/end-of-speech delay.
 - [x] Implementation: versioned provider-ready acknowledgement gates transmission; readiness timeout and late-frame fencing. Initial capture-after-ready policy is superseded by P-22's early local capture.
 - [x] Implementation: manual EOS fences PCM and pauses native recording; explicit resume restores capture without reconnecting
-- [x] Implementation: bound outgoing PCM to 1s of socket backlog, incoming PCM to 4s/2s age and playback to 4s/4s age; interruption discards queued old epochs
+- [x] Implementation: bound outgoing socket backlog and incoming PCM; native playback's initial 4s cap is superseded by P-23's generation-ahead budget/stall watchdog. Interruption discards queued old epochs.
 - [x] Implementation: numeric monotonic diagnostics distinguish receipt/write/playback-head progress; offline per-release p50/p95 report preserves missing samples
 - [x] Automated: 111 JVM tests, 23 selected API 37 tests (including native silence playback and manual button states); APK builds/lint and 493 PostgreSQL tests pass
 - [ ] Measure provider readiness, speech end, model response, tool result and audible playback on the physical phone
@@ -1056,17 +1056,30 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
 - **Owner report (2026-11-12):** On the P-22 phone build, the immediate 42+17 question received a reply,
   then speech stopped with «Не удалось воспроизвести голос». Initial capture now starts at 324ms,
   before socket open (1301ms) and provider ready (1747ms), but physical acceptance cannot pass with this abort.
-- [ ] Reproduce and identify the precise playback failure rather than guessing from a generic error
-- [ ] Keep bounded, interruptible audio while accepting normal provider generation ahead of playback
-- [ ] Add regression coverage and numeric failure diagnostics without recording speech content
+- [x] Reproduce and identify the precise playback failure rather than guessing from a generic error
+- [x] Keep bounded, interruptible audio while accepting normal provider generation ahead of playback
+- [x] Add regression coverage and numeric failure diagnostics without recording speech content
 - [ ] Pass required checks and verify complete audible playback on the owner's phone
 - **Reproduction:** A side-effect-free real Live text probe produced a 6.51s ordinary spoken phrase, with
   5.728s generated ahead of realtime playback (312480 PCM bytes, 16 even-sized chunks). This exceeds the
   four-second native queue even after the small hardware buffer; the generic playback catch hides its cause.
+- **Implementation:** Replay of that burst explicitly reproduces playback_duration_limit with the old 4s
+  setting and completes with the new bounded 30s/32s packet-age policy (1.44MB PCM, 1600 queued packets).
+  A separate 2.5s playback-head/write-progress stall watchdog catches stuck output rather than treating
+  normally queued future speech as stale. Typed fixed-code diagnostics distinguish admission/age/alignment,
+  native write/progress and stall failures; playback errors are excluded from latency success samples.
+  The old phone build recorded only a generic error, so its historical exact exception cannot be proven.
+  Physical complete-playback acceptance remains required, independently of the reproduced defect.
+- **Verification (2026-11-12):** Ruff/494 PostgreSQL-backed tests, 131 JVM tests, APK/test APK builds and
+  lint pass. Twenty-four selected API 37 tests pass, including complete native 6.51s silent playback and
+  discarding a second long reply for a 1s replacement. Old-budget rejection, new-budget completion,
+  zero-progress stalls, fault classification, UI-independent first playback and latency exclusions are covered.
 
 ### P-12 — Ordinary assistant questions through Flash · todo
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
 and the tool set has no current-weather/web data. The task disciplinarian prompt is also used for general voice.
+- **Phone evidence (2026-11-12):** The correct 42+17 answer included an unsolicited reprimand about needing AI.
+  Ordinary-question responses must be neutral/helpful; keep study-discipline behavior scoped to study flows.
 - [ ] Route ordinary questions to a supported Flash interaction flow while preserving isolated study/homework rules
 - [ ] Provide current weather with an explicit city/location policy, user-local date, source and retrieval time
 - [ ] Test ordinary factual questions, tomorrow's weather, missing location/data and tool-versus-answer routing
@@ -1240,6 +1253,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-12 | Codex | P-23 implementation | Reproduced rejection of a real-probe-equivalent 6.51s burst under the old 4s output budget. Added a bounded 30s/1.44MB, 1600-packet native queue/32s age ceiling plus an independent 2.5s playback-progress watchdog, retaining immediate epoch flush. Added fixed non-content failure codes and error-level milestones; output faults cannot become microphone errors, first playback no longer waits for speaking UI, and known failed turns are excluded from latency statistics. Ruff/494 PostgreSQL tests, 131 JVM tests, APK/test APK builds/lint and 24 selected API 37 tests pass, including actual long silent playback/interruption. ADR-056/SDK reference updated. Historical exact phone exception remains unknown; new phone complete-playback acceptance pending. |
 
 | 2026-11-12 | Owner / Codex | P-22 phone prefix verified; P-23 found | Deployed clean 1baaaf228ee14bef4147180826d9fb599d9ec9ea API-only with private source/image/DB rollback retained, then installed matching same-certificate APK with data retained and exact installed-file hash checked. Protected public endpoints and actual WSS readiness pass, SDK 2.34.0. Owner's immediate 42+17 phrase is fully visible in the captured recognition line and correct reply; microphone starts at 324ms before provider-ready=1747ms. P-22 prefix acceptance passes. Owner reports reply audio cuts out; screenshot confirms generic playback error. P-23 tracks the separate four-second output-queue assumption; a real no-effect ordinary 6.51s voice probe generates 5.728s ahead, reproducing an output burst that exceeds that cap. P-11/beta remain open. |
 

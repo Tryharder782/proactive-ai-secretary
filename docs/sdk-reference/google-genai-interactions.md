@@ -255,6 +255,12 @@ faster-than-realtime support. The Android startup FIFO therefore uses original P
 these observations are not a universal provider rate-limit claim. Capture can precede provider readiness,
 but transmission still waits for it. Model configuration/SDK entry points are unchanged.
 
+P-23 read-only output sizing (2026-11-12, same application config/2.34.0): a normal spoken-passage
+request returned 312480 bytes of 24kHz PCM (6.51s), 16 even-sized chunks, maximum chunk 32640 bytes.
+Up to 5.728s was generated ahead of realtime playback. A 4s native pending-output limit can therefore
+reject valid speech. No database/tool effect or actual playback was used in this sizing probe; native
+admission/stall/interrupt behavior is verified separately. This does not guarantee any provider generation rate.
+
 P-10a real SDK routing check (2026-11-10, 2.34.0): the application Live config accepted
 create_task's added kind enum, nullable integer timer_seconds and optional scheduled_at_iso.
 Three fresh sessions received a runtime input and send_realtime_input(text=...) for 30 seconds,

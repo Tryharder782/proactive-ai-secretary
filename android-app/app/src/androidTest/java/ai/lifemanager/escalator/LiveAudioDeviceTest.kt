@@ -17,6 +17,32 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(AndroidJUnit4::class)
 class LiveAudioDeviceTest {
     @Test
+    fun nativeLongReplyPlaysToTheEndAndAnotherLongReplyCanBeInterrupted() = runBlocking {
+        val events = CopyOnWriteArrayList<AudioOutputEvent>()
+        val failures = AtomicInteger()
+        val audio = ManagedLiveAudio(AndroidPcmAudioFactory(), { true })
+        audio.setOutputObserver { events.add(it) }
+        try {
+            audio.start({}, { failures.incrementAndGet() })
+            audio.play(ByteArray(312480)) // The full 6.51s provider-burst reproduction, silence only.
+            withTimeout(12000) { while (events.none { it.kind == AudioOutputEvent.Kind.DRAINED }) delay(20) }
+            assertTrue(events.any { it.kind == AudioOutputEvent.Kind.FIRST_RENDER })
+            assertEquals(0, failures.get())
+            assertTrue(events.none { it.kind == AudioOutputEvent.Kind.FAILED })
+            audio.play(ByteArray(312480))
+            withTimeout(3000) { while (events.count { it.kind == AudioOutputEvent.Kind.FIRST_WRITE } < 2) delay(20) }
+            audio.interruptPlayback()
+            audio.play(ByteArray(48000)) // Only the replacement 1s should remain, not the old 6.51s.
+            withTimeout(4000) { while (events.count { it.kind == AudioOutputEvent.Kind.DRAINED } < 2) delay(20) }
+            assertEquals(0, failures.get())
+            assertTrue(audio.isPlaybackIdle())
+        } finally {
+            audio.close()
+            withTimeout(3000) { audio.awaitClosed() }
+        }
+    }
+
+    @Test
     fun nativeCaptureCanPauseResumeAndReleaseWhilePlaybackHeadActuallyAdvances() = runBlocking {
         val observed = CopyOnWriteArrayList<AudioOutputEvent>()
         val failures = AtomicInteger()

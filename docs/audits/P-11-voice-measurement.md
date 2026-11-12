@@ -93,3 +93,11 @@ samples. Interruption and repeated quiet/noisy speech remain unverified on this 
 The owner also reports loss of speech spoken immediately after invocation. This invalidates treating
 capture-after-provider-ready as a complete solution: P-22/ADR-055 separate early local capture from
 provider-gated transmission. This report must remain open until the fixed APK is checked on the phone.
+
+P-22 phone check subsequently passed prefix preservation on matching clean 1baaaf2 API/APK:
+capture started at 324ms, before socket open=1301ms and provider-ready=1747ms. The captured screen
+shows the complete «Распознано: Сколько будет 42 + 17?» and the correct 59 answer. Output then aborted
+with the generic playback error (P-23). Its 896ms provider-EOS-notice-to-first-render interval belongs
+to failed playback and must not be counted as successful end-to-end acceptance. P-23 adds explicit
+failure codes/exclusion and supersedes the old four-second native output queue with generation-ahead
+capacity plus a distinct stall watchdog (ADR-056). P-11 remains open until complete physical acceptance.

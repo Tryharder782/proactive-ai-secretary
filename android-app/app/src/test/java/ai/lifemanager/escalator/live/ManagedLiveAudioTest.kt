@@ -12,6 +12,87 @@ import java.util.concurrent.atomic.AtomicLong
 
 class ManagedLiveAudioTest {
     @Test
+    fun previousFourSecondBudgetRejectsTheSameNormalProviderBurst() = runBlocking {
+        val factory = Factory()
+        factory.out.ioGate = CountDownLatch(1)
+        val audio = ManagedLiveAudio(factory, { true }, maxQueuedAudioMs = 4000)
+        audio.start({}, {})
+        audio.play(ByteArray(28800))
+        assertTrue(factory.out.ioEntered.await(2, TimeUnit.SECONDS))
+        try {
+            repeat(10) { audio.play(ByteArray(28368)) }
+            fail("Expected the previous limit to reject the 6.51s burst")
+        } catch (error: AudioPlaybackException) {
+            assertEquals("playback_duration_limit", error.reason)
+        } finally {
+            audio.close(); withTimeout(2000) { audio.awaitClosed() }
+        }
+    }
+
+    @Test
+    fun normalSixSecondProviderBurstWaitsForPlaybackInsteadOfAbortingAtFourSeconds() = runBlocking {
+        val factory = Factory()
+        factory.out.ioGate = CountDownLatch(1)
+        factory.out.head = AtomicLong()
+        val failures = AtomicInteger()
+        val events = CopyOnWriteArrayList<AudioOutputEvent>()
+        val audio = ManagedLiveAudio(factory, { true })
+        audio.setOutputObserver { events.add(it) }
+        audio.start({}, { failures.incrementAndGet() })
+        audio.play(ByteArray(28800))
+        assertTrue(factory.out.ioEntered.await(2, TimeUnit.SECONDS))
+        repeat(10) { audio.play(ByteArray(28368)) } // 312480 bytes total, matching the real 6.51s probe.
+        assertEquals(0, failures.get())
+        factory.out.ioGate!!.countDown()
+        withTimeout(3000) { while (factory.out.written.size != 312480) delay(5) }
+        factory.out.head!!.set(156240)
+        withTimeout(2000) { while (!audio.isPlaybackIdle()) delay(5) }
+        assertTrue(events.none { it.kind == AudioOutputEvent.Kind.FAILED })
+        assertTrue(events.any { it.kind == AudioOutputEvent.Kind.FIRST_RENDER })
+        audio.close(); withTimeout(2000) { audio.awaitClosed() }
+    }
+
+    @Test
+    fun aLongBufferedReplyIsStillDiscardedImmediatelyOnInterruption() = runBlocking {
+        val factory = Factory()
+        factory.out.partial = true
+        factory.out.ioGate = CountDownLatch(1)
+        val audio = ManagedLiveAudio(factory, { true })
+        audio.start({}, {})
+        audio.play(ByteArray(28800))
+        assertTrue(factory.out.ioEntered.await(2, TimeUnit.SECONDS))
+        repeat(10) { audio.play(ByteArray(28368)) }
+        audio.interruptPlayback()
+        factory.out.ioGate!!.countDown()
+        audio.play(byteArrayOf(9, 0))
+        withTimeout(2000) { while (factory.out.written.size < 2) delay(5) }
+        audio.close(); withTimeout(2000) { audio.awaitClosed() }
+        assertArrayEquals(byteArrayOf(9, 0), factory.out.written.toByteArray())
+        assertEquals(1, factory.out.interrupted.get())
+    }
+
+    @Test
+    fun aStalledNativeOutputFailsPromptlyWithItsOwnDiagnosticCode() = runBlocking {
+        val factory = Factory()
+        factory.out.zeroWrites = true
+        factory.out.head = AtomicLong()
+        val clock = AtomicLong()
+        val failures = AtomicInteger()
+        val events = CopyOnWriteArrayList<AudioOutputEvent>()
+        val audio = ManagedLiveAudio(factory, { true }, nanoTime = clock::get)
+        audio.setOutputObserver { events.add(it) }
+        audio.start({}, { failures.incrementAndGet() })
+        audio.play(ByteArray(4800))
+        withTimeout(2000) { while (factory.out.writes.get() == 0) delay(5) }
+        clock.set(2_501_000_000)
+        withTimeout(2000) { audio.awaitClosed() }
+        assertEquals(1, failures.get())
+        assertEquals("playback_stalled", events.single { it.kind == AudioOutputEvent.Kind.FAILED }.source)
+        assertTrue(events.none { it.kind == AudioOutputEvent.Kind.FIRST_RENDER })
+        assertEquals(1, factory.out.released.get())
+    }
+
+    @Test
     fun pauseStopsNativeCaptureAndFencesAnAlreadyRunningReadUntilResume() = runBlocking {
         val factory = Factory()
         factory.input.ioGate = CountDownLatch(1)
@@ -297,11 +378,12 @@ class ManagedLiveAudioTest {
         val interrupted = AtomicInteger()
         val written = CopyOnWriteArrayList<Byte>()
         var partial = false
+        var zeroWrites = false
         var head: AtomicLong? = null
         override fun progress(): PlaybackProgress? = head?.let { PlaybackProgress(it.get(), (written.size / 2L - it.get()).coerceAtLeast(0)) }
         override fun write(buffer: ByteArray, offset: Int, count: Int) = io {
             val call = writes.incrementAndGet()
-            val size = if (partial && call == 1) 0 else if (partial) minOf(2, count) else count
+            val size = if (zeroWrites || (partial && call == 1)) 0 else if (partial) minOf(2, count) else count
             written.addAll(buffer.copyOfRange(offset, offset + size).toList())
             size
         }

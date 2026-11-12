@@ -12,9 +12,10 @@ class ManagedLiveAudio(
     private val factory: PcmAudioFactory,
     private val recordingAllowed: () -> Boolean,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val maxQueuedAudioMs: Long = 4000,
-    private val maxPacketAgeMs: Long = 4000,
-    private val nanoTime: () -> Long = System::nanoTime
+    private val maxQueuedAudioMs: Long = 30000,
+    private val maxPacketAgeMs: Long = 32000,
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val playbackStallMs: Long = 2500
 ) : LiveAudioDevice {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -24,7 +25,7 @@ class ManagedLiveAudio(
     private val acquired = mutableListOf<PcmResource<out PcmAudioFactory.Endpoint>>()
     private val startFinished = CompletableDeferred<Unit>()
     private val closed = CompletableDeferred<Unit>()
-    private val packets = Channel<Packet>(512)
+    private val packets = Channel<Packet>(1600)
     private val playbackEpoch = AtomicLong()
     private val failed = AtomicBoolean()
     private var failure: () -> Unit = {}
@@ -38,6 +39,9 @@ class ManagedLiveAudio(
     private var wrote = false
     private var rendered = false
     private var renderBaseline = 0L
+    private var lastProgressNs = 0L
+    private var lastProgressHead: Long? = null
+    private var hasPlaybackHead = false
     @Volatile private var outputObserver: (AudioOutputEvent) -> Unit = {}
 
     override fun start(onInput: (ByteArray) -> Unit, onFailure: () -> Unit) {
@@ -76,15 +80,16 @@ class ManagedLiveAudio(
                         if (flushed != packet.epoch) { output.use { it.interrupt() }; flushed = packet.epoch }
                         var offset = 0
                         while (isActive && active() && offset < packet.bytes.size && packet.epoch == playbackEpoch.get()) {
-                            check((nanoTime() - packet.createdNs) / 1_000_000 <= maxPacketAgeMs) { "Stale playback audio" }
+                            if ((nanoTime() - packet.createdNs) / 1_000_000 > maxPacketAgeMs) throw AudioPlaybackException("playback_age_limit")
                             val baseline = if (synchronized(lock) { !wrote }) output.use { it.progress()?.renderedFrames } else null
                             val written = output.use { it.write(packet.bytes, offset, packet.bytes.size - offset) } ?: break
-                            check(written in 0..(packet.bytes.size - offset) && written % 2 == 0) { "Audio output unavailable" }
+                            if (written !in 0..(packet.bytes.size - offset) || written % 2 != 0) throw AudioPlaybackException("native_write_failed")
                             if (written == 0) delay(5) else {
                                 offset += written
                                 val first = synchronized(lock) {
                                     if (packet.epoch != playbackEpoch.get()) false else {
                                         queuedBytes = (queuedBytes - written).coerceAtLeast(0)
+                                        if (!hasPlaybackHead) lastProgressNs = nanoTime()
                                         if (wrote) false else { wrote = true; renderBaseline = baseline ?: 0; true }
                                     }
                                 }
@@ -93,17 +98,29 @@ class ManagedLiveAudio(
                         }
                     }
                 } catch (error: CancellationException) { throw error }
-                catch (_: Exception) { fail() }
+                catch (error: Exception) {
+                    emitOutput(AudioOutputEvent.Kind.FAILED, (error as? AudioPlaybackException)?.reason ?: "native_write_failed")
+                    fail()
+                }
             }
             scope.launch {
                 try {
                     while (isActive && active()) {
                         delay(20)
                         val epoch = playbackEpoch.get()
-                        if (!synchronized(lock) { busy && wrote }) continue
+                        if (!synchronized(lock) { busy }) continue
                         val progress = output.use { it.progress() }
                         val notifications = synchronized(lock) {
-                            if (ended || epoch != playbackEpoch.get() || !busy || !wrote) emptyList() else buildList {
+                            if (ended || epoch != playbackEpoch.get() || !busy) emptyList() else buildList {
+                                val now = nanoTime()
+                                if (progress != null) {
+                                    hasPlaybackHead = true
+                                    if (progress.renderedFrames > (lastProgressHead ?: renderBaseline)) lastProgressNs = now
+                                    lastProgressHead = progress.renderedFrames
+                                }
+                                if ((now - lastProgressNs) / 1_000_000 > playbackStallMs &&
+                                    (queuedBytes > 0 || (progress?.pendingFrames ?: 0) > 0)) throw AudioPlaybackException("playback_stalled")
+                                if (!wrote) return@buildList
                                 if (progress != null && !rendered && progress.renderedFrames > renderBaseline) {
                                     rendered = true; add(AudioOutputEvent.Kind.FIRST_RENDER to "playback_head")
                                 }
@@ -115,7 +132,10 @@ class ManagedLiveAudio(
                         notifications.forEach { (kind, source) -> emitOutput(kind, source) }
                     }
                 } catch (error: CancellationException) { throw error }
-                catch (_: Exception) { fail() }
+                catch (error: Exception) {
+                    emitOutput(AudioOutputEvent.Kind.FAILED, (error as? AudioPlaybackException)?.reason ?: "native_progress_failed")
+                    fail()
+                }
             }
         } catch (error: Exception) { close(); throw error }
         finally { startFinished.complete(Unit) }
@@ -134,15 +154,18 @@ class ManagedLiveAudio(
     }
 
     override fun play(pcm: ByteArray) {
-        require(pcm.size % 2 == 0)
+        if (pcm.size % 2 != 0) throw AudioPlaybackException("unaligned_pcm")
         synchronized(lock) {
             if (ended) return
-            check(queuedBytes + pcm.size <= maxQueuedAudioMs * 48) { "Audio playback duration limit exceeded" }
-            if (!busy && pcm.isNotEmpty()) { busy = true; wrote = false; rendered = false }
+            if (queuedBytes + pcm.size > maxQueuedAudioMs * 48) throw AudioPlaybackException("playback_duration_limit")
+            if (!busy && pcm.isNotEmpty()) {
+                busy = true; wrote = false; rendered = false
+                lastProgressNs = nanoTime(); lastProgressHead = null
+            }
             queuedBytes += pcm.size
             if (packets.trySend(Packet(playbackEpoch.get(), pcm.copyOf(), nanoTime())).isFailure) {
                 queuedBytes -= pcm.size
-                error("Audio playback queue full")
+                throw AudioPlaybackException("playback_packet_limit")
             }
         }
     }

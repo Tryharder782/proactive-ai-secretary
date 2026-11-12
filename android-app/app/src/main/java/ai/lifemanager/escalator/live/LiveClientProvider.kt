@@ -13,7 +13,7 @@ object LiveClientProvider {
         val observed = callbacks.copy(onTiming = { event ->
             callbacks.onTiming(event)
             ClientDiagnosticsReporter.report("live_voice", "voice_timing", event.event,
-                details = BackendJson.format.encodeToString(event), level = "info")
+                details = BackendJson.format.encodeToString(event), level = if (event.event == "playback_error") "error" else "info")
         })
         GeminiLiveAudioClient(AppConfig.backendWsUrl, AppConfig.deviceApiToken, observed, { AndroidLiveAudio(allowed) })
     }

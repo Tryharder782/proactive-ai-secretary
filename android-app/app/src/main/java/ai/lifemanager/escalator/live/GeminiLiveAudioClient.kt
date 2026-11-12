@@ -140,17 +140,21 @@ class GeminiLiveAudioClient(
                     }
                     is Signal.Bytes -> try {
                         if (signal.epoch != signal.attempt.outputEpoch.get()) continue
-                        if (!signal.attempt.ready.get()) error("Audio before provider readiness")
-                        if ((nanoTime() - signal.createdNs) / 1_000_000 > 2000) error("Stale incoming audio")
+                        if (!signal.attempt.ready.get()) throw AudioPlaybackException("audio_before_ready")
+                        if ((nanoTime() - signal.createdNs) / 1_000_000 > 2000) throw AudioPlaybackException("incoming_age_limit")
                         signal.attempt.beginTurn()
-                        if (signal.attempt.sawAudio.compareAndSet(false, true)) {
+                        val first = signal.attempt.sawAudio.compareAndSet(false, true)
+                        if (first) {
                             milestone(signal.attempt, "first_audio_received", "client", signal.createdNs)
-                            publish(signal.attempt, LiveConnectionState.Phase.CONNECTED, "Отвечаю…")
                         }
                         signal.attempt.audio()?.device?.play(signal.bytes)
+                        if (first) publish(signal.attempt, LiveConnectionState.Phase.CONNECTED, "Отвечаю…")
                     }
                         catch (error: CancellationException) { throw error }
-                        catch (_: Exception) { end(LiveConnectionState.Phase.ERROR, "Не удалось воспроизвести голос. Подключитесь снова.") }
+                        catch (error: Exception) {
+                            milestone(signal.attempt, "playback_error", (error as? AudioPlaybackException)?.reason ?: "playback_device_failed")
+                            end(LiveConnectionState.Phase.ERROR, "Не удалось воспроизвести голос. Подключитесь снова.")
+                        }
                     is Signal.AudioFailed -> end(LiveConnectionState.Phase.ERROR, "Микрофон недоступен. Проверьте разрешение и подключитесь снова.")
                     is Signal.Failed -> lost(signal.attempt, signal.status)
                     is Signal.Closed -> if (signal.code in setOf(1000, 1008))
@@ -167,7 +171,12 @@ class GeminiLiveAudioClient(
                             AudioOutputEvent.Kind.FIRST_WRITE -> "first_audio_write"
                             AudioOutputEvent.Kind.FIRST_RENDER -> "first_audio_render"
                             AudioOutputEvent.Kind.DRAINED -> "audio_drained"
+                            AudioOutputEvent.Kind.FAILED -> "playback_error"
                         }, signal.event.source, signal.event.observedNs, signal.turn)
+                        if (signal.event.kind == AudioOutputEvent.Kind.FAILED) {
+                            end(LiveConnectionState.Phase.ERROR, "Не удалось воспроизвести голос. Подключитесь снова.")
+                            continue
+                        }
                         if (signal.event.kind == AudioOutputEvent.Kind.DRAINED && signal.attempt.turnComplete.get()) {
                             publish(signal.attempt, LiveConnectionState.Phase.CONNECTED,
                                 if (signal.attempt.inputPaused.get()) "Ответ завершён. Можно говорить дальше." else "Микрофон включён — можно говорить")

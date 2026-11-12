@@ -15,6 +15,59 @@ import java.util.concurrent.atomic.AtomicLong
 
 class LiveShutdownRaceTest {
     @Test
+    fun nativePlaybackFailureCannotBeMisreportedAsMicrophoneDenial() = runBlocking {
+        val fixture = Fixture()
+        val pcm = object : PcmAudioFactory {
+            override fun input() = object : PcmAudioFactory.Input {
+                override fun start() {}; override fun stop() {}; override fun release() {}
+                override fun read(buffer: ByteArray) = 0
+            }
+            override fun output() = object : PcmAudioFactory.Output {
+                override fun start() {}; override fun stop() {}; override fun release() {}; override fun interrupt() {}
+                override fun write(buffer: ByteArray, offset: Int, count: Int) = 0
+                override fun progress() = PlaybackProgress(0, 0)
+            }
+        }
+        val live = fixture.client(audioFactory = { ManagedLiveAudio(pcm, { true }, playbackStallMs = 50) })
+        live.start(); fixture.ready(1); fixture.sockets.single().open()
+        withTimeout(2000) { live.isConnected.first { it } }
+        fixture.sockets.single().listener.onMessage(fixture.sockets.single(), byteArrayOf(1, 0).toByteString())
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertTrue(live.state.value.message.contains("воспроизвести голос"))
+        assertEquals("playback_stalled", fixture.timings.single { it.event == "playback_error" }.source)
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun firstPcmIsEnqueuedBeforeWaitingForTheSpeakingUiCallback() = runBlocking {
+        val fixture = Fixture()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val live = fixture.client(onState = { if (it.message == "Отвечаю…") { entered.complete(Unit); release.await() } })
+        live.start(); fixture.ready(1); fixture.sockets.single().open()
+        withTimeout(2000) { live.isConnected.first { it } }
+        fixture.sockets.single().listener.onMessage(fixture.sockets.single(), byteArrayOf(1, 0).toByteString())
+        withTimeout(2000) { entered.await() }
+        assertEquals(1, fixture.audio.single().played.get())
+        release.complete(Unit)
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun synchronousPlaybackRejectionReportsAnExactCodeAndReleasesResources() = runBlocking {
+        val fixture = Fixture()
+        val device = Audio(playFault = "playback_duration_limit")
+        val live = fixture.client(audioFactory = { device })
+        live.start(); fixture.ready(1); fixture.sockets.single().open()
+        withTimeout(2000) { live.isConnected.first { it } }
+        fixture.sockets.single().listener.onMessage(fixture.sockets.single(), byteArrayOf(1, 0).toByteString())
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertEquals("playback_duration_limit", fixture.timings.single { it.event == "playback_error" }.source)
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+        assertEquals(1, device.closed.get())
+    }
+
+    @Test
     fun manualEosArrivingJustAfterLastPcmStillWaitsForItsAudioDuration() = runBlocking {
         val fixture = Fixture()
         val clock = AtomicLong()
@@ -431,8 +484,9 @@ class LiveShutdownRaceTest {
         var socketReturn: CountDownLatch? = null
         fun client(audioFactory: () -> LiveAudioDevice = { Audio().also(audio::add) },
             retries: List<Long> = listOf(1), readyTimeoutMs: Long = 15000, nanoTime: () -> Long = System::nanoTime,
+            onState: suspend (LiveConnectionState) -> Unit = {},
             onEvent: suspend (LiveEvent) -> Unit = { received.add(it); Unit }) =
-            GeminiLiveAudioClient("http://localhost", "fake-token", LiveCallbacks(onEvent, { states.add(it) }, { timings.add(it); Unit }), audioFactory,
+            GeminiLiveAudioClient("http://localhost", "fake-token", LiveCallbacks(onEvent, { states.add(it); onState(it) }, { timings.add(it); Unit }), audioFactory,
                 WebSocket.Factory { request, listener -> Socket(request, listener).also {
                     sockets.add(it); check(socketReturn?.await(3, TimeUnit.SECONDS) != false)
                 } }, retries, closeTimeoutMs = 30, readyTimeoutMs = readyTimeoutMs, nanoTime = nanoTime)
@@ -440,7 +494,7 @@ class LiveShutdownRaceTest {
         suspend fun capture(count: Int) = withTimeout(2000) { while (audio.size < count || audio[count - 1].input == null) delay(5) }
     }
 
-    private class Audio(private val blockStart: Boolean = false, private val blockPlay: Boolean = false) : LiveAudioDevice {
+    private class Audio(private val blockStart: Boolean = false, private val blockPlay: Boolean = false, private val playFault: String? = null) : LiveAudioDevice {
         val started = AtomicInteger()
         val closed = AtomicInteger()
         val played = AtomicInteger()
@@ -455,6 +509,7 @@ class LiveShutdownRaceTest {
         }
         override fun play(pcm: ByteArray) {
             played.incrementAndGet()
+            playFault?.let { throw AudioPlaybackException(it) }
             if (blockPlay) { entered.countDown(); check(release.await(3, TimeUnit.SECONDS)) }
         }
         override fun interruptPlayback() { interrupted.incrementAndGet() }
