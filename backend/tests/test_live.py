@@ -136,6 +136,23 @@ async def run_bridge(setup: tuple, batches: list[list[dict]]) -> FakeLiveSession
     return session
 
 
+@pytest.mark.parametrize("languages,owner_terms", [(["ru-RU"], ["Кофу", "Kofu"]), ([], [])])
+async def test_input_asr_hints_are_scoped_to_owner_and_not_added_to_prompt(setup_live, languages, owner_terms):
+    from uuid import UUID
+
+    state, _, _, _ = setup_live
+    state.settings.voice_transcription_languages = languages
+    state.settings.voice_transcription_vocabulary = {
+        USER_ID: owner_terms, UUID("00000000-0000-0000-0000-000000000099"): ["Other person's city"]}
+    session = await run_bridge(setup_live, [[]])
+    config = state.genai_client.config
+    assert config.input_audio_transcription.language_codes == languages
+    assert config.input_audio_transcription.custom_vocabulary == owner_terms
+    assert "Кофу" not in config.system_instruction.parts[0].text
+    assert "Other person's city" not in str(config)
+    assert session.send_client_content.await_count == 1
+
+
 @pytest.mark.parametrize("consent", ["off", "other_user", "owner"])
 async def test_exact_asr_fragments_are_logged_only_for_authorized_owner(setup_live, caplog, consent):
     from uuid import UUID

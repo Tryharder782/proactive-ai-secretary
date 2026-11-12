@@ -9,6 +9,25 @@ from pydantic import SecretStr, ValidationError
 
 from app import main
 from app.config import ENV_FILE, Settings
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"voice_transcription_languages": ["Russian"]},
+    {"voice_transcription_languages": ["ru-RU"] * 5},
+    {"voice_transcription_vocabulary": {"00000000-0000-0000-0000-000000000001": [" "]}},
+    {"voice_transcription_vocabulary": {"00000000-0000-0000-0000-000000000001": ["x" * 81]}},
+    {"voice_transcription_vocabulary": {"00000000-0000-0000-0000-000000000001": ["city"] * 33}},
+])
+def test_invalid_input_asr_hints_fail_configuration(kwargs):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, gemini_api_key="test-only", **kwargs)
+
+
+def test_voice_input_defaults_and_vocabulary_normalization():
+    settings = Settings(_env_file=None, gemini_api_key="test-only",
+                        voice_transcription_vocabulary={"00000000-0000-0000-0000-000000000001": [" Кофу ", "Kofu", "Кофу"]})
+    assert settings.voice_transcription_languages == ["ru-RU"]
+    assert list(settings.voice_transcription_vocabulary.values()) == [["Кофу", "Kofu"]]
 from app.services.embeddings import compute_embedding
 
 

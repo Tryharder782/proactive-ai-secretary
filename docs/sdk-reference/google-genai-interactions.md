@@ -173,6 +173,17 @@ Realtime audio is **not** Interactions — it uses `client.aio.live.connect(mode
 - `LiveConnectConfig` fields include: `response_modalities`, `system_instruction`, `tools`, `speech_config`,
   `thinking_config`, `input_audio_transcription`, `output_audio_transcription`, `realtime_input_config`,
   `session_resumption`, `context_window_compression`, `proactivity`.
+- P-29 (2026-11-13, installed 2.34.0): introspected `AudioTranscriptionConfig` exposes `language_codes`
+  (optional BCP-47 list; absent/empty means auto detection) and `custom_vocabulary` (ASR phrase biasing).
+  Use `input_audio_transcription=types.AudioTranscriptionConfig(language_codes=["ru-RU"], custom_vocabulary=terms)`.
+  `language_auto`/`language_hints` are deprecated; this is distinct from output `SpeechConfig.language_code`.
+  These are recognition hints, not guaranteed language/name enforcement or text replacements.
+  Official Live transcription comparison explicitly supports custom vocabulary on the configured native
+  model: https://aistudio.google.com/docs/live-api/live-transcribe . Provider setup acceptance and physical
+  name/negative-control results must be recorded separately before declaring recognition fixed.
+- P-29 provider check (2026-11-13): one minimal Live connection with the configured native voice model,
+  `language_codes=["ru-RU"]` and `custom_vocabulary=["Кофу", "Kofu"]` returned non-null setup_complete.
+  No audio, task state or generation input was sent. This verifies parameter acceptance, not ASR accuracy.
 - P-21 (2026-11-11, installed 2.34.0): `types.Transcription.model_fields` confirms optional `text: str | None`
   and `finished: bool | None`. A real synthetic speech create/cancel probe returned full punctuated recognition
   before function calls while finished was absent. Do not assume that a missing flag means either a complete

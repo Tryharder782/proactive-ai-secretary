@@ -30,7 +30,10 @@ router = APIRouter()
 DEVICE_RECEIPT_TIMEOUT_SECONDS = 3.0
 
 
-def live_config(system_prompt: str) -> types.LiveConnectConfig:
+def live_config(
+    system_prompt: str, *, transcription_languages: list[str] | None = None,
+    transcription_vocabulary: list[str] | None = None,
+) -> types.LiveConnectConfig:
     """Convert Interactions declarations to the separate Live API tool format."""
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
@@ -57,7 +60,10 @@ def live_config(system_prompt: str) -> types.LiveConnectConfig:
                 ]
             )
         ],
-        input_audio_transcription={},
+        input_audio_transcription=types.AudioTranscriptionConfig(
+            language_codes=transcription_languages,
+            custom_vocabulary=transcription_vocabulary,
+        ),
         output_audio_transcription={},
     )
 
@@ -234,7 +240,11 @@ async def live_voice_negotiation_ws(
         repo = MemoryRepository(state.db_pool)
         persona, active_slice_json = await repo.get_persona_and_active_slice(user_id)
         ctx = ToolContext(user_id, persona, repo, state)
-        config = live_config(build_orchestrator_system_prompt(persona.to_compact_prompt_block()))
+        config = live_config(
+            build_orchestrator_system_prompt(persona.to_compact_prompt_block()),
+            transcription_languages=state.settings.voice_transcription_languages,
+            transcription_vocabulary=state.settings.voice_transcription_vocabulary.get(user_id, []),
+        )
         dynamic_input = build_orchestrator_turn_input(
             current_time_iso=datetime.now(persona.timezone_info).isoformat(),
             active_tasks_slice_json=active_slice_json,

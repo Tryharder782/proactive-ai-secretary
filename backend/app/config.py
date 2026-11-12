@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     device_tokens: dict[UUID, list[SecretStr]] = Field(default_factory=dict)
     internal_api_token: SecretStr = SecretStr("")
     voice_diagnostic_users: set[UUID] = Field(default_factory=set)
+    voice_transcription_languages: list[str] = Field(default_factory=lambda: ["ru-RU"], max_length=4)
+    voice_transcription_vocabulary: dict[UUID, list[str]] = Field(default_factory=dict)
     archivist_enabled: bool = True
     archivist_timezone: str = "Asia/Tokyo"
     archivist_timeout_seconds: float = Field(default=120, gt=0)
@@ -68,6 +70,23 @@ class Settings(BaseSettings):
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError("ARCHIVIST_TIMEZONE must be a valid IANA timezone") from exc
         return value
+
+    @field_validator("voice_transcription_languages")
+    @classmethod
+    def validate_voice_languages(cls, values: list[str]) -> list[str]:
+        import re
+
+        if any(not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", value) for value in values):
+            raise ValueError("Voice transcription languages must be BCP-47 codes")
+        return values
+
+    @field_validator("voice_transcription_vocabulary")
+    @classmethod
+    def validate_voice_vocabulary(cls, values: dict[UUID, list[str]]) -> dict[UUID, list[str]]:
+        for phrases in values.values():
+            if len(phrases) > 32 or any(not phrase.strip() or len(phrase) > 80 for phrase in phrases):
+                raise ValueError("Voice vocabulary allows up to 32 nonblank phrases of at most 80 characters per user")
+        return {user: list(dict.fromkeys(phrase.strip() for phrase in phrases)) for user, phrases in values.items()}
 
     @model_validator(mode="after")
     def validate_auth_credentials(self) -> "Settings":

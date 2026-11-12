@@ -80,7 +80,7 @@
 | P-26 | Account for slow cold API startup in deployment readiness | todo | P-06 |
 | P-27 | Resolve Russian weather city aliases and geocoder duplicates | doing | P-12a |
 | P-28 | Owner-authorized recognized speech diagnostics | done | P-09 |
-| P-29 | Recognize rare city names and spelled corrections reliably | todo | P-28 |
+| P-29 | Recognize rare city names and spelled corrections reliably | doing | P-28 |
 | P-12 | Ordinary Flash questions with grounded current weather | doing | B-04, P-09 |
 | P-12a | Read-only Flash question API and bounded weather source | done | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
@@ -1204,12 +1204,22 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
   is expected; old recognition cannot be recovered and no fake speech event was inserted. Future real
   invocations will populate it without extra SDK calls. No emulator or APK reinstall.
 
-### P-29 — Rare city names in voice input · todo
+### P-29 — Rare city names in voice input · doing
 - **Depends on:** P-28
 - Owner reports Кофу becomes Офу/Тофу/Гофу even after spelling; ordinary neutral answer works.
-- [ ] Use actual ASR evidence to distinguish capture loss, language/proper-name recognition and model question rewriting
-- [ ] Improve correction/clarification without silently substituting a different valid city
+- **New ASR evidence:** Enabled journal captured «Jaka jest jutro pogoda w Kofu?» and
+  «Какая завтра погода в Коofu?» from separate connections. Current empty transcription config enables
+  automatic language detection. SDK 2.34.0 exposes language_codes and custom_vocabulary; official Live
+  documentation explicitly lists speech biasing on the configured native voice model. Prefer supported
+  input-ASR hints, with provider setup verification, over post-hoc city substitution.
+- [x] Use actual ASR evidence to identify language/script confusion rather than guessing from the final reply
+- [x] Implement supported input-language and owner vocabulary hints without automatic city substitution
 - [ ] Verify the owner's city and spelled correction on the phone; preserve ordinary answers and timer effects
+- **Implementation/checks:** Configurable Russian input hint plus user-scoped, bounded proper-name vocabulary;
+  [] restores automatic language detection. Owner terms belong in setup, not system_instruction or a default
+  weather location. Ruff/544 PostgreSQL-backed tests pass. One minimal real native setup accepts both fields,
+  without audio/generation input. No emulator, synthetic speech matrix or Android source change. Deploy and
+  verify Kofu plus a tofu-food negative control before claiming success. ADR-060 and SDK reference updated.
 
 ### P-12a — Read-only Flash question API and weather source · done
 - **Depends on:** B-04, P-09
@@ -1396,6 +1406,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Codex | P-29 input ASR hints implemented | Read two existing journal entries without asking for another test: a Polish weather sentence with Kofu and a mixed-script Коofu. Introspected SDK 2.34.0 and checked official native Live speech-bias support. Added bounded language/vocabulary settings, preferred Russian input and per-user proper-name terms in AudioTranscriptionConfig; no prompt/history/default-city change or post-hoc replacement. Fake tests cover scope, auto mode and limits; Ruff/544 backend tests pass. One minimal real provider setup accepts both fields without audio/generation input. No emulator or speech matrix. Native recognition quality still requires the owner city and food-word negative-control check; deployment pending. |
 
 | 2026-11-13 | Codex | P-28 deployed and owner logging enabled | Deployed healthy API 0464798 with exact source revision and original artifact volume; retained compatible verified APK 22b4c58, without Android rebuild/reinstall. Added only the explicitly authorized owner UUID to production VOICE_DIAGNOSTIC_USERS, preserving existing environment bytes/permissions and a private pre-change backup; keys were not copied/transferred/printed. Runtime confirms one exact consenting owner enabled. Public health/version and protected journal checks pass; ordinary device and unauthenticated access are 401, internal access 200, initially zero real ASR entries. No fabricated production event, real provider probe or emulator. P-28 done; future input text is available after voice closes, while past ASR is unavailable. P-29 rare city recognition and P-11/P-25 latency remain open; neutral ordinary answer is owner-confirmed. |
 
