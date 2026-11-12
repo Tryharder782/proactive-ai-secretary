@@ -78,7 +78,7 @@
 | P-24 | Keep the assistant microphone eligible and detect OS silencing | done | P-09 |
 | P-25 | Cancel obsolete read-only question work on Live interruption | todo | P-12a |
 | P-26 | Account for slow cold API startup in deployment readiness | todo | P-06 |
-| P-27 | Resolve Russian weather city aliases and geocoder duplicates | doing | P-12a |
+| P-27 | Resolve Russian weather city aliases and geocoder duplicates | done | P-12a |
 | P-28 | Owner-authorized recognized speech diagnostics | done | P-09 |
 | P-29 | Recognize rare city names and spelled corrections reliably | doing | P-28 |
 | P-12 | Ordinary Flash questions with grounded current weather | doing | B-04, P-09 |
@@ -1164,7 +1164,7 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
 - [ ] Allow a bounded legitimate startup window while preserving a real failure deadline and safe rollback
 - [ ] Distinguish temporary readiness from failed startup in the release workflow/log
 
-### P-27 — Russian city aliases in weather lookup · doing
+### P-27 — Russian city aliases in weather lookup · done
 - **Depends on:** P-12a
 - **Owner report 2026-11-13:** Speech recognized Кофу but weather lookup reported no city. Direct source
   reproduction: Кофу/JP returns no result, Kofu/JP returns the actual Yamanashi city plus administrative
@@ -1173,7 +1173,7 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
 - [x] Add bounded spelling fallback for explicit Russian city names; never infer a different city from timezone
 - [x] Use canonical source names and distinguish close administrative duplicates from genuinely ambiguous cities
 - [x] Cover Kofu aliases, countries/regions, no-match and HTTP limits with fake source tests
-- [ ] Deploy and verify the owner's Kofu request on the phone
+- [x] Deploy and verify the owner's Kofu request on the phone
 - **Checks:** Ruff and all 532 PostgreSQL-backed backend tests pass. A real free weather-only lookup of
   Кофу/JP resolves Kofu, Yamanashi, Japan and returns the requested forecast day/source. No Gemini generation,
   ASR change or emulator run; existing 24 P-12 Android HTTP tests cover the unchanged client contract.
@@ -1185,6 +1185,10 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
 - **Owner follow-up:** Ordinary sky explanation is neutral/helpful. Weather recognition produced Офу,
   Тофу, then Гофу twice, even with spelling. This is a separate ASR defect (P-29); no fuzzy replacement
   of those words with Кофу is authorized. Existing numeric logs cannot reconstruct past recognition text.
+- **Phone result after P-29 hints:** Owner confirms the Kofu-weather/tofu-food scenario is normal. The
+  authorized ASR journal now records the full Russian Kofu/Japan weather question and a separate Кофу
+  clarification correctly; the source-side lookup is already verified on GCP. Geocoding acceptance passes.
+  Spelled correction and broader recognition quality remain separate P-29/P-11 gates.
 
 ### P-28 — Recognized speech diagnostics · done
 - **Depends on:** P-09
@@ -1214,12 +1218,19 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
   input-ASR hints, with provider setup verification, over post-hoc city substitution.
 - [x] Use actual ASR evidence to identify language/script confusion rather than guessing from the final reply
 - [x] Implement supported input-language and owner vocabulary hints without automatic city substitution
-- [ ] Verify the owner's city and spelled correction on the phone; preserve ordinary answers and timer effects
+- [x] Verify the owner's normal city request and distinct tofu-food negative control on the phone
+- [ ] Verify spelled correction and broader recognition repeatability; preserve ordinary answers and timer effects
 - **Implementation/checks:** Configurable Russian input hint plus user-scoped, bounded proper-name vocabulary;
   [] restores automatic language detection. Owner terms belong in setup, not system_instruction or a default
   weather location. Ruff/544 PostgreSQL-backed tests pass. One minimal real native setup accepts both fields,
   without audio/generation input. No emulator, synthetic speech matrix or Android source change. Deploy and
   verify Kofu plus a tofu-food negative control before claiming success. ADR-060 and SDK reference updated.
+- **Deployed/observed:** API 8a8177d2d66766a199da3d29c810dbfdc9a668e5 is healthy, with existing APK 22b4c58
+  unchanged. Runtime verifies ru-RU, exactly the owner's Кофу/Kofu terms and continued consent-gated logging.
+  Owner reports the two requested replies normal. Three exact journal records are «Какая завтра погода в Кофу,
+  Япония?», «Кофу», «Что такое тофу?»: Russian text, correct city, no food-to-city substitution. Numeric trace
+  has no recorded client error and one interruption; two non-interrupted EOS-notice-to-render proxies are
+  743/6286ms (small sample, not acoustic p95). Do not claim spelled correction/noisy stability tested.
 
 ### P-12a — Read-only Flash question API and weather source · done
 - **Depends on:** B-04, P-09
@@ -1406,6 +1417,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Owner / Codex | P-29 deployed; normal city/food check passes | Deployed API 8a8177d with private source/image/DB/env rollback, original environment bytes and consent logging preserved. Runtime verifies Russian input hint and exactly the owner's two supplied city terms; installed compatible APK 22b4c58 retained without rebuild/reinstall. Owner reports Kofu weather and tofu-food responses normal. Journal confirms full Russian weather question with Кофу/Japan, an additional Кофу clarification and exact Что такое тофу? with no substitution. No client error recorded; one interruption excluded, n=2 response proxies 743/6286ms remain small/unmeasured acoustic samples. P-27 geocoding done; P-29 spelling/repeatability and P-11/P-25 latency remain open. No emulator or synthetic speech matrix. |
 
 | 2026-11-13 | Codex | P-29 input ASR hints implemented | Read two existing journal entries without asking for another test: a Polish weather sentence with Kofu and a mixed-script Коofu. Introspected SDK 2.34.0 and checked official native Live speech-bias support. Added bounded language/vocabulary settings, preferred Russian input and per-user proper-name terms in AudioTranscriptionConfig; no prompt/history/default-city change or post-hoc replacement. Fake tests cover scope, auto mode and limits; Ruff/544 backend tests pass. One minimal real provider setup accepts both fields without audio/generation input. No emulator or speech matrix. Native recognition quality still requires the owner city and food-word negative-control check; deployment pending. |
 
