@@ -52,7 +52,7 @@ def summarize(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         for (connection, _), events in turns.items():
             connections[connection].extend(events)
             was_interrupted = any(e.get("event") == "response_interrupted" for e in events)
-            was_failed = any(e.get("event") == "playback_error" for e in events)
+            was_failed = any(e.get("event") in {"playback_error", "capture_error"} for e in events)
             interrupted += int(was_interrupted)
             failed += int(was_failed)
             if was_interrupted or was_failed:

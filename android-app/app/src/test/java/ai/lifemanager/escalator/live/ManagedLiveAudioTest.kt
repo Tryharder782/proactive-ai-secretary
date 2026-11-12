@@ -12,6 +12,36 @@ import java.util.concurrent.atomic.AtomicLong
 
 class ManagedLiveAudioTest {
     @Test
+    fun systemSilencedInputIsNeverForwardedAndFailsWithAnExplicitPolicyCode() = runBlocking {
+        val factory = Factory()
+        factory.input.silenced.set(true)
+        val captured = AtomicInteger()
+        val failures = AtomicInteger()
+        val audio = ManagedLiveAudio(factory, { true }, captureSilenceGraceMs = 20)
+        audio.start({ captured.incrementAndGet() }, { failures.incrementAndGet() })
+        withTimeout(2000) { audio.awaitClosed() }
+        assertEquals(0, captured.get()); assertEquals(1, failures.get())
+        assertEquals("input_silenced", audio.inputFailureReason())
+        assertEquals(1L, factory.input.ioEntered.count)
+    }
+
+    @Test
+    fun aBriefPolicyTransitionCanRecoverWithoutSendingSilencedFrames() = runBlocking {
+        val factory = Factory()
+        factory.input.silenced.set(true)
+        factory.input.ioGate = CountDownLatch(0)
+        val captured = AtomicInteger()
+        val failures = AtomicInteger()
+        val audio = ManagedLiveAudio(factory, { true })
+        audio.start({ captured.incrementAndGet() }, { failures.incrementAndGet() })
+        delay(30); assertEquals(0, captured.get())
+        factory.input.silenced.set(false)
+        withTimeout(2000) { while (captured.get() == 0) delay(5) }
+        audio.close(); withTimeout(2000) { audio.awaitClosed() }
+        assertEquals(0, failures.get()); assertNull(audio.inputFailureReason())
+    }
+
+    @Test
     fun previousFourSecondBudgetRejectsTheSameNormalProviderBurst() = runBlocking {
         val factory = Factory()
         factory.out.ioGate = CountDownLatch(1)
@@ -369,6 +399,8 @@ class ManagedLiveAudioTest {
         }
     }
     private class Input : Endpoint(), PcmAudioFactory.Input {
+        val silenced = AtomicBoolean()
+        override fun isSilenced() = silenced.get()
         val modes = CopyOnWriteArrayList<Boolean>()
         override fun setRecordingEnabled(enabled: Boolean) { modes.add(enabled) }
         override fun read(buffer: ByteArray) = io { if (ioGate == null) 0 else { buffer[0] = 1; buffer[1] = 0; 2 } }

@@ -12,6 +12,7 @@ interface PcmAudioFactory {
     interface Input : Endpoint {
         fun read(buffer: ByteArray): Int
         fun setRecordingEnabled(enabled: Boolean) {}
+        fun isSilenced(): Boolean = false
     }
     interface Output : Endpoint {
         fun write(buffer: ByteArray, offset: Int, count: Int): Int

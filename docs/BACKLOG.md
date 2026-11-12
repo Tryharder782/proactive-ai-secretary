@@ -75,6 +75,7 @@
 | P-11 | Measure and fix real voice end-of-speech responsiveness | todo | P-09 |
 | P-22 | Preserve speech spoken during assistant connection | done | P-09 |
 | P-23 | Prevent ordinary Live playback aborts | doing | P-09 |
+| P-24 | Keep the assistant microphone eligible and detect OS silencing | doing | P-09 |
 | P-12 | Ordinary Flash questions with grounded current weather | todo | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
 | P-14 | Working assistant entry points and everyday home screen | todo | A-07, A-09 |
@@ -1075,6 +1076,26 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   discarding a second long reply for a 1s replacement. Old-budget rejection, new-budget completion,
   zero-progress stalls, fault classification, UI-independent first playback and latency exclusions are covered.
 
+### P-24 — Foreground microphone ownership and silencing feedback · doing
+- **Depends on:** P-09
+- **Phone evidence (2026-11-12):** On d9c27d4 three connections reached provider readiness but no speech events.
+  AudioService marks all three app recordings silenced; RECORD_AUDIO remains granted, global mute=false and
+  AppOps foreground-only UID mode records a rejection. The selected assistant/voice service still belongs
+  to this app. A visible custom session lifecycle alone does not establish usable microphone capability.
+- [x] Own microphone foreground capability for the lifetime of the user-invoked system-bound voice session
+- [x] Release ownership on hide/destroy, handle duplicate/overlapping sessions and promotion failures
+- [x] Detect AudioRecord client silencing instead of feeding silence indefinitely or claiming usable capture
+- [x] Preserve early PCM buffering and normal runtime permission/privacy controls; no AppOps permission workaround
+- [ ] Verify lifecycle/policy tests, required checks and physical capture/full heard response
+- **Implementation/checks (2026-11-12):** The existing system-bound VoiceInteractionSessionService owns a
+  microphone-type foreground notification before capture; ownership is released on hide/destroy/terminal
+  connection states. AudioRecord recording callbacks detect OS client silencing; a 500ms transition grace
+  precedes a fixed capture_error/input_silenced failure, with no muted PCM forwarded. Ruff/495 PostgreSQL
+  tests, 138 JVM tests, APK/test APK builds and lint pass. All 27 selected API 37 tests pass. A real system
+  ASSIST-key window without an Activity host verifies foreground promotion, non-silenced native capture,
+  AudioTrack rendering and demotion/release on close, without provider calls. Physical verification remains
+  pending; ADB currently sees only the emulator. ADR-057 records foreground/notification/privacy policy.
+
 ### P-12 — Ordinary assistant questions through Flash · todo
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
 and the tool set has no current-weather/web data. The task disciplinarian prompt is also used for general voice.
@@ -1253,6 +1274,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-12 | Codex | P-24 implementation; P-23 phone failure diagnosed | Owner reports recognition completely stopped on d9c27d4. Three provider-ready phone sessions have no speech events; AudioService explicitly records silenced capture despite runtime permission, with foreground-only AppOps rejection. Added microphone foreground ownership to the existing system-bound voice service, bounded owner lifecycle and AudioRecord silencing feedback with fixed non-content error codes. No permission/AppOps bypass or provider change. Ruff/495 PostgreSQL tests, 138 JVM tests, builds/lint and 27 selected API 37 tests pass, including a real ASSIST-key session with native non-silenced capture, silent playback/rendering and close/demotion. Instrumentation diagnostics are disabled to isolate fixtures. ADR-057 added; phone update and heard-response acceptance pending because the phone is currently disconnected. |
 
 | 2026-11-12 | Codex | P-23 implementation | Reproduced rejection of a real-probe-equivalent 6.51s burst under the old 4s output budget. Added a bounded 30s/1.44MB, 1600-packet native queue/32s age ceiling plus an independent 2.5s playback-progress watchdog, retaining immediate epoch flush. Added fixed non-content failure codes and error-level milestones; output faults cannot become microphone errors, first playback no longer waits for speaking UI, and known failed turns are excluded from latency statistics. Ruff/494 PostgreSQL tests, 131 JVM tests, APK/test APK builds/lint and 24 selected API 37 tests pass, including actual long silent playback/interruption. ADR-056/SDK reference updated. Historical exact phone exception remains unknown; new phone complete-playback acceptance pending. |
 

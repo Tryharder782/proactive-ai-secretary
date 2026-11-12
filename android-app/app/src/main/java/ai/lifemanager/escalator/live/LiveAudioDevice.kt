@@ -7,6 +7,7 @@ interface LiveAudioDevice : AutoCloseable {
     fun setInputEnabled(enabled: Boolean) {}
     fun setOutputObserver(observer: (AudioOutputEvent) -> Unit) {}
     fun isPlaybackIdle(): Boolean = true
+    fun inputFailureReason(): String? = null
     /** Fence new work immediately; native cleanup can finish asynchronously. */
     override fun close()
     suspend fun awaitClosed() {}

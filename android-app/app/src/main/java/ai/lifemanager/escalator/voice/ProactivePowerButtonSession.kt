@@ -13,6 +13,8 @@ import ai.lifemanager.escalator.live.LiveToolAction
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.voice.ui.PowerButtonVoiceOverlaySheet
 import android.Manifest
+import ai.lifemanager.escalator.R
+import ai.lifemanager.escalator.BuildConfig
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -28,12 +30,14 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 class ProactivePowerButtonSession(
     context: Context,
+    private val captureHost: VoiceCaptureHost? = context as? VoiceCaptureHost,
     private val createConnection: ((LiveCallbacks) -> LiveConnection)? = null
 ) : VoiceInteractionSession(context) {
 
     private val viewLifecycleOwner = VoiceSessionLifecycleOwner()
     private var contentView: ComposeView? = null
     private var liveConnection: LiveConnection? = null
+    private var captureClaimed = false
     private val transcriptState = mutableStateOf("Голосовой разговор")
     private val recognizedPhraseState = mutableStateOf<String?>(null)
     private val lastExecutedToolState = mutableStateOf<String?>(null)
@@ -83,6 +87,17 @@ class ProactivePowerButtonSession(
 
     private fun startConnection() {
         recognizedPhraseState.value = null
+        try {
+            if (!captureClaimed && captureHost != null) {
+                captureHost.acquireCapture(this)
+                captureClaimed = true
+            }
+        } catch (error: RuntimeException) {
+            if (BuildConfig.DEBUG) android.util.Log.w("VoiceCapture", "Foreground microphone promotion failed", error)
+            connectionState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, context.getString(R.string.voice_capture_unavailable))
+            ClientDiagnosticsReporter.report("power_button_live", "capture_foreground_unavailable", "Microphone foreground promotion failed")
+            return
+        }
         val allowed = { viewLifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED &&
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
         val connection = LiveConversation(context, null, "Пора вернуться к задаче.", allowed,
@@ -92,6 +107,7 @@ class ProactivePowerButtonSession(
             },
             onState = { state ->
                 connectionState.value = state
+                if (state.phase in setOf(LiveConnectionState.Phase.ERROR, LiveConnectionState.Phase.ENDED, LiveConnectionState.Phase.STOPPED)) releaseCapture()
                 if (state.phase == LiveConnectionState.Phase.ERROR) {
                     ClientDiagnosticsReporter.report("power_button_live", "live_connection_error", state.message)
                 }
@@ -147,6 +163,7 @@ class ProactivePowerButtonSession(
         try {
             closeConnection()
         } finally {
+            releaseCapture()
             viewLifecycleOwner.hide()
             super.onHide()
         }
@@ -156,6 +173,7 @@ class ProactivePowerButtonSession(
         try {
             closeConnection()
         } finally {
+            releaseCapture()
             viewLifecycleOwner.destroy()
             contentView?.disposeComposition()
             contentView = null
@@ -169,5 +187,12 @@ class ProactivePowerButtonSession(
         liveConnection = null
         connection?.close()
         connectionState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
+    }
+
+    private fun releaseCapture() {
+        if (!captureClaimed) return
+        captureClaimed = false
+        try { captureHost?.releaseCapture(this) }
+        catch (_: RuntimeException) { ClientDiagnosticsReporter.report("power_button_live", "capture_foreground_release_failed", "Microphone foreground release failed") }
     }
 }

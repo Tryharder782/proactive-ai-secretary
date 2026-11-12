@@ -14,7 +14,21 @@ class AndroidPcmAudioFactory : PcmAudioFactory {
             private val guard = Any()
             private var stopped = false
             private var recording = false
-            override fun start() = synchronized(guard) { check(!stopped); record.startRecording(); recording = true }
+            @Volatile private var silenced = false
+            private var registered = false
+            private val callback = object : AudioManager.AudioRecordingCallback() {
+                override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+                    silenced = configs.any { it.clientAudioSessionId == record.audioSessionId && it.isClientSilenced }
+                }
+            }
+            override fun start() = synchronized(guard) {
+                check(!stopped)
+                record.registerAudioRecordingCallback({ it.run() }, callback)
+                registered = true
+                record.startRecording(); recording = true
+                silenced = record.activeRecordingConfiguration?.isClientSilenced == true
+            }
+            override fun isSilenced(): Boolean = silenced
             override fun read(buffer: ByteArray) = record.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
             override fun setRecordingEnabled(enabled: Boolean) = synchronized(guard) {
                 if (!stopped && recording != enabled) {
@@ -26,7 +40,11 @@ class AndroidPcmAudioFactory : PcmAudioFactory {
                 stopped = true
                 if (recording) { record.stop(); recording = false }
             }
-            override fun release() = synchronized(guard) { stopped = true; record.release() }
+            override fun release() = synchronized(guard) {
+                stopped = true
+                if (registered) { record.unregisterAudioRecordingCallback(callback); registered = false }
+                record.release()
+            }
         }
     }
 

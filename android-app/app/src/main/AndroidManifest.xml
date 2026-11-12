@@ -27,6 +27,7 @@
     <!-- Foreground Services (Android 17 strict foreground service types) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!-- Voice Interaction & Digital Assistant Binding -->
     <uses-permission
@@ -76,6 +77,7 @@
 
         <service
             android:name=".voice.ProactiveVoiceSessionService"
+            android:foregroundServiceType="microphone"
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
 

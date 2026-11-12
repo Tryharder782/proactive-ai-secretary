@@ -48,3 +48,9 @@ def test_a_reply_that_started_then_failed_is_not_counted_as_successful_latency()
     report, = summarize({"client_events": rows})
     assert report["failed_turns_excluded"] == 1
     assert report["metrics"]["manual_button_to_first_render"]["n"] == 0
+
+
+def test_os_silenced_capture_is_an_explicit_failure_not_a_successful_turn() -> None:
+    report, = summarize({"client_events": [event("capture_error", 600, source="input_silenced")]})
+    assert report["failed_turns_excluded"] == 1
+    assert report["metrics"]["manual_button_to_first_render"]["n"] == 0

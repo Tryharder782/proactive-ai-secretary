@@ -15,6 +15,19 @@ import java.util.concurrent.atomic.AtomicLong
 
 class LiveShutdownRaceTest {
     @Test
+    fun systemSilencingIsReportedAsCapturePolicyFailureRatherThanWaitingForSpeech() = runBlocking {
+        val fixture = Fixture()
+        val device = Audio(inputFault = "input_silenced")
+        val live = fixture.client(audioFactory = { device })
+        live.start()
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertTrue(live.state.value.message.contains("Android отключил звук микрофона"))
+        assertEquals("input_silenced", fixture.timings.single { it.event == "capture_error" }.source)
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+        assertEquals(1, device.closed.get())
+    }
+
+    @Test
     fun nativePlaybackFailureCannotBeMisreportedAsMicrophoneDenial() = runBlocking {
         val fixture = Fixture()
         val pcm = object : PcmAudioFactory {
@@ -494,7 +507,7 @@ class LiveShutdownRaceTest {
         suspend fun capture(count: Int) = withTimeout(2000) { while (audio.size < count || audio[count - 1].input == null) delay(5) }
     }
 
-    private class Audio(private val blockStart: Boolean = false, private val blockPlay: Boolean = false, private val playFault: String? = null) : LiveAudioDevice {
+    private class Audio(private val blockStart: Boolean = false, private val blockPlay: Boolean = false, private val playFault: String? = null, private val inputFault: String? = null) : LiveAudioDevice {
         val started = AtomicInteger()
         val closed = AtomicInteger()
         val played = AtomicInteger()
@@ -505,6 +518,7 @@ class LiveShutdownRaceTest {
         @Volatile var input: ((ByteArray) -> Unit)? = null
         override fun start(onInput: (ByteArray) -> Unit, onFailure: () -> Unit) {
             started.incrementAndGet(); input = onInput
+            if (inputFault != null) onFailure()
             if (blockStart) { entered.countDown(); check(release.await(3, TimeUnit.SECONDS)) }
         }
         override fun play(pcm: ByteArray) {
@@ -514,6 +528,7 @@ class LiveShutdownRaceTest {
         }
         override fun interruptPlayback() { interrupted.incrementAndGet() }
         override fun setInputEnabled(enabled: Boolean) { inputModes.add(enabled) }
+        override fun inputFailureReason(): String? = inputFault
         override fun close() { closed.incrementAndGet(); release.countDown() }
     }
 

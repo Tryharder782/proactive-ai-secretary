@@ -15,7 +15,8 @@ class ManagedLiveAudio(
     private val maxQueuedAudioMs: Long = 30000,
     private val maxPacketAgeMs: Long = 32000,
     private val nanoTime: () -> Long = System::nanoTime,
-    private val playbackStallMs: Long = 2500
+    private val playbackStallMs: Long = 2500,
+    private val captureSilenceGraceMs: Long = 500
 ) : LiveAudioDevice {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -42,6 +43,7 @@ class ManagedLiveAudio(
     private var lastProgressNs = 0L
     private var lastProgressHead: Long? = null
     private var hasPlaybackHead = false
+    @Volatile private var inputFault: String? = null
     @Volatile private var outputObserver: (AudioOutputEvent) -> Unit = {}
 
     override fun start(onInput: (ByteArray) -> Unit, onFailure: () -> Unit) {
@@ -59,10 +61,18 @@ class ManagedLiveAudio(
             scope.launch {
                 try {
                     val buffer = ByteArray(640) // 20ms of signed 16-bit 16kHz mono PCM; never a WAV header.
+                    var silencedSince: Long? = null
                     while (isActive && active()) {
                         if (!recordingAllowed()) { fail(); break }
                         val epoch = synchronized(lock) { if (inputEnabled && captureReady) inputEpoch else null }
                         if (epoch == null) { delay(10); continue }
+                        if (input.use { it.isSilenced() } == true) {
+                            val now = nanoTime()
+                            if (silencedSince == null) silencedSince = now
+                            if ((now - silencedSince) / 1_000_000 > captureSilenceGraceMs) throw AudioCaptureException("input_silenced")
+                            delay(10); continue
+                        }
+                        silencedSince = null
                         val read = input.use { it.read(buffer) } ?: break
                         if (synchronized(lock) { ended || epoch != inputEpoch || !captureReady }) continue
                         check(read in 0..buffer.size && read % 2 == 0) { "Audio input unavailable" }
@@ -70,7 +80,7 @@ class ManagedLiveAudio(
                         else synchronized(lock) { if (!ended && inputEnabled && epoch == inputEpoch && recordingAllowed()) onInput(buffer.copyOf(read)) }
                     }
                 } catch (error: CancellationException) { throw error }
-                catch (_: Exception) { fail() }
+                catch (error: Exception) { inputFault = (error as? AudioCaptureException)?.reason ?: "native_read_failed"; fail() }
             }
             scope.launch {
                 var flushed = 0L
@@ -203,6 +213,7 @@ class ManagedLiveAudio(
 
     override fun setOutputObserver(observer: (AudioOutputEvent) -> Unit) { outputObserver = observer }
     override fun isPlaybackIdle(): Boolean = synchronized(lock) { !busy }
+    override fun inputFailureReason(): String? = inputFault
     private fun emitOutput(kind: AudioOutputEvent.Kind, source: String) {
         if (active()) runCatching { outputObserver(AudioOutputEvent(kind, nanoTime(), source)) }
     }

@@ -42,4 +42,8 @@
     <string name="setup_settings_unavailable">Системный экран недоступен. Откройте настройки приложения через настройки Android.</string>
     <string name="setup_alarm_recovery_failed">Не удалось восстановить напоминания. Проверьте доступ к точным будильникам и откройте приложение снова.</string>
     <string name="alarm_microphone_permission_needed">Для разговора разрешите микрофон в настройках приложения.</string>
+    <string name="voice_capture_channel">Голосовой разговор</string>
+    <string name="voice_capture_title">Ассистент открыт</string>
+    <string name="voice_capture_text">Закройте окно ассистента, чтобы закончить разговор.</string>
+    <string name="voice_capture_unavailable">Android не разрешил включить микрофон. Откройте приложение и вызовите ассистента снова.</string>
 </resources>

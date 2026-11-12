@@ -155,7 +155,9 @@ class GeminiLiveAudioClient(
                             milestone(signal.attempt, "playback_error", (error as? AudioPlaybackException)?.reason ?: "playback_device_failed")
                             end(LiveConnectionState.Phase.ERROR, "Не удалось воспроизвести голос. Подключитесь снова.")
                         }
-                    is Signal.AudioFailed -> end(LiveConnectionState.Phase.ERROR, "Микрофон недоступен. Проверьте разрешение и подключитесь снова.")
+                    is Signal.AudioFailed -> end(LiveConnectionState.Phase.ERROR,
+                        if (signal.reason == "input_silenced") "Android отключил звук микрофона для этого сеанса. Откройте ассистента снова."
+                        else "Микрофон недоступен. Проверьте разрешение и подключитесь снова.")
                     is Signal.Failed -> lost(signal.attempt, signal.status)
                     is Signal.Closed -> if (signal.code in setOf(1000, 1008))
                         end(LiveConnectionState.Phase.ENDED, "Голосовой сеанс завершён. Можно подключиться снова.") else lost(signal.attempt, null)
@@ -218,7 +220,11 @@ class GeminiLiveAudioClient(
                         } else owner.input.add(pcm, nanoTime())
                     } catch (_: Exception) { offer(Signal.InputExpired(owner)) }
                 }
-            } }, { offer(Signal.AudioFailed(owner)) })
+            } }, {
+                val reason = audio.device.inputFailureReason()
+                if (reason != null) milestone(owner, "capture_error", reason)
+                offer(Signal.AudioFailed(owner, reason))
+            })
             if (!current(owner)) return
             owner.captureStarted.set(true)
             milestone(owner, "microphone_started", "client")
@@ -515,7 +521,7 @@ class GeminiLiveAudioClient(
         data class InputExpired(override val attempt: Attempt) : Signal
         data class Failed(override val attempt: Attempt, val status: Int?) : Signal
         data class Closed(override val attempt: Attempt, val code: Int) : Signal
-        data class AudioFailed(override val attempt: Attempt) : Signal
+        data class AudioFailed(override val attempt: Attempt, val reason: String? = null) : Signal
         data class Retry(override val attempt: Attempt) : Signal
         data class Overflow(override val attempt: Attempt) : Signal
     }

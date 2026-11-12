@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 object ClientDiagnosticsReporter {
+    @Volatile internal var enabled = true
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val crashHandlerInstalled = AtomicBoolean(false)
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -58,7 +59,7 @@ object ClientDiagnosticsReporter {
     ) {
         val baseUrl = AppConfig.backendBaseUrl
         val token = AppConfig.deviceApiToken
-        if (token.isBlank() || isLocalLoopback(baseUrl)) return
+        if (!enabled || token.isBlank() || isLocalLoopback(baseUrl)) return
         val payload = buildPayload(source, level, code, message, details)
         try {
             executor.execute {

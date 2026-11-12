@@ -3,6 +3,7 @@ package ai.lifemanager.escalator
 import ai.lifemanager.escalator.voice.ProactivePowerButtonSession
 import ai.lifemanager.escalator.voice.QuickAssistOverlayActivity
 import ai.lifemanager.escalator.voice.VoiceSessionConnection
+import ai.lifemanager.escalator.voice.VoiceCaptureHost
 import android.content.Intent
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -35,6 +36,56 @@ import java.util.concurrent.atomic.AtomicInteger
 class VoiceSessionLifecycleTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+
+    @Test fun foregroundCapabilityPrecedesCaptureAndFollowsVisibleWindowOwnership() {
+        val events = mutableListOf<String>()
+        var session: ProactivePowerButtonSession? = null
+        val capture = object : VoiceCaptureHost {
+            override fun acquireCapture(owner: Any) { events.add("promote") }
+            override fun releaseCapture(owner: Any) { events.add("demote") }
+        }
+        try {
+            ActivityScenario.launch<QuickAssistOverlayActivity>(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)).use { scenario ->
+                scenario.onActivity { host ->
+                    session = ProactivePowerButtonSession(host, captureHost = capture) {
+                        object : VoiceSessionConnection {
+                            override fun start() { events.add("start") }
+                            override fun close() { events.add("close") }
+                        }
+                    }
+                    session!!.onCreate(); host.setContentView(session!!.onCreateContentView())
+                    session!!.onShow(null, 0); session!!.onShow(null, 0)
+                    assertEquals(listOf("promote", "start"), events)
+                    session!!.onHide(); session!!.onHide()
+                    assertEquals(listOf("promote", "start", "close", "demote"), events)
+                    session!!.onShow(null, 0); session!!.onDestroy()
+                    assertEquals(listOf("promote", "start", "close", "demote", "promote", "start", "close", "demote"), events)
+                }
+            }
+        } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }
+    }
+
+    @Test fun deniedForegroundPromotionNeverCreatesAVoiceConnection() {
+        val created = AtomicInteger()
+        var session: ProactivePowerButtonSession? = null
+        val capture = object : VoiceCaptureHost {
+            override fun acquireCapture(owner: Any) { throw SecurityException("Test denial") }
+            override fun releaseCapture(owner: Any) { fail("Unowned capture must not be released") }
+        }
+        try {
+            ActivityScenario.launch<QuickAssistOverlayActivity>(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)).use { scenario ->
+                scenario.onActivity { host ->
+                    session = ProactivePowerButtonSession(host, captureHost = capture) {
+                        created.incrementAndGet()
+                        object : VoiceSessionConnection { override fun start() {}; override fun close() {} }
+                    }
+                    session!!.onCreate(); host.setContentView(session!!.onCreateContentView()); session!!.onShow(null, 0)
+                    assertEquals(0, created.get())
+                }
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Android не разрешил включить микрофон") }
+            }
+        } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }
+    }
 
     @Test fun manualTurnButtonsFollowReadinessPauseAndResumeWithoutClosingSession() = runBlocking {
         var session: ProactivePowerButtonSession? = null
