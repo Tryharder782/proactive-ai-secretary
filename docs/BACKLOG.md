@@ -1095,6 +1095,10 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   ASSIST-key window without an Activity host verifies foreground promotion, non-silenced native capture,
   AudioTrack rendering and demotion/release on close, without provider calls. Physical verification remains
   pending; ADB currently sees only the emulator. ADR-057 records foreground/notification/privacy policy.
+- **Release (2026-11-13):** Clean 2c6b004ffd938082799785f31452bb327865a78b API deployed with private
+  source/image/database rollback retained. Public health/auth/status and real WSS provider readiness pass,
+  SDK 2.34.0. Matching clean APK is built and its existing signing certificate verified. No physical device
+  is currently listed by ADB; APK installation and physical capture/heard-response checks remain pending.
 
 ### P-12 — Ordinary assistant questions through Flash · todo
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
@@ -1274,6 +1278,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Codex | P-24 release prepared; physical acceptance pending | Resumed after interruption without changing tested implementation. Committed 2c6b004, built clean matching APK and verified existing certificate. Deployed API-only to the existing GCP installation with source/image/private database rollback and volumes retained. Public HTTPS health=200, protected status/diagnostics=401 without credentials and 200 with credentials, exact revision and SDK 2.34.0 confirmed. Real WSS session_ready protocol 1 completed in 1077ms without audio. ADB lists no physical device, so APK is not installed and P-24/P-23 remain doing; next step is USB update, actual Android microphone eligibility check, then a complete recognized/heard reply. |
 
 | 2026-11-12 | Codex | P-24 implementation; P-23 phone failure diagnosed | Owner reports recognition completely stopped on d9c27d4. Three provider-ready phone sessions have no speech events; AudioService explicitly records silenced capture despite runtime permission, with foreground-only AppOps rejection. Added microphone foreground ownership to the existing system-bound voice service, bounded owner lifecycle and AudioRecord silencing feedback with fixed non-content error codes. No permission/AppOps bypass or provider change. Ruff/495 PostgreSQL tests, 138 JVM tests, builds/lint and 27 selected API 37 tests pass, including a real ASSIST-key session with native non-silenced capture, silent playback/rendering and close/demotion. Instrumentation diagnostics are disabled to isolate fixtures. ADR-057 added; phone update and heard-response acceptance pending because the phone is currently disconnected. |
 
