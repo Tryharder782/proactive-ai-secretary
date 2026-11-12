@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import unicodedata
+from math import asin, cos, radians, sin, sqrt
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
@@ -20,6 +22,108 @@ class Location(BaseModel):
     longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
     country: str = Field(default="", max_length=160)
     admin1: str = Field(default="", max_length=160)
+    feature_code: str = ""
+
+
+def latin_spelling(value: str) -> str:
+    """A spelling fallback, not a place/coordinate guess or a replacement for disambiguation."""
+    letters = dict(
+        zip(
+            "абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+            (
+                "a",
+                "b",
+                "v",
+                "g",
+                "d",
+                "e",
+                "yo",
+                "zh",
+                "z",
+                "i",
+                "y",
+                "k",
+                "l",
+                "m",
+                "n",
+                "o",
+                "p",
+                "r",
+                "s",
+                "t",
+                "u",
+                "f",
+                "kh",
+                "ts",
+                "ch",
+                "sh",
+                "shch",
+                "",
+                "y",
+                "",
+                "e",
+                "yu",
+                "ya",
+            ),
+            strict=True,
+        )
+    )
+    return "".join(letters.get(char.lower(), char) for char in value)
+
+
+def name_key(value: str) -> str:
+    return " ".join(
+        "".join(
+            char for char in unicodedata.normalize("NFKD", value.casefold()) if not unicodedata.combining(char)
+        ).split()
+    )
+
+
+def city_candidates(rows: list[dict[str, Any]], query: str) -> list[Location]:
+    cities = [
+        Location.model_validate(row)
+        for row in rows[:5]
+        if isinstance(row, dict) and str(row.get("feature_code", "")).startswith("PPL")
+    ]
+    original_name = query.split(",", 1)[0].strip()
+    names = {name_key(original_name), name_key(latin_spelling(original_name))}
+    exact = [city for city in cities if name_key(city.name) in names]
+    if exact:
+        cities = exact
+    # GeoNames sometimes represents the same city both as regional and municipal capital.
+    # Merge only same-name/country/region close administrative levels, never ordinary settlements.
+    levels = {"PPLC": 0, "PPLA": 1, "PPLA2": 2, "PPLA3": 3, "PPLA4": 4}
+    selected: list[Location] = []
+    for city in sorted(cities, key=lambda item: levels.get(item.feature_code, 10)):
+        duplicate = False
+        for other in selected:
+            if (
+                city.feature_code not in levels
+                or other.feature_code not in levels
+                or city.feature_code == other.feature_code
+                or not city.country
+                or not city.admin1
+                or (name_key(city.name), city.country, city.admin1)
+                != (name_key(other.name), other.country, other.admin1)
+            ):
+                continue
+            lat = radians(city.latitude - other.latitude)
+            lon = radians(city.longitude - other.longitude)
+            distance = 12742 * asin(
+                min(
+                    1,
+                    sqrt(
+                        sin(lat / 2) ** 2
+                        + cos(radians(city.latitude)) * cos(radians(other.latitude)) * sin(lon / 2) ** 2
+                    ),
+                )
+            )
+            if distance <= 5:
+                duplicate = True
+                break
+        if not duplicate:
+            selected.append(city)
+    return selected
 
 
 class DailyForecast(BaseModel):
@@ -64,18 +168,20 @@ async def lookup_weather(
         return {"status": "location_required", "message": "Для какого города нужен прогноз?"}
     try:
         async with asyncio.timeout(10):
-            params = {"name": query.city.strip(), "count": "5", "language": "ru", "format": "json"}
+            params = {"name": query.city.strip(), "count": "5", "language": "en", "format": "json"}
             if query.country_code:
                 params["countryCode"] = query.country_code
             places = await read_json("https://geocoding-api.open-meteo.com/v1/search?" + urlencode(params))
             if places.get("error"):
                 raise ValueError("Geocoding unavailable")
-            # Prefix search also returns mountains, airports and parks; these are not city alternatives.
-            locations = [
-                Location.model_validate(row)
-                for row in places.get("results", [])[:5]
-                if isinstance(row, dict) and str(row.get("feature_code", "")).startswith("PPL")
-            ]
+            locations = city_candidates(places.get("results", []), query.city)
+            fallback = latin_spelling(query.city.strip())
+            if not locations and fallback.casefold() != query.city.strip().casefold():
+                params["name"] = fallback
+                places = await read_json("https://geocoding-api.open-meteo.com/v1/search?" + urlencode(params))
+                if places.get("error"):
+                    raise ValueError("Geocoding unavailable")
+                locations = city_candidates(places.get("results", []), query.city)
             if not locations:
                 return {"status": "location_not_found", "message": "Город не найден. Уточните название и страну."}
             if len(locations) > 1:

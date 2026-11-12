@@ -77,6 +77,8 @@
 | P-23 | Prevent ordinary Live playback aborts | done | P-09 |
 | P-24 | Keep the assistant microphone eligible and detect OS silencing | done | P-09 |
 | P-25 | Cancel obsolete read-only question work on Live interruption | todo | P-12a |
+| P-26 | Account for slow cold API startup in deployment readiness | todo | P-06 |
+| P-27 | Resolve Russian weather city aliases and geocoder duplicates | doing | P-12a |
 | P-12 | Ordinary Flash questions with grounded current weather | doing | B-04, P-09 |
 | P-12a | Read-only Flash question API and bounded weather source | done | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
@@ -1150,6 +1152,30 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
 - [ ] Count already-issued/unknown provider usage honestly; do not infer refunds from cancellation
 - [ ] Verify interrupt-then-question without stale speech, duplicate work or lost task effects
 
+### P-26 — Cold API deployment readiness · todo
+- **Depends on:** P-06
+- **Observed 2026-11-13:** P-12 docker compose up --wait returned unhealthy during cold replacement. A later
+  read-only inspection found the same container healthy, restart count=0 and successful application startup.
+  Public health/auth/version checks passed; no rollback/restart or phone update happened before readiness.
+  Exact cold-start resource/health-window cause is not established.
+- [ ] Measure cold startup and inspect health timing without repeating model inference
+- [ ] Allow a bounded legitimate startup window while preserving a real failure deadline and safe rollback
+- [ ] Distinguish temporary readiness from failed startup in the release workflow/log
+
+### P-27 — Russian city aliases in weather lookup · doing
+- **Depends on:** P-12a
+- **Owner report 2026-11-13:** Speech recognized Кофу but weather lookup reported no city. Direct source
+  reproduction: Кофу/JP returns no result, Kofu/JP returns the actual Yamanashi city plus administrative
+  duplicates and fuzzy alternatives. Russian source localization even names one Кофе. This is geocoding,
+  not evidence of an ASR regression; P-12 weather phone acceptance has not passed.
+- [x] Add bounded spelling fallback for explicit Russian city names; never infer a different city from timezone
+- [x] Use canonical source names and distinguish close administrative duplicates from genuinely ambiguous cities
+- [x] Cover Kofu aliases, countries/regions, no-match and HTTP limits with fake source tests
+- [ ] Deploy and verify the owner's Kofu request on the phone
+- **Checks:** Ruff and all 532 PostgreSQL-backed backend tests pass. A real free weather-only lookup of
+  Кофу/JP resolves Kofu, Yamanashi, Japan and returns the requested forecast day/source. No Gemini generation,
+  ASR change or emulator run; existing 24 P-12 Android HTTP tests cover the unchanged client contract.
+
 ### P-12a — Read-only Flash question API and weather source · done
 - **Depends on:** B-04, P-09
 - [x] Add an authenticated, bounded single-question Flash Interactions route with neutral Russian answers
@@ -1335,6 +1361,10 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Owner / Codex | P-27 geocoding fix implemented | Owner reports correctly recognized Кофу is not found, so P-12 phone acceptance fails. Reproduced source alias/localization defect and nearby PPLA/PPLA2 city duplicates. Added bounded Cyrillic-to-Latin query fallback, canonical source names, exact-match preference and conservative same-country/region/name administrative duplicate handling within 5km; genuinely ambiguous settlements remain a clarification. No ASR/model call/dependency change. Real free weather lookup now returns Kofu/Yamanashi/Japan and forecast metadata. Ruff and all 532 backend tests pass, including Kofu and cross-country/region/distant/same-level protections. No emulator or automated Gemini generation. Deployment/phone recheck pending; owner can close voice while waiting. |
+
+| 2026-11-13 | Codex | P-12 rollout; owner scenario pending | Deployed clean d3545c9 API with source/image/private database rollback retained and original artifact volume. Initial Compose wait reported unhealthy; same container later healthy with zero restarts and successful startup. Verified external health=200, protected status/diagnostics=401/200, exact revision/SDK 2.34.0 and question-route 401 unauthenticated/422 invalid authenticated input without model generation. P-26 records cold-start readiness separately. Installed matching same-certificate APK with exact SHA-256 checked, retained first-install time and mic grant. Asked owner to check missing-city clarification, explicit Tokyo weather and a neutral ordinary question; no emulator or extra provider probe. P-12 remains doing pending actual voice/Flash/source evidence. |
 
 | 2026-11-13 | Codex | P-12 voice integration implemented | Added shared answer_question dispatch and matching Android AppFunction/direct HTTP client; ordinary Live questions use the read-only Flash flow, action/study AppFunction requests retain the established confirmed-effects path. Neutral router tone replaces unsolicited discipline for ordinary questions. Child Flash counters aggregate into enclosing REST usage without treating missing counters as zero. Backend Ruff passes: 524 tests passed in the full run, two explicit seven-tool/schema expectations were updated for eight tools and passed separately, and a new timeout classification test passes. Android assembleDebug and 24 targeted HTTP JVM tests pass; generated KSP inventory includes answer_question. No emulator or real Gemini generation. ADR-058 integration notes and P-25 safe read-only cancellation follow-up recorded. Deployment and owner phone acceptance pending; P-12 remains doing. |
 

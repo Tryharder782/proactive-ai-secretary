@@ -79,7 +79,38 @@ async def test_missing_or_ambiguous_location_does_not_fetch_forecast(locations, 
     fetch = AsyncMock(return_value={"results": locations})
     monkeypatch.setattr(weather, "read_json", fetch)
     assert (await weather.lookup_weather(weather.WeatherQuery(city="Токио"), TOKYO))["status"] == status
-    assert fetch.await_count == 1
+    assert fetch.await_count == (2 if status == "location_not_found" else 1)
+
+
+async def test_kofu_cyrillic_fallback_merges_only_actual_administrative_duplicate(monkeypatch):
+    capital = {
+        **PLACE,
+        "name": "Kofu",
+        "country": "Japan",
+        "admin1": "Yamanashi",
+        "latitude": 35.66667,
+        "longitude": 138.56667,
+        "feature_code": "PPLA",
+    }
+    municipality = {**capital, "id": 2, "latitude": 35.69763, "longitude": 138.5882, "feature_code": "PPLA2"}
+    fuzzy = {**capital, "id": 3, "name": "Kobune", "feature_code": "PPL"}
+    fetch = AsyncMock(side_effect=[{"results": []}, {"results": [capital, municipality, fuzzy]}, forecast()])
+    monkeypatch.setattr(weather, "read_json", fetch)
+    result = await weather.lookup_weather(weather.WeatherQuery(city="Кофу", country_code="JP"), TOKYO, now=NOW)
+    assert result["status"] == "ok" and result["city"] == "Kofu" and result["region"] == "Yamanashi"
+    assert fetch.await_count == 3
+    fallback_query = parse_qs(urlparse(fetch.call_args_list[1].args[0]).query)
+    assert fallback_query["name"] == ["kofu"] and fallback_query["countryCode"] == ["JP"]
+    assert fallback_query["language"] == ["en"]
+
+
+@pytest.mark.parametrize(
+    "changed", [{"country": "Elsewhere"}, {"admin1": "Other region"}, {"latitude": 36.0}, {"feature_code": "PPLA"}]
+)
+def test_different_cities_are_never_collapsed_as_administrative_duplicates(changed):
+    first = {**PLACE, "name": "Kofu", "country": "Japan", "admin1": "Yamanashi", "feature_code": "PPLA"}
+    second = {**first, "id": 2, "feature_code": "PPLA2", **changed}
+    assert len(weather.city_candidates([first, second], "Кофу")) == 2
 
 
 @pytest.mark.parametrize(
@@ -123,8 +154,12 @@ async def test_nested_question_usage_is_included_in_the_outer_turn(state):
     state.genai_client = FakeLLMClient([response])
     parent = UsageMeter()
     await questions.answer_question("Столица Японии?", state, TOKYO, parent_meter=parent)
-    assert parent.snapshot() == {"requests": 1, "total_input_tokens": 120, "total_cached_tokens": 0,
-                                 "total_output_tokens": 4}
+    assert parent.snapshot() == {
+        "requests": 1,
+        "total_input_tokens": 120,
+        "total_cached_tokens": 0,
+        "total_output_tokens": 4,
+    }
 
 
 async def test_weather_round_uses_verified_function_result_and_chaining(state, monkeypatch):

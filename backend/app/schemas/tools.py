@@ -248,8 +248,8 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
 
 # Private P-12a tools; these do not grant the question flow task-dispatcher capabilities.
 class WeatherQuery(BaseModel):
-    city: str | None = Field(default=None, max_length=120)
-    country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    city: str | None = Field(default=None, max_length=120, description="City name; keep the explicitly requested city. Put an explicit country in country_code, not in the city string.")
+    country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$", description="ISO country code when the user explicitly named a country; never infer from timezone.")
     day: Literal["today", "tomorrow"] = "tomorrow"
 
 
