@@ -73,6 +73,7 @@
 | P-09 | Match deployed API and installed APK to a verifiable release | todo | P-06, P-07 |
 | P-10 | Reliable typed timers and truthful device execution receipts | todo | P-08 |
 | P-11 | Measure and fix real voice end-of-speech responsiveness | todo | P-09 |
+| P-22 | Preserve speech spoken during assistant connection | doing | P-09 |
 | P-12 | Ordinary Flash questions with grounded current weather | todo | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
 | P-14 | Working assistant entry points and everyday home screen | todo | A-07, A-09 |
@@ -1012,7 +1013,7 @@ alarm_directive; the native Clock launch swallows errors while the UI claims Clo
 A 400ms VAD setting is not an end-to-end measurement. finishUserTurn leaves PCM capture running; channel sizes
 were increased to 512 without time-based playback limits or latency evidence. App-server CONNECTED precedes
 provider setup readiness. Current error telemetry cannot identify the owner's recognition/end-of-speech delay.
-- [x] Implementation: microphone starts only after versioned provider-ready acknowledgement; readiness timeout and late-frame fencing
+- [x] Implementation: versioned provider-ready acknowledgement gates transmission; readiness timeout and late-frame fencing. Initial capture-after-ready policy is superseded by P-22's early local capture.
 - [x] Implementation: manual EOS fences PCM and pauses native recording; explicit resume restores capture without reconnecting
 - [x] Implementation: bound outgoing PCM to 1s of socket backlog, incoming PCM to 4s/2s age and playback to 4s/4s age; interruption discards queued old epochs
 - [x] Implementation: numeric monotonic diagnostics distinguish receipt/write/playback-head progress; offline per-release p50/p95 report preserves missing samples
@@ -1025,6 +1026,24 @@ provider setup readiness. Current error telemetry cannot identify the owner's re
 Phone acceptance is still required; do not infer acoustic EOS, Russian recognition quality or heard sound from
 provider VAD settings, transcription receipt, AudioTrack writes or emulator silence. ADR-054 and
 `docs/audits/P-11-voice-measurement.md` define the remaining measurement and compatible rollout.
+
+### P-22 — Preserve speech spoken during assistant connection · doing
+- **Depends on:** P-09
+- **Owner report (2026-11-12):** Manual finish/resume seems normal, but speaking immediately after invocation
+  loses the beginning and may leave only the last fragment. P-11's microphone-after-provider-ready policy is
+  a confirmed capture gap: initial phone microphone starts were 1311–2822ms after client startup.
+- [x] Start visible, permission-gated local capture independently of socket/provider setup
+- [x] Preserve the complete initial PCM prefix in a bounded RAM-only queue; transmit only after provider readiness
+- [x] Preserve PCM/EOS order, manual pause/resume and steady-state backlog limits; fail visibly on startup overflow/expiry
+- [x] Discard buffered audio on close/auth failure/retry, with no cross-attempt replay or transcript logging
+- [x] Cover delayed setup, immediate speech, EOS, overflow, closure/acquisition races and native/UI behavior
+- [ ] Run required checks and verify immediate speech on the owner's phone; P-11's broader latency gates remain separate
+- **Implementation evidence (2026-11-12):** Ruff/493 PostgreSQL-backed tests, 124 JVM tests, APK/test APK
+  builds and lint pass. Twenty-three selected API 37 tests pass, including real native capture/playback and
+  manual finish during connection. New fake-clock/race tests cover exact initial bytes/EOS, native acquisition
+  while socket setup is blocked, expiry/overflow, stale attempts, jitter and paced EOS after an empty queue.
+  Real paced synthetic create/cancel preserves both full Russian phrases without real effects. ADR-055 records
+  failed fast-burst probes and why original PCM timing is retained. Phone update/acceptance is pending.
 
 ### P-12 — Ordinary assistant questions through Flash · todo
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
@@ -1202,6 +1221,10 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-12 | Codex | P-22 implementation | Moved visible permission-gated capture into an attempt-owned job independent of socket/provider setup, with a bounded RAM PCM/EOS FIFO and original-time monotonic sender pacing. Added early finish UI state, explicit retry-repeat notice, immediate close/late-acquisition cleanup and 20ms capture chunks. Wire transmission/CONNECTED still require provider readiness; no model, protocol, dependency or prompt change. Ruff/493 PostgreSQL tests, 124 JVM tests, Android builds/lint and 23 selected API 37 tests pass. Real paced synthetic create/cancel recognizes both complete phrases via fake task effects. Fast-burst probes timed out; host-measured nominal 16ms pacing was slower than realtime, so no faster-ingestion claim is made. ADR-055/SDK reference updated; phone acceptance pending. |
+
+| 2026-11-12 | Owner / Codex | P-11 manual feedback; P-22 startup loss | Owner reports manual finish/resume and both replies seemed normal, but identifies initial speech truncation as the largest current problem. Same-connection trace confirms manual EOS, paused input, explicit resume and a second rendered reply. Manual button-to-render=1434ms (one response), provider EOS-notice-to-render=539/1235/604ms (three responses); these remain small diagnostic samples, not acoustic p50/p95 acceptance. Added P-22 for the confirmed capture-after-ready gap instead of declaring P-11 done. |
 
 | 2026-11-12 | Owner / Codex | P-11 phone installation and initial automatic response | Connected owner's API 36 phone device-serial. Checked matching old/new certificate, installed retained clean ba8f516 APK with install -r, verified installed file SHA-256 against the release manifest and unchanged first-install timestamp/recording permission. Public API/status/diagnostics and real WSS readiness still pass on matching ba8f516/SDK 2.34.0. Owner reports the ordinary automatic 2+2 response was quick and seemed normal. Numeric phone trace shows provider EOS-notice receipt to playback-head progress=539ms (one response), PCM arrival to render=243ms; two app-to-provider-ready intervals=506/517ms. These are diagnostic intervals, not acoustic end-to-end p50/p95 or a beta gate. No matching client error was reported. Manual finish/resume check requested; remaining physical/measurement criteria stay open. |
 

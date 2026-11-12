@@ -63,7 +63,7 @@ class ProactivePowerButtonSession(
                     connectionMessage = connectionState.value.message,
                     toolFailed = toolFailed.value,
                     onRetry = if (!connectionState.value.isRunning) ({ closeConnection(); startConnection() }) else null,
-                    onFinishTurn = if (connectionState.value.phase == LiveConnectionState.Phase.CONNECTED && !connectionState.value.inputPaused) ({ liveConnection?.finishUserTurn() }) else null,
+                    onFinishTurn = if (connectionState.value.isRunning && (connectionState.value.captureStarted || connectionState.value.phase == LiveConnectionState.Phase.CONNECTED) && !connectionState.value.inputPaused) ({ liveConnection?.finishUserTurn() }) else null,
                     onResumeTurn = if (connectionState.value.phase == LiveConnectionState.Phase.CONNECTED && connectionState.value.inputPaused) ({ liveConnection?.resumeUserTurn() }) else null,
                     onOpenStudySprint = studyTaskId?.let { taskId -> { openStudySprint(taskId) } }
                 )

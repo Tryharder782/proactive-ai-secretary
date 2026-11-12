@@ -54,7 +54,7 @@ class ManagedLiveAudio(
             updateRecording()
             scope.launch {
                 try {
-                    val buffer = ByteArray(3200) // 100ms of signed 16-bit 16kHz mono PCM; never a WAV header.
+                    val buffer = ByteArray(640) // 20ms of signed 16-bit 16kHz mono PCM; never a WAV header.
                     while (isActive && active()) {
                         if (!recordingAllowed()) { fail(); break }
                         val epoch = synchronized(lock) { if (inputEnabled && captureReady) inputEpoch else null }

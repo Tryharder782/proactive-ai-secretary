@@ -85,4 +85,11 @@ a matching client error. Initial observations:
 
 Conditions/noise and acoustic speech-end timing were not measured. This small initial sample
 does not establish a physical end-to-end p50/p95, an owner-approved budget or beta readiness.
-Manual finish/resume, interruption and repeated quiet/noisy speech remain unverified on this APK.
+Owner subsequently reports manual finish/resume and both replies seemed normal. The same connection
+contains manual EOS, explicit resume and a second rendered reply. Manual button-to-render=1434ms (n=1);
+provider EOS-notice-to-render observations are 539/1235/604ms (n=3). These are still small diagnostic
+samples. Interruption and repeated quiet/noisy speech remain unverified on this APK.
+
+The owner also reports loss of speech spoken immediately after invocation. This invalidates treating
+capture-after-provider-ready as a complete solution: P-22/ADR-055 separate early local capture from
+provider-gated transmission. This report must remain open until the fixed APK is checked on the phone.

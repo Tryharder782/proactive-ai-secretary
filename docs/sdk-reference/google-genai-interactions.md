@@ -246,6 +246,15 @@ input; the client must stop sending microphone PCM until resuming. See
 [Live capabilities](https://aistudio.google.com/docs/live-api/capabilities): native audio chooses its language
 automatically, so adding `SpeechConfig.language_code` is not a supported recognition-language fix.
 
+P-22 startup-audio probe (2026-11-12, same installed 2.34.0/application Live config): replaying cached
+Russian create/cancel PCM through the injected fake repository with normal 20ms chunk pacing preserved
+both complete phrases and the test label. No real task, phone action or playback occurred. An unpaced
+burst and an intended 10ms-per-20ms-frame replay did not complete a response within 50s. A nominal
+16ms test passed, but measured host send time was 3.672s for 2.92s of PCM, so it does not establish
+faster-than-realtime support. The Android startup FIFO therefore uses original PCM timing, not a burst;
+these observations are not a universal provider rate-limit claim. Capture can precede provider readiness,
+but transmission still waits for it. Model configuration/SDK entry points are unchanged.
+
 P-10a real SDK routing check (2026-11-10, 2.34.0): the application Live config accepted
 create_task's added kind enum, nullable integer timer_seconds and optional scheduled_at_iso.
 Three fresh sessions received a runtime input and send_realtime_input(text=...) for 30 seconds,

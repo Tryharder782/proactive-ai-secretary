@@ -15,6 +15,101 @@ import java.util.concurrent.atomic.AtomicLong
 
 class LiveShutdownRaceTest {
     @Test
+    fun manualEosArrivingJustAfterLastPcmStillWaitsForItsAudioDuration() = runBlocking {
+        val fixture = Fixture()
+        val clock = AtomicLong()
+        val live = fixture.client(nanoTime = clock::get)
+        live.start(); fixture.ready(1); fixture.capture(1)
+        val socket = fixture.sockets.single(); socket.open()
+        withTimeout(2000) { live.isConnected.first { it } }
+        fixture.audio.single().input!!(ByteArray(640))
+        withTimeout(2000) { while (socket.binary.isEmpty()) delay(5) }
+        delay(10) // Let the worker observe its now-empty queue before EOS is enqueued.
+        live.finishUserTurn()
+        delay(30)
+        assertTrue(socket.texts.none { it.contains("audio_stream_end") })
+        clock.set(20_000_000)
+        withTimeout(2000) { while (socket.texts.none { it.contains("audio_stream_end") }) delay(5) }
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun initialSpeechAndManualEndSurviveDelayedHandshakeInExactOrder() = runBlocking {
+        val fixture = Fixture()
+        val live = fixture.client()
+        live.start(); fixture.ready(1); fixture.capture(1)
+        val socket = fixture.sockets.single()
+        withTimeout(2000) { live.state.first { it.captureStarted } }
+        val first = ByteArray(1280) { (it % 127).toByte() }
+        val last = byteArrayOf(9, 0)
+        fixture.audio.single().input!!(first)
+        fixture.audio.single().input!!(last)
+        live.finishUserTurn()
+        fixture.audio.single().input!!(byteArrayOf(99, 0))
+        withTimeout(2000) { live.state.first { it.inputPaused } }
+        assertFalse(live.isConnected.value)
+        assertTrue(socket.binary.isEmpty()); assertTrue(socket.texts.isEmpty())
+        socket.open(ready = false)
+        delay(30)
+        assertTrue(socket.binary.isEmpty())
+        socket.text(readyFrame)
+        withTimeout(2000) { while (socket.texts.none { it.contains("audio_stream_end") }) delay(5) }
+        assertArrayEquals(first + last, socket.binary.flatMap { it.toByteArray().toList() }.toByteArray())
+        assertTrue(socket.wire.last().contains("audio_stream_end"))
+        assertEquals(3, socket.wire.count { it == "pcm" })
+        assertTrue(fixture.timings.single { it.event == "microphone_started" }.elapsedMs <=
+            fixture.timings.single { it.event == "provider_ready" }.elapsedMs)
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun startupOverflowFailsVisiblyWithoutSendingATruncatedTail() = runBlocking {
+        val fixture = Fixture()
+        val live = fixture.client()
+        live.start(); fixture.ready(1); fixture.capture(1)
+        fixture.audio.single().input!!(ByteArray(256000))
+        fixture.audio.single().input!!(byteArrayOf(1, 0))
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        assertTrue(live.state.value.message.contains("повторите фразу"))
+        assertTrue(fixture.sockets.single().binary.isEmpty())
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+        assertEquals(1, fixture.audio.single().closed.get())
+    }
+
+    @Test
+    fun expiredStartupIsReleasedEvenIfProviderNeverBecomesReady() = runBlocking {
+        val fixture = Fixture()
+        val clock = AtomicLong()
+        val live = fixture.client(nanoTime = clock::get)
+        live.start(); fixture.ready(1); fixture.capture(1)
+        fixture.audio.single().input!!(byteArrayOf(1, 0))
+        clock.set(10_001_000_000)
+        withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+        assertTrue(fixture.sockets.single().binary.isEmpty())
+        assertEquals(1, fixture.audio.single().closed.get())
+    }
+
+    @Test
+    fun failedHandshakeNeverReplaysItsBufferedSpeechToANewAttempt() = runBlocking {
+        val fixture = Fixture()
+        val live = fixture.client()
+        live.start(); fixture.ready(1); fixture.capture(1)
+        val old = fixture.sockets.single()
+        fixture.audio.single().input!!(byteArrayOf(1, 0))
+        old.listener.onFailure(old, java.io.IOException("retry"), null)
+        fixture.ready(2); fixture.capture(2)
+        val fresh = fixture.sockets[1]; fresh.open()
+        withTimeout(2000) { live.isConnected.first { it } }
+        fixture.audio[1].input!!(byteArrayOf(2, 0))
+        withTimeout(2000) { while (fresh.binary.isEmpty()) delay(5) }
+        assertArrayEquals(byteArrayOf(2, 0), fresh.binary.single().toByteArray())
+        assertTrue(old.binary.isEmpty())
+        live.close(); withTimeout(2000) { live.awaitClosed() }
+        assertTrue(fixture.audio.all { it.closed.get() == 1 })
+    }
+
+    @Test
     fun incomingAudioWaitingBehindCallbackExpiresWithoutPlayback() = runBlocking {
         val fixture = Fixture()
         val clock = AtomicLong()
@@ -49,17 +144,19 @@ class LiveShutdownRaceTest {
     }
 
     @Test
-    fun providerReadinessOwnsMicrophoneAndTimesOutWithoutAcquiringIt() = runBlocking {
+    fun providerReadinessGatesTransmissionAndTimeoutReleasesEarlyCapture() = runBlocking {
         val fixture = Fixture()
         val live = fixture.client(readyTimeoutMs = 100)
         live.start(); fixture.ready(1); fixture.sockets.single().open(ready = false)
         withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
-        assertTrue(fixture.audio.isEmpty())
+        withTimeout(2000) { live.awaitClosed() }
+        assertTrue(fixture.audio.all { it.closed.get() == 1 })
+        assertTrue(fixture.sockets.single().binary.isEmpty())
         assertFalse(live.isConnected.value)
         assertEquals(1, fixture.sockets.size)
         fixture.sockets.single().text(readyFrame)
         live.close(); withTimeout(2000) { live.awaitClosed() }
-        assertTrue(fixture.audio.isEmpty())
+        assertTrue(fixture.audio.all { it.closed.get() == 1 })
     }
 
     @Test
@@ -69,7 +166,9 @@ class LiveShutdownRaceTest {
         live.start(); fixture.ready(1); val socket = fixture.sockets.single()
         socket.open(ready = false)
         withTimeout(2000) { while (socket.texts.isEmpty()) delay(5) }
-        assertTrue(fixture.audio.isEmpty()); assertFalse(live.isConnected.value)
+        fixture.capture(1)
+        assertFalse(live.isConnected.value)
+        assertTrue(socket.binary.isEmpty())
         socket.text(readyFrame); socket.text(readyFrame)
         withTimeout(2000) { live.isConnected.first { it } }
         val audio = fixture.audio.single()
@@ -77,12 +176,14 @@ class LiveShutdownRaceTest {
         live.finishUserTurn(); live.finishUserTurn()
         audio.input!!(byteArrayOf(2, 0)) // A native read already in flight cannot cross EOS.
         withTimeout(2000) { live.state.first { it.inputPaused } }
+        withTimeout(2000) { while (socket.texts.none { it.contains("audio_stream_end") }) delay(5) }
         assertEquals(listOf(false), audio.inputModes.toList())
         assertEquals(1, socket.binary.size)
         assertEquals(1, socket.texts.count { it.contains("audio_stream_end") })
         live.resumeUserTurn(); live.resumeUserTurn()
         audio.input!!(byteArrayOf(3, 0))
         withTimeout(2000) { live.state.first { !it.inputPaused } }
+        withTimeout(2000) { while (socket.binary.size < 2) delay(5) }
         assertEquals(listOf(false, true), audio.inputModes.toList())
         assertEquals(2, socket.binary.size)
         assertEquals(1, fixture.timings.count { it.event == "provider_ready" })
@@ -131,8 +232,10 @@ class LiveShutdownRaceTest {
         live.start(); fixture.ready(1); fixture.sockets.single().open(ready = false)
         fixture.sockets.single().text("""{"type":"tool_result","call_id":"fake","name":"create_task","ok":true,"result":{}}""")
         withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
-        assertTrue(fixture.received.isEmpty()); assertTrue(fixture.audio.isEmpty())
+        assertTrue(fixture.received.isEmpty())
         live.close(); withTimeout(2000) { live.awaitClosed() }
+        assertTrue(fixture.audio.all { it.closed.get() == 1 })
+        assertTrue(fixture.sockets.single().binary.isEmpty())
     }
 
     @Test
@@ -152,6 +255,7 @@ class LiveShutdownRaceTest {
         live.start()
         fixture.ready(1)
         val socket = fixture.sockets.single()
+        fixture.capture(1)
         live.close()
         socket.open()
         socket.text(transcript)
@@ -159,7 +263,7 @@ class LiveShutdownRaceTest {
         socket.listener.onFailure(socket, java.io.IOException("late"), null)
         withTimeout(2000) { live.awaitClosed() }
         assertEquals(1, socket.cancelled.get())
-        assertTrue(fixture.audio.isEmpty())
+        assertEquals(1, fixture.audio.single().closed.get())
         assertTrue(fixture.received.isEmpty())
         assertEquals(LiveConnectionState.Phase.STOPPED, live.state.value.phase)
     }
@@ -172,12 +276,13 @@ class LiveShutdownRaceTest {
         val live = fixture.client()
         try {
             live.start(); fixture.ready(1)
+            fixture.capture(1)
             live.close()
             fixture.sockets.single().open()
         } finally { returned.countDown() }
         withTimeout(2000) { live.awaitClosed() }
         assertEquals(1, fixture.sockets.single().cancelled.get())
-        assertTrue(fixture.audio.isEmpty())
+        assertEquals(1, fixture.audio.single().closed.get())
     }
 
     @Test
@@ -297,21 +402,24 @@ class LiveShutdownRaceTest {
     }
 
     @Test
-    fun rejectedCapabilityFrameRetriesWithoutOpeningTheMicrophone() = runBlocking {
+    fun rejectedCapabilityFrameReleasesCaptureAndRetriesWithoutSendingAudio() = runBlocking {
         val fixture = Fixture()
         val live = fixture.client(retries = listOf(1))
         live.start(); fixture.ready(1)
+        fixture.capture(1)
         fixture.sockets[0].acceptControl = false
         fixture.sockets[0].open()
         fixture.ready(2)
+        fixture.capture(2)
         fixture.sockets[1].acceptControl = false
         fixture.sockets[1].open()
         withTimeout(2000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
         assertEquals(2, fixture.sockets.size)
-        assertTrue(fixture.audio.isEmpty())
         assertFalse(live.state.value.message.contains("микрофон", ignoreCase = true))
         live.close()
         withTimeout(2000) { live.awaitClosed() }
+        assertTrue(fixture.audio.all { it.closed.get() == 1 })
+        assertTrue(fixture.sockets.all { it.binary.isEmpty() })
     }
 
     private class Fixture {
@@ -329,6 +437,7 @@ class LiveShutdownRaceTest {
                     sockets.add(it); check(socketReturn?.await(3, TimeUnit.SECONDS) != false)
                 } }, retries, closeTimeoutMs = 30, readyTimeoutMs = readyTimeoutMs, nanoTime = nanoTime)
         suspend fun ready(count: Int) = withTimeout(2000) { while (sockets.size < count) delay(5) }
+        suspend fun capture(count: Int) = withTimeout(2000) { while (audio.size < count || audio[count - 1].input == null) delay(5) }
     }
 
     private class Audio(private val blockStart: Boolean = false, private val blockPlay: Boolean = false) : LiveAudioDevice {
@@ -357,12 +466,13 @@ class LiveShutdownRaceTest {
         val cancelled = AtomicInteger()
         val binary = CopyOnWriteArrayList<ByteString>()
         val texts = CopyOnWriteArrayList<String>()
+        val wire = CopyOnWriteArrayList<String>()
         var acceptControl = true
         var queued = 0L
         override fun request() = req
         override fun queueSize() = queued
-        override fun send(text: String): Boolean { texts.add(text); return acceptControl }
-        override fun send(bytes: ByteString): Boolean { binary.add(bytes); return true }
+        override fun send(text: String): Boolean { texts.add(text); wire.add(text); return acceptControl }
+        override fun send(bytes: ByteString): Boolean { binary.add(bytes); wire.add("pcm"); return true }
         override fun close(code: Int, reason: String?) = true
         override fun cancel() { cancelled.incrementAndGet() }
         fun open(ready: Boolean = true) {

@@ -59,9 +59,15 @@ class VoiceSessionLifecycleTest {
                 callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Подключение"))
                 instrumentation.waitForIdleSync()
                 assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас"))
-                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Микрофон включён"))
+                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Слушаю, подключаю модель…", captureStarted = true))
                 waitUntil { clickText(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас") }
                 assertEquals(1, finishes.get())
+                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Фраза сохранена, подключаю модель…", inputPaused = true, captureStarted = true))
+                instrumentation.waitForIdleSync()
+                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Говорить дальше"))
+                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Микрофон включён"))
+                waitUntil { clickText(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас") }
+                assertEquals(2, finishes.get())
                 callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Обрабатываю запрос…", inputPaused = true))
                 waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Говорить дальше") }
                 assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас"))

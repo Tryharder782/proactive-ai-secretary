@@ -95,13 +95,14 @@ class LiveSocketClientTest {
     }
 
     @Test
-    fun authenticationFailureDoesNotOpenMicrophoneOrRetry() = runBlocking {
+    fun authenticationFailureReleasesEarlyMicrophoneWithoutRetry() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(403))
         val live = start()
         withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
         assertTrue(live.state.value.message.contains("доступ"))
         assertFalse(live.state.value.message.contains("test-token"))
-        assertTrue(devices.isEmpty())
+        withTimeout(5000) { live.awaitClosed() }
+        assertTrue(devices.all { it.closed == 1 })
         assertEquals(1, server.requestCount)
     }
 
@@ -111,7 +112,8 @@ class LiveSocketClientTest {
         val live = start()
         withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
         assertEquals(3, server.requestCount)
-        assertTrue(devices.isEmpty())
+        withTimeout(5000) { live.awaitClosed() }
+        assertTrue(devices.all { it.closed == 1 })
         assertTrue(live.state.value.message.contains("попытки закончились"))
     }
 
@@ -143,17 +145,19 @@ class LiveSocketClientTest {
         withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
         assertEquals("Лимит команд исчерпан.", live.state.value.message)
         assertEquals(1, server.requestCount)
-        assertTrue(devices.isEmpty())
+        withTimeout(5000) { live.awaitClosed() }
+        assertTrue(devices.all { it.closed == 1 })
     }
 
     @Test
-    fun malformedFrameBeforeReadinessIsControlledErrorWithoutAudio() = runBlocking {
+    fun malformedFrameBeforeReadinessIsControlledErrorReleasingEarlyCapture() = runBlocking {
         server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send("{") }
         }))
         val live = start()
         withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ERROR } }
-        assertTrue(devices.isEmpty())
+        withTimeout(5000) { live.awaitClosed() }
+        assertTrue(devices.all { it.closed == 1 })
         assertTrue(live.state.value.message.contains("Некорректный"))
         assertEquals(1, server.requestCount)
     }
@@ -166,7 +170,8 @@ class LiveSocketClientTest {
         val live = start()
         withTimeout(5000) { live.state.first { it.phase == LiveConnectionState.Phase.ENDED } }
         assertEquals(1, server.requestCount)
-        assertTrue(devices.isEmpty())
+        withTimeout(5000) { live.awaitClosed() }
+        assertTrue(devices.all { it.closed == 1 })
     }
 
     private open class ReplyingListener : WebSocketListener() {

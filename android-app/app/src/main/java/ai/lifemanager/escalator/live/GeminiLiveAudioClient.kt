@@ -86,7 +86,7 @@ class GeminiLiveAudioClient(
                             lost(signal.attempt, null); continue
                         }
                         milestone(signal.attempt, "socket_open", "client")
-                        publish(signal.attempt, LiveConnectionState.Phase.CONNECTING, "Подключаю голосовую модель…")
+                        publishCaptureState(signal.attempt)
                         signal.attempt.readyJob = scope.launch { delay(readyTimeoutMs); offer(Signal.ReadyTimeout(signal.attempt)) }
                     }
                     is Signal.Text -> {
@@ -95,7 +95,12 @@ class GeminiLiveAudioClient(
                             continue
                         }
                         if (event is LiveEvent.Ready) {
-                            if (signal.attempt.ready.compareAndSet(false, true)) startAudio(signal.attempt)
+                            if (signal.attempt.ready.compareAndSet(false, true)) {
+                                signal.attempt.readyJob?.cancel()
+                                synchronized(lock) { signal.attempt.input.markReady() }
+                                milestone(signal.attempt, "provider_ready", "client", signal.createdNs)
+                                publishCaptureState(signal.attempt)
+                            }
                             continue
                         }
                         if (!signal.attempt.ready.get() && event !is LiveEvent.Error && event !is LiveEvent.SessionEnd && event !is LiveEvent.Ignored) {
@@ -152,8 +157,10 @@ class GeminiLiveAudioClient(
                         end(LiveConnectionState.Phase.ENDED, "Голосовой сеанс завершён. Можно подключиться снова.") else lost(signal.attempt, null)
                     is Signal.Retry -> connect(true)
                     is Signal.ReadyTimeout -> if (!signal.attempt.ready.get()) end(LiveConnectionState.Phase.ERROR, "Голосовая модель не подключилась вовремя. Подключитесь снова.")
-                    is Signal.InputMode -> publish(signal.attempt, LiveConnectionState.Phase.CONNECTED,
-                        if (signal.paused) "Обрабатываю запрос…" else "Микрофон включён — можно говорить")
+                    is Signal.InputMode -> publishCaptureState(signal.attempt)
+                    is Signal.CaptureStarted -> publishCaptureState(signal.attempt)
+                    is Signal.InputExpired -> end(LiveConnectionState.Phase.ERROR,
+                        "Подключение задержалось: начало фразы не удалось сохранить целиком. Подключитесь снова и повторите фразу.")
                     is Signal.Output -> {
                         if (signal.epoch != signal.attempt.outputEpoch.get() || signal.turn != signal.attempt.turn.get()) continue
                         milestone(signal.attempt, when (signal.event.kind) {
@@ -176,21 +183,67 @@ class GeminiLiveAudioClient(
 
     fun startFullDuplexStream() = start()
 
-    private suspend fun startAudio(owner: Attempt) {
-        owner.readyJob?.cancel()
-        milestone(owner, "provider_ready", "client")
+    private suspend fun publishCaptureState(owner: Attempt) {
+        val phase = if (owner.ready.get() && owner.captureStarted.get()) LiveConnectionState.Phase.CONNECTED else LiveConnectionState.Phase.CONNECTING
+        val repeatNotice = if (owner.restarted && owner.turn.get() == 1 && !owner.sawRecognition.get()) "Связь прерывалась — повторите фразу. " else ""
+        publish(owner, phase, repeatNotice + when {
+            owner.inputPaused.get() && !owner.ready.get() -> "Фраза сохранена, подключаю модель…"
+            owner.inputPaused.get() -> "Обрабатываю запрос…"
+            owner.captureStarted.get() && !owner.ready.get() -> "Слушаю, подключаю модель…"
+            owner.captureStarted.get() -> "Микрофон включён — можно говорить"
+            else -> "Включаю микрофон…"
+        })
+    }
+
+    private suspend fun startCapture(owner: Attempt) {
         try {
             val audio = OwnedAudio(audioFactory())
             if (!owner.install(audio)) { audio.close(); return }
             if (!current(owner)) return
             audio.device.setOutputObserver { event -> offer(Signal.Output(owner, event, owner.turn.get(), owner.outputEpoch.get())) }
             audio.device.start({ pcm -> synchronized(lock) {
-                if (isCurrent(owner) && !owner.inputPaused.get() && !owner.send(pcm)) offer(Signal.Overflow(owner))
+                if (isCurrent(owner) && !owner.inputPaused.get()) {
+                    try {
+                        if (!owner.input.isStartup && owner.socketQueuedBytes() + owner.input.queuedBytes + pcm.size > 32000) {
+                            offer(Signal.Overflow(owner))
+                        } else owner.input.add(pcm, nanoTime())
+                    } catch (_: Exception) { offer(Signal.InputExpired(owner)) }
+                }
             } }, { offer(Signal.AudioFailed(owner)) })
+            if (!current(owner)) return
+            owner.captureStarted.set(true)
             milestone(owner, "microphone_started", "client")
-            publish(owner, LiveConnectionState.Phase.CONNECTED, "Микрофон включён — можно говорить")
+            offer(Signal.CaptureStarted(owner))
         } catch (error: CancellationException) { throw error }
-        catch (_: Exception) { end(LiveConnectionState.Phase.ERROR, "Не удалось включить микрофон. Проверьте разрешение и вернитесь в приложение.") }
+        catch (_: Exception) { offer(Signal.AudioFailed(owner)) }
+    }
+
+    private suspend fun pumpInput(owner: Attempt) {
+        try {
+            while (currentCoroutineContext().isActive && current(owner)) {
+                val waitMs = synchronized(lock) {
+                    if (!isCurrent(owner)) return
+                    val now = nanoTime()
+                    val frame = owner.input.peek(now)
+                    val pacedWait = owner.inputPacer.waitMs(now)
+                    if (!owner.ready.get()) { owner.inputPacer.reset(); 5L }
+                    else if (frame == null) { if (pacedWait == 0L) owner.inputPacer.reset(); 5L }
+                    else if (pacedWait > 0) pacedWait
+                    else if (owner.socketQueuedBytes() + (frame.pcm?.size ?: 0) > 32000) 5L
+                    else {
+                        val accepted = frame.pcm?.let(owner::send) ?: owner.sendAudioStreamEnd()
+                        if (!accepted) { offer(Signal.Failed(owner, null)); return }
+                        frame.pcm?.let { owner.inputPacer.sent(it.size, now) }
+                        val startup = owner.input.isStartup
+                        owner.input.remove()
+                        if (startup && !owner.input.isStartup) milestone(owner, "startup_audio_drained", "client")
+                        0L
+                    }
+                }
+                if (waitMs > 0) delay(waitMs) else yield()
+            }
+        } catch (error: CancellationException) { throw error }
+        catch (_: Exception) { offer(Signal.InputExpired(owner)) }
     }
 
     private fun milestone(owner: Attempt, name: String, source: String, atNs: Long = nanoTime(), turn: Int = owner.turn.get()) {
@@ -200,8 +253,9 @@ class GeminiLiveAudioClient(
     private suspend fun connect(retry: Boolean) {
         val next = synchronized(lock) {
             if (terminal) return
-            Attempt().also { attempt = it; attempts.add(it) }
+            Attempt(retry).also { attempt = it; attempts.add(it) }
         }
+        next.launchCapture()
         publish(next, if (retry) LiveConnectionState.Phase.RECONNECTING else LiveConnectionState.Phase.CONNECTING,
             if (retry) "Повторное подключение ($retries/${retryDelaysMs.size})…" else "Подключаю голосовую связь…")
         currentCoroutineContext().ensureActive()
@@ -253,7 +307,7 @@ class GeminiLiveAudioClient(
     private suspend fun publish(owner: Attempt, phase: LiveConnectionState.Phase, message: String, allowClosedAttempt: Boolean = false) {
         val update = synchronized(lock) {
             if (!isCurrent(owner, allowClosedAttempt)) return
-            LiveConnectionState(phase, message, owner.inputPaused.get()).also { connectionState.value = it; connected.value = phase == LiveConnectionState.Phase.CONNECTED }
+            LiveConnectionState(phase, message, owner.inputPaused.get(), owner.captureStarted.get() && !owner.isClosed()).also { connectionState.value = it; connected.value = phase == LiveConnectionState.Phase.CONNECTED }
         }
         currentCoroutineContext().ensureActive()
         callbacks.onState(update)
@@ -289,10 +343,10 @@ class GeminiLiveAudioClient(
     override fun finishUserTurn() {
         val owner = synchronized(lock) {
             val value = attempt ?: return
-            if (!isCurrent(value) || !value.ready.get() || value.inputPaused.getAndSet(true)) return
+            if (!isCurrent(value) || !value.captureStarted.get() || value.inputPaused.getAndSet(true)) return
             value.beginTurn()
             milestone(value, "manual_input_end", "client")
-            if (!value.sendAudioStreamEnd()) offer(Signal.Failed(value, null))
+            try { value.input.end(nanoTime()) } catch (_: Exception) { offer(Signal.InputExpired(value)) }
             value
         }
         owner.audio()?.device?.setInputEnabled(false)
@@ -349,7 +403,18 @@ class GeminiLiveAudioClient(
         fun close() { if (closed.compareAndSet(false, true)) runCatching { device.close() } }
     }
 
-    private inner class Attempt {
+    private inner class Attempt(val restarted: Boolean) {
+        val input = LiveInputBuffer()
+        val inputPacer = LiveInputPacer()
+        val captureStarted = AtomicBoolean()
+        private var captureJob: Job? = null
+        private var inputJob: Job? = null
+        fun launchCapture() {
+            val capture = scope.launch(start = CoroutineStart.LAZY) { startCapture(this@Attempt) }
+            val pump = scope.launch(start = CoroutineStart.LAZY) { pumpInput(this@Attempt) }
+            val rejected = synchronized(guard) { captureJob = capture; inputJob = pump; ended }
+            if (rejected) { capture.cancel(); pump.cancel() } else { capture.start(); pump.start() }
+        }
         val id = UUID.randomUUID().toString()
         val startedNs = nanoTime()
         val turn = AtomicInteger(1)
@@ -387,6 +452,7 @@ class GeminiLiveAudioClient(
             if (reject) cancelSocket(value)
         }
         fun send(pcm: ByteArray): Boolean = synchronized(guard) { !ended && (socket?.queueSize() ?: Long.MAX_VALUE) + pcm.size <= 32000 && socket?.send(pcm.toByteString()) == true }
+        fun socketQueuedBytes(): Long = synchronized(guard) { socket?.queueSize() ?: 0L }
         fun sendAudioStreamEnd(): Boolean = synchronized(guard) { !ended && opened.get() && socket?.send("{\"type\":\"audio_stream_end\"}") == true }
         fun sendControl(text: String): Boolean = synchronized(guard) { !ended && opened.get() && socket?.send(text) == true }
         fun cancelSocket(value: WebSocket) {
@@ -400,6 +466,9 @@ class GeminiLiveAudioClient(
                 audio to socket
             }
             try {
+                captureJob?.cancel()
+                inputJob?.cancel()
+                synchronized(lock) { input.clear() }
                 readyJob?.cancel()
                 resources.first?.close()
                 val value = resources.second ?: return
@@ -417,6 +486,8 @@ class GeminiLiveAudioClient(
         }
         suspend fun awaitClosed() {
             disposed.await()
+            captureJob?.join()
+            inputJob?.join()
             val resources = synchronized(guard) { audio to closeJob }
             resources.first?.device?.awaitClosed()
             resources.second?.join()
@@ -431,6 +502,8 @@ class GeminiLiveAudioClient(
         data class Output(override val attempt: Attempt, val event: AudioOutputEvent, val turn: Int, val epoch: Long) : Signal
         data class ReadyTimeout(override val attempt: Attempt) : Signal
         data class InputMode(override val attempt: Attempt, val paused: Boolean) : Signal
+        data class CaptureStarted(override val attempt: Attempt) : Signal
+        data class InputExpired(override val attempt: Attempt) : Signal
         data class Failed(override val attempt: Attempt, val status: Int?) : Signal
         data class Closed(override val attempt: Attempt, val code: Int) : Signal
         data class AudioFailed(override val attempt: Attempt) : Signal
