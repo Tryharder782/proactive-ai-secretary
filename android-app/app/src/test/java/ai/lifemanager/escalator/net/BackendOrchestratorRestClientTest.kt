@@ -29,6 +29,20 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 class BackendOrchestratorRestClientTest {
+    @Test
+    fun ordinaryQuestionUsesReadOnlyRouteAndRejectsUnknownRouting() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"route":"answer","answer":"Токио.","model":"configured-model","weather":[],"usage":{}}"""))
+        val response = client.answerQuestion("Столица Японии?")
+        assertTrue(response is BackendResult.Success)
+        assertEquals("Токио.", (response as BackendResult.Success).value.answer)
+        val request = server.takeRequest()
+        assertEquals("/prefix/api/v1/assistant/question", request.path)
+        assertEquals("Bearer $token", request.getHeader("Authorization"))
+        assertEquals("Столица Японии?", kotlinx.serialization.json.Json.parseToJsonElement(request.body.readUtf8()).jsonObject["question"]?.jsonPrimitive?.content)
+        server.enqueue(MockResponse().setBody("""{"route":"execute_anything","answer":"Готово"}"""))
+        assertTrue(client.answerQuestion("Вопрос") is BackendResult.Failure)
+    }
+
     private lateinit var server: MockWebServer
     private lateinit var http: OkHttpClient
     private lateinit var client: BackendOrchestratorRestClient

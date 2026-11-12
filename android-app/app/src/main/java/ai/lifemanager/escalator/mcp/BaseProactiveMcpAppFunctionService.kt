@@ -26,6 +26,25 @@ abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
     private val backendRestClient get() = AppFunctionClientProvider.createClient()
 
     /**
+     * Answers an ordinary question through Flash, with fresh sourced weather for an explicit city.
+     * @param question Complete question, including city/country and today/tomorrow for weather; up to 2000 characters.
+     * @return Russian answer or an explicit failure; actions are forwarded to the ordinary task dispatcher.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun answer_question(question: String): String {
+        nonblank(question, "Вопрос")
+        if (question.length > 2000) invalid("Вопрос должен быть не длиннее 2000 символов.")
+        return when (val response = backendRestClient.answerQuestion(question)) {
+            is ai.lifemanager.escalator.net.BackendResult.Failure -> response.message
+            is ai.lifemanager.escalator.net.BackendResult.Success -> {
+                if (response.value.route == "answer") response.value.answer
+                else AndroidVoiceTurnClient.send(applicationContext, backendRestClient, question,
+                    TriggerSource.POWER_BUTTON).userMessage()
+            }
+        }
+    }
+
+    /**
      * Cancels the exact app-owned timer; does not dismiss study reminders or external Clock alarms.
      * @param taskId Timer UUID returned by the assistant when the countdown was created.
      * @return Russian result based on server acknowledgement and actual local signal cleanup.

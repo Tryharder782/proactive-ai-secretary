@@ -22,6 +22,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import ai.lifemanager.escalator.net.dto.QuestionResponse
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -52,6 +55,12 @@ class BackendOrchestratorRestClient(
         .followSslRedirects(false)
         .build()
 ) {
+    suspend fun answerQuestion(question: String): BackendResult<QuestionResponse> =
+        post("/api/v1/assistant/question", buildJsonObject { put("question", question) }.toString()) { raw ->
+            val reply = BackendJson.format.decodeFromString<QuestionResponse>(raw)
+            require(reply.route in setOf("answer", "orchestrator_required") && reply.answer.isNotBlank())
+        }
+
     suspend fun sendVoiceTurn(
         transcript: String,
         triggerSource: TriggerSource,

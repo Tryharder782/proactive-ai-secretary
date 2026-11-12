@@ -1,6 +1,7 @@
 """Shared tool execution for REST and Live callers, independent of their transports."""
 
 import json
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -16,6 +17,7 @@ from app.db.repository import MemoryRepository
 from app.runtime import AppState
 from app.schemas.persona import UserPersonaState
 from app.schemas.tools import (
+    AnswerQuestionArgs,
     CreateTaskArgs,
     CancelTimerArgs,
     DelegateHomeworkWorkerArgs,
@@ -29,6 +31,8 @@ from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
 from app.services.task_schedule import normalize_task_time
 from app.services.timer_labels import creation_labels, cancellation_label
+from app.services.questions import answer_question
+from app.services.usage import UsageMeter
 from app.workers.homework import run_background_homework_worker
 
 logger = logging.getLogger("proactive_ai_backend")
@@ -43,6 +47,7 @@ class ToolContext:
     created_timers: dict[str, AndroidAlarmDirective] = field(default_factory=dict)
     recognized_text: str = ""
     recognition_complete: bool = True
+    usage_meter: UsageMeter | None = None
 
 
 @dataclass
@@ -92,6 +97,7 @@ async def dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 
 async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     known = {
+        "answer_question",
         "create_task",
         "cancel_timer",
         "delegate_homework_worker",
@@ -106,7 +112,19 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         args = json.loads(args)
     outcome = ToolOutcome({})
 
-    if name == "cancel_timer":
+    if name == "answer_question":
+        parsed = AnswerQuestionArgs.model_validate(args)
+        if not parsed.question.strip():
+            raise ValueError("Empty question")
+        try:
+            async with asyncio.timeout(35):
+                outcome.payload = await answer_question(parsed.question.strip(), ctx.state, ctx.persona.timezone_info,
+                                                        parent_meter=ctx.usage_meter)
+        except TimeoutError:
+            return ToolOutcome({"error": "answer_timeout", "answer": "Не удалось дождаться ответа. Попробуйте ещё раз."}, is_error=True)
+        outcome.is_error = outcome.payload.get("route") == "orchestrator_required"
+
+    elif name == "cancel_timer":
         parsed = CancelTimerArgs.model_validate(args)
         recognized_title = cancellation_label(ctx.recognized_text, complete=ctx.recognition_complete)
         if not ctx.recognition_complete and recognized_title is None and cancellation_label(ctx.recognized_text) is not None:

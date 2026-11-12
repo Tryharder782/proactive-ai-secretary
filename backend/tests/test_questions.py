@@ -12,6 +12,7 @@ import pytest
 from app.api import questions as api
 from app.main import create_app
 from app.services import questions, weather
+from app.services.usage import UsageMeter
 from tests.fakes import FakeLLMClient
 from tests.test_interactions import completed
 from tests.test_interactions import state as state
@@ -114,6 +115,16 @@ async def test_ordinary_answer_is_one_flash_request_without_tasks_or_history(sta
     assert request["model"] == state.settings.model_orchestrator and request["previous_interaction_id"] is None
     assert set(json.loads(request["input"])) == {"now", "timezone", "question"}
     assert {tool["name"] for tool in request["tools"]} == {"lookup_weather", "route_request"}
+
+
+async def test_nested_question_usage_is_included_in_the_outer_turn(state):
+    response = completed("i-1", "Токио.")
+    response["usage"] = {"total_input_tokens": 120, "total_cached_tokens": 0, "total_output_tokens": 4}
+    state.genai_client = FakeLLMClient([response])
+    parent = UsageMeter()
+    await questions.answer_question("Столица Японии?", state, TOKYO, parent_meter=parent)
+    assert parent.snapshot() == {"requests": 1, "total_input_tokens": 120, "total_cached_tokens": 0,
+                                 "total_output_tokens": 4}
 
 
 async def test_weather_round_uses_verified_function_result_and_chaining(state, monkeypatch):

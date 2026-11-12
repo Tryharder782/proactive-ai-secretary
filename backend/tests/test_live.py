@@ -179,7 +179,7 @@ async def test_audio_transcripts_and_multiple_turns_keep_dynamic_state_out_of_sy
     assert dynamic["turn_complete"] is False
     assert "ACTIVE_TASKS_36H" in dynamic["turns"].parts[0].text
     assert "Сети" in dynamic["turns"].parts[0].text
-    assert len(config.tools[0].function_declarations) == 7
+    assert len(config.tools[0].function_declarations) == 8
     assert all(declaration.behavior == types.Behavior.BLOCKING for declaration in config.tools[0].function_declarations)
     create = next(tool for tool in config.tools[0].function_declarations if tool.name == "create_task")
     assert create.parameters_json_schema["properties"]["title"]["type"] == "string"

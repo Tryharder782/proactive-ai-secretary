@@ -10,8 +10,9 @@ COUNTERS = ("total_input_tokens", "total_cached_tokens", "total_output_tokens")
 
 
 class UsageMeter:
-    def __init__(self, scope: str = "orchestrator") -> None:
+    def __init__(self, scope: str = "orchestrator", parent: "UsageMeter | None" = None) -> None:
         self.scope = scope
+        self.parent = parent
         self.requests = 0
         self.totals = dict.fromkeys(COUNTERS, 0)
         self.unknown: set[str] = set()
@@ -37,6 +38,11 @@ class UsageMeter:
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
+        if self.parent is not None:
+            self.parent.requests += self.requests
+            self.parent.unknown.update(self.unknown)
+            for key in COUNTERS:
+                self.parent.totals[key] += self.totals[key]
         logger.info(
             "%s_usage %s",
             self.scope,

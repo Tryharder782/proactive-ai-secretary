@@ -31,6 +31,7 @@ def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
 
 
 ARGS = {
+    "answer_question": {"question": "Столица Японии?"},
     "cancel_timer": {"task_id": TASK_ID},
     "create_task": task_call("test")["arguments"],
     "reschedule_task": {
@@ -57,6 +58,12 @@ ARGS = {
 }
 
 
+async def test_question_timeout_is_not_a_database_error(ctx, monkeypatch):
+    monkeypatch.setattr(tools, "answer_question", AsyncMock(side_effect=TimeoutError()))
+    result = await dispatch("answer_question", {"question": "Столица Японии?"}, ctx)
+    assert result.is_error and result.payload["error"] == "answer_timeout"
+
+
 @pytest.mark.parametrize("name", list(ARGS))
 async def test_each_declared_tool_returns_result_and_side_effects(
     ctx: ToolContext, name: str, monkeypatch: pytest.MonkeyPatch
@@ -71,6 +78,7 @@ async def test_each_declared_tool_returns_result_and_side_effects(
     monkeypatch.setattr(tools, "synthesize_tts_kick", tts)
     monkeypatch.setattr(tools, "compute_embedding", embedding)
     monkeypatch.setattr(tools, "spawn_isolated_study_subagent", spawn)
+    monkeypatch.setattr(tools, "answer_question", AsyncMock(return_value={"route": "answer", "answer": "Токио."}))
     result = await dispatch(name, json.dumps(ARGS[name]), ctx)
     assert not result.is_error
     assert result.action["tool"] == name

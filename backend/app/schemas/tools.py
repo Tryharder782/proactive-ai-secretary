@@ -173,7 +173,14 @@ class SyncAndroidAlarmStateArgs(BaseModel):
 # Compatible with both Backend Google GenAI SDK and Android 17 MCP AppFunctions
 # =============================================================================
 
+class AnswerQuestionArgs(BaseModel):
+    question: str = Field(min_length=1, max_length=2000, description="The complete current ordinary question, including explicitly named city/country and day if weather is requested.")
+
+
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
+    {"type": "function", "name": "answer_question",
+     "description": "Answer any ordinary factual/general question through Flash, including fresh weather. No actions, exams or homework; preserve explicit location.",
+     "parameters": to_function_parameters(AnswerQuestionArgs)},
     {
         "type": "function",
         "name": "cancel_timer",

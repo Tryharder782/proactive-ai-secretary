@@ -76,7 +76,8 @@
 | P-22 | Preserve speech spoken during assistant connection | done | P-09 |
 | P-23 | Prevent ordinary Live playback aborts | done | P-09 |
 | P-24 | Keep the assistant microphone eligible and detect OS silencing | done | P-09 |
-| P-12 | Ordinary Flash questions with grounded current weather | todo | B-04, P-09 |
+| P-25 | Cancel obsolete read-only question work on Live interruption | todo | P-12a |
+| P-12 | Ordinary Flash questions with grounded current weather | doing | B-04, P-09 |
 | P-12a | Read-only Flash question API and bounded weather source | done | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
 | P-14 | Working assistant entry points and everyday home screen | todo | A-07, A-09 |
@@ -1122,16 +1123,32 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   running and the session service is no longer foreground. No role/AppOps workaround or data reset used.
   Two diagnostic EOS-notice-to-render values are 568/1090ms; these are not acoustic EOS or P-11 acceptance.
 
-### P-12 — Ordinary assistant questions through Flash · todo
+### P-12 — Ordinary assistant questions through Flash · doing
 - **Implementation split (2026-11-13):** P-12a delivers the separate backend question/weather route;
   this parent remains open for Live/AppFunctions/UI wiring and physical ordinary-question acceptance.
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
 and the tool set has no current-weather/web data. The task disciplinarian prompt is also used for general voice.
 - **Phone evidence (2026-11-12):** The correct 42+17 answer included an unsolicited reprimand about needing AI.
   Ordinary-question responses must be neutral/helpful; keep study-discipline behavior scoped to study flows.
-- [ ] Route ordinary questions to a supported Flash interaction flow while preserving isolated study/homework rules
-- [ ] Provide current weather with an explicit city/location policy, user-local date, source and retrieval time
-- [ ] Test ordinary factual questions, tomorrow's weather, missing location/data and tool-versus-answer routing
+- [x] Route ordinary questions to a supported Flash interaction flow while preserving isolated study/homework rules
+- [x] Provide current weather with an explicit city/location policy, user-local date, source and retrieval time
+- [x] Test ordinary factual questions, tomorrow's weather, missing location/data and tool-versus-answer routing with fakes
+- [ ] Deploy compatible API/APK and verify ordinary voice, explicit-city weather and missing-location clarification on the phone
+- **Integration implementation (2026-11-13):** New shared answer_question dispatch is available in REST/Live,
+  uses the P-12a Flash flow and is exposed as an Android AppFunction with a direct question HTTP path.
+  Action/study requests from that AppFunction fall back to the existing confirmed-effects/task flow.
+  Default router tone is neutral, ordinary voice questions must use Flash and read its answer. Nested Flash
+  usage is included in outer REST turn accounting. No emulator run. Deployment/phone acceptance pending.
+  Character-only guards become 1850/3900 (actual char/4=1824/3879); these are not a new measured token baseline.
+
+### P-25 — Cancel stale read-only work after Live interruption · todo
+- **Depends on:** P-12a
+- Existing Live cancellation suppresses stale results but deliberately does not abort dispatch because task
+  mutations may have committed. The new read-only question branch can safely support earlier cancellation;
+  today it may keep working until completion/deadline and delay the next queued request.
+- [ ] Cancel only read-only question execution; preserve committed mutation/receipt/background-job fences
+- [ ] Count already-issued/unknown provider usage honestly; do not infer refunds from cancellation
+- [ ] Verify interrupt-then-question without stale speech, duplicate work or lost task effects
 
 ### P-12a — Read-only Flash question API and weather source · done
 - **Depends on:** B-04, P-09
@@ -1318,6 +1335,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Codex | P-12 voice integration implemented | Added shared answer_question dispatch and matching Android AppFunction/direct HTTP client; ordinary Live questions use the read-only Flash flow, action/study AppFunction requests retain the established confirmed-effects path. Neutral router tone replaces unsolicited discipline for ordinary questions. Child Flash counters aggregate into enclosing REST usage without treating missing counters as zero. Backend Ruff passes: 524 tests passed in the full run, two explicit seven-tool/schema expectations were updated for eight tools and passed separately, and a new timeout classification test passes. Android assembleDebug and 24 targeted HTTP JVM tests pass; generated KSP inventory includes answer_question. No emulator or real Gemini generation. ADR-058 integration notes and P-25 safe read-only cancellation follow-up recorded. Deployment and owner phone acceptance pending; P-12 remains doing. |
 
 | 2026-11-13 | Codex | P-12a backend done; P-12 integration remains | Added authenticated bounded single-question Flash API, neutral static header, private read-only weather/routing tools and scoped optional token counters. Weather uses explicit city/ambiguity, inhabited-place filtering, user-local today/tomorrow frozen at request start, verified source units/date/ranges, source/UTC retrieval metadata and bounded HTTPS. Failures return deterministic clarification/error without another paid round. General questions load only owner timezone, never tasks/history; actions/exam/homework return routing metadata without executing. 29 new fake/DB tests; Ruff passes, 523 full-suite tests passed plus corrected additive OpenAPI baseline and all 36 affected tests passed on targeted verification. Free weather HTTP smoke succeeded; no emulator/Android rebuild/real Gemini generation. ADR-058 added. Ordinary voice integration, app UI and deployment are explicitly still P-12. |
 

@@ -15,12 +15,13 @@ from app.services.usage import UsageMeter
 from app.services.weather import WeatherQuery, lookup_weather
 
 
-async def answer_question(question: str, state: AppState, user_timezone: ZoneInfo) -> dict[str, Any]:
+async def answer_question(question: str, state: AppState, user_timezone: ZoneInfo,
+                          *, parent_meter: UsageMeter | None = None) -> dict[str, Any]:
     now = datetime.now(user_timezone)
     weather: list[dict[str, Any]] = []
     seen: set[str] = set()
     result: dict[str, Any] = {"route": "answer", "answer": "Не удалось получить ответ. Попробуйте ещё раз."}
-    with UsageMeter(scope="assistant") as meter:
+    with UsageMeter(scope="assistant", parent=parent_meter) as meter:
         interaction = await create_interaction(
             state.genai_client,
             usage_meter=meter,

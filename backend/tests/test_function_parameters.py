@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.schemas.function_parameters import to_function_parameters
 from app.schemas.tools import (
     ORCHESTRATOR_TOOL_DECLARATIONS,
+    AnswerQuestionArgs,
     CreateTaskArgs,
     CancelTimerArgs,
     DelegateHomeworkWorkerArgs,
@@ -21,6 +22,7 @@ from app.schemas.tools import (
 )
 
 TOOL_MODELS = (
+    AnswerQuestionArgs,
     CancelTimerArgs,
     CreateTaskArgs,
     RescheduleTaskArgs,
