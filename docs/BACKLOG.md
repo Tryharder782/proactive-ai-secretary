@@ -70,10 +70,11 @@
 | P-07 | Remote client & server diagnostics telemetry | done | B-12, P-06 |
 | P-08 | Low-latency Live settings and timer handling | done | B-10, A-09, P-07 |
 | **Phase 6 — real assistant beta readiness (2026-11-10 audit)** ||||
-| P-09 | Match deployed API and installed APK to a verifiable release | todo | P-06, P-07 |
+| P-09 | Match deployed API and installed APK to a verifiable release | done | P-06, P-07 |
 | P-10 | Reliable typed timers and truthful device execution receipts | todo | P-08 |
 | P-11 | Measure and fix real voice end-of-speech responsiveness | todo | P-09 |
-| P-22 | Preserve speech spoken during assistant connection | doing | P-09 |
+| P-22 | Preserve speech spoken during assistant connection | done | P-09 |
+| P-23 | Prevent ordinary Live playback aborts | doing | P-09 |
 | P-12 | Ordinary Flash questions with grounded current weather | todo | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
 | P-14 | Working assistant entry points and everyday home screen | todo | A-07, A-09 |
@@ -1027,7 +1028,7 @@ Phone acceptance is still required; do not infer acoustic EOS, Russian recogniti
 provider VAD settings, transcription receipt, AudioTrack writes or emulator silence. ADR-054 and
 `docs/audits/P-11-voice-measurement.md` define the remaining measurement and compatible rollout.
 
-### P-22 — Preserve speech spoken during assistant connection · doing
+### P-22 — Preserve speech spoken during assistant connection · done
 - **Depends on:** P-09
 - **Owner report (2026-11-12):** Manual finish/resume seems normal, but speaking immediately after invocation
   loses the beginning and may leave only the last fragment. P-11's microphone-after-provider-ready policy is
@@ -1037,13 +1038,31 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
 - [x] Preserve PCM/EOS order, manual pause/resume and steady-state backlog limits; fail visibly on startup overflow/expiry
 - [x] Discard buffered audio on close/auth failure/retry, with no cross-attempt replay or transcript logging
 - [x] Cover delayed setup, immediate speech, EOS, overflow, closure/acquisition races and native/UI behavior
-- [ ] Run required checks and verify immediate speech on the owner's phone; P-11's broader latency gates remain separate
+- [x] Run required checks and verify immediate speech on the owner's phone; P-11's broader latency gates remain separate
 - **Implementation evidence (2026-11-12):** Ruff/493 PostgreSQL-backed tests, 124 JVM tests, APK/test APK
   builds and lint pass. Twenty-three selected API 37 tests pass, including real native capture/playback and
   manual finish during connection. New fake-clock/race tests cover exact initial bytes/EOS, native acquisition
   while socket setup is blocked, expiry/overflow, stale attempts, jitter and paced EOS after an empty queue.
   Real paced synthetic create/cancel preserves both full Russian phrases without real effects. ADR-055 records
   failed fast-burst probes and why original PCM timing is retained. Phone update/acceptance is pending.
+- **Phone result (2026-11-12):** Installed clean matching 1baaaf2 API/APK with the same certificate and retained
+  first-install timestamp/data. Owner spoke immediately after invocation; screenshot shows the complete
+  «Распознано: Сколько будет 42 + 17?» and the correct 59 reply. Capture started at 324ms, before app socket
+  open=1301ms/provider-ready=1747ms. Prefix preservation passes. Speech then aborted with a playback error;
+  that separately discovered defect is P-23 and prevents complete assistant/P-11 acceptance.
+
+### P-23 — Diagnose and prevent ordinary Live playback aborts · doing
+- **Depends on:** P-09
+- **Owner report (2026-11-12):** On the P-22 phone build, the immediate 42+17 question received a reply,
+  then speech stopped with «Не удалось воспроизвести голос». Initial capture now starts at 324ms,
+  before socket open (1301ms) and provider ready (1747ms), but physical acceptance cannot pass with this abort.
+- [ ] Reproduce and identify the precise playback failure rather than guessing from a generic error
+- [ ] Keep bounded, interruptible audio while accepting normal provider generation ahead of playback
+- [ ] Add regression coverage and numeric failure diagnostics without recording speech content
+- [ ] Pass required checks and verify complete audible playback on the owner's phone
+- **Reproduction:** A side-effect-free real Live text probe produced a 6.51s ordinary spoken phrase, with
+  5.728s generated ahead of realtime playback (312480 PCM bytes, 16 even-sized chunks). This exceeds the
+  four-second native queue even after the small hardware buffer; the generic playback catch hides its cause.
 
 ### P-12 — Ordinary assistant questions through Flash · todo
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
@@ -1221,6 +1240,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-12 | Owner / Codex | P-22 phone prefix verified; P-23 found | Deployed clean 1baaaf228ee14bef4147180826d9fb599d9ec9ea API-only with private source/image/DB rollback retained, then installed matching same-certificate APK with data retained and exact installed-file hash checked. Protected public endpoints and actual WSS readiness pass, SDK 2.34.0. Owner's immediate 42+17 phrase is fully visible in the captured recognition line and correct reply; microphone starts at 324ms before provider-ready=1747ms. P-22 prefix acceptance passes. Owner reports reply audio cuts out; screenshot confirms generic playback error. P-23 tracks the separate four-second output-queue assumption; a real no-effect ordinary 6.51s voice probe generates 5.728s ahead, reproducing an output burst that exceeds that cap. P-11/beta remain open. |
 
 | 2026-11-12 | Codex | P-22 implementation | Moved visible permission-gated capture into an attempt-owned job independent of socket/provider setup, with a bounded RAM PCM/EOS FIFO and original-time monotonic sender pacing. Added early finish UI state, explicit retry-repeat notice, immediate close/late-acquisition cleanup and 20ms capture chunks. Wire transmission/CONNECTED still require provider readiness; no model, protocol, dependency or prompt change. Ruff/493 PostgreSQL tests, 124 JVM tests, Android builds/lint and 23 selected API 37 tests pass. Real paced synthetic create/cancel recognizes both complete phrases via fake task effects. Fast-burst probes timed out; host-measured nominal 16ms pacing was slower than realtime, so no faster-ingestion claim is made. ADR-055/SDK reference updated; phone acceptance pending. |
 
