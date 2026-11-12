@@ -74,8 +74,8 @@
 | P-10 | Reliable typed timers and truthful device execution receipts | todo | P-08 |
 | P-11 | Measure and fix real voice end-of-speech responsiveness | todo | P-09 |
 | P-22 | Preserve speech spoken during assistant connection | done | P-09 |
-| P-23 | Prevent ordinary Live playback aborts | doing | P-09 |
-| P-24 | Keep the assistant microphone eligible and detect OS silencing | doing | P-09 |
+| P-23 | Prevent ordinary Live playback aborts | done | P-09 |
+| P-24 | Keep the assistant microphone eligible and detect OS silencing | done | P-09 |
 | P-12 | Ordinary Flash questions with grounded current weather | todo | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
 | P-14 | Working assistant entry points and everyday home screen | todo | A-07, A-09 |
@@ -1052,7 +1052,7 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   open=1301ms/provider-ready=1747ms. Prefix preservation passes. Speech then aborted with a playback error;
   that separately discovered defect is P-23 and prevents complete assistant/P-11 acceptance.
 
-### P-23 — Diagnose and prevent ordinary Live playback aborts · doing
+### P-23 — Diagnose and prevent ordinary Live playback aborts · done
 - **Depends on:** P-09
 - **Owner report (2026-11-12):** On the P-22 phone build, the immediate 42+17 question received a reply,
   then speech stopped with «Не удалось воспроизвести голос». Initial capture now starts at 324ms,
@@ -1060,7 +1060,7 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
 - [x] Reproduce and identify the precise playback failure rather than guessing from a generic error
 - [x] Keep bounded, interruptible audio while accepting normal provider generation ahead of playback
 - [x] Add regression coverage and numeric failure diagnostics without recording speech content
-- [ ] Pass required checks and verify complete audible playback on the owner's phone
+- [x] Pass required checks and verify complete audible playback on the owner's phone
 - **Reproduction:** A side-effect-free real Live text probe produced a 6.51s ordinary spoken phrase, with
   5.728s generated ahead of realtime playback (312480 PCM bytes, 16 even-sized chunks). This exceeds the
   four-second native queue even after the small hardware buffer; the generic playback catch hides its cause.
@@ -1075,8 +1075,12 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   lint pass. Twenty-four selected API 37 tests pass, including complete native 6.51s silent playback and
   discarding a second long reply for a 1s replacement. Old-budget rejection, new-budget completion,
   zero-progress stalls, fault classification, UI-independent first playback and latency exclusions are covered.
+- **Phone acceptance (2026-11-13):** On matching clean 2c6b004 API/APK after P-24's foreground correction,
+  the owner confirms recognition and the complete audible 42+17 answer without cutoff/warning. Numeric
+  diagnostics show recognition, native first render, provider completion and drained audio for two turns;
+  no capture/playback error is recorded. This closes the reported abort, not P-11's broader latency/noise gate.
 
-### P-24 — Foreground microphone ownership and silencing feedback · doing
+### P-24 — Foreground microphone ownership and silencing feedback · done
 - **Depends on:** P-09
 - **Phone evidence (2026-11-12):** On d9c27d4 three connections reached provider readiness but no speech events.
   AudioService marks all three app recordings silenced; RECORD_AUDIO remains granted, global mute=false and
@@ -1086,7 +1090,7 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
 - [x] Release ownership on hide/destroy, handle duplicate/overlapping sessions and promotion failures
 - [x] Detect AudioRecord client silencing instead of feeding silence indefinitely or claiming usable capture
 - [x] Preserve early PCM buffering and normal runtime permission/privacy controls; no AppOps permission workaround
-- [ ] Verify lifecycle/policy tests, required checks and physical capture/full heard response
+- [x] Verify lifecycle/policy tests, required checks and physical capture/full heard response
 - **Implementation/checks (2026-11-12):** The existing system-bound VoiceInteractionSessionService owns a
   microphone-type foreground notification before capture; ownership is released on hide/destroy/terminal
   connection states. AudioRecord recording callbacks detect OS client silencing; a 500ms transition grace
@@ -1099,6 +1103,15 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   source/image/database rollback retained. Public health/auth/status and real WSS provider readiness pass,
   SDK 2.34.0. Matching clean APK is built and its existing signing certificate verified. No physical device
   is currently listed by ADB; APK installation and physical capture/heard-response checks remain pending.
+- **Phone acceptance (2026-11-13):** Installed the prepared APK with matching old/new certificate and exact
+  installed-file SHA-256; firstInstallTime remains 2026-11-08 01:29:39 and RECORD_AUDIO is retained. In the
+  user-invoked voice window the actual service isForeground=true, microphone type=0x80, notification=7003;
+  AudioService reports not silenced and AppOps capture is running without a new rejection. Capture starts
+  at 140ms, socket=2071ms, provider-ready=2599ms. Owner confirms recognized 42+17 and complete heard answer
+  without interruption/warning. Two turns have recognition/render/model-complete/audio-drained milestones,
+  no capture/playback error. After owner closes the overlay, AudioService records stop, AppOps is no longer
+  running and the session service is no longer foreground. No role/AppOps workaround or data reset used.
+  Two diagnostic EOS-notice-to-render values are 568/1090ms; these are not acoustic EOS or P-11 acceptance.
 
 ### P-12 — Ordinary assistant questions through Flash · todo
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
@@ -1278,6 +1291,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Owner / Codex | P-24 and P-23 phone acceptance | Installed clean 2c6b004 APK over d9c27d4 with matching signature, exact installed hash and unchanged first-install time/runtime mic grant. Actual user-invoked system voice service owns microphone foreground type 0x80 and Android now records not silenced, with running allowed AppOps and no new rejection. Owner confirms recognized 42+17 and complete audible answer without cutoff/warning. Two numeric turns reach native render, model completion and audio drain with no capture/playback fault. Owner closes overlay; actual recording stops, AppOps stops running and foreground ownership is removed. P-24/P-23 done; P-11 broader responsiveness/noise/p50/p95 and beta gates remain open. Existing implementation checks: Ruff/495 backend, 138 JVM, 27 selected API 37, builds/lint; no production code changes during physical acceptance. |
 
 | 2026-11-13 | Codex | P-24 release prepared; physical acceptance pending | Resumed after interruption without changing tested implementation. Committed 2c6b004, built clean matching APK and verified existing certificate. Deployed API-only to the existing GCP installation with source/image/private database rollback and volumes retained. Public HTTPS health=200, protected status/diagnostics=401 without credentials and 200 with credentials, exact revision and SDK 2.34.0 confirmed. Real WSS session_ready protocol 1 completed in 1077ms without audio. ADB lists no physical device, so APK is not installed and P-24/P-23 remain doing; next step is USB update, actual Android microphone eligibility check, then a complete recognized/heard reply. |
 
