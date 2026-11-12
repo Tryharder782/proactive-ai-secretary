@@ -97,6 +97,8 @@ Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass onc
 - Run targeted regression tests while developing and required checks once after code changes. Re-run only
   after relevant edits, a failure or an unresolved concern. Documentation-only updates reuse prior code checks.
 - Keep tool output to useful summaries; use bounded waits rather than frequent unchanged polling.
+- Keep owner phone batches short. Ask to close voice after the batch unless inspecting active capture;
+  uploaded numeric logs remain readable after closing. Do not keep microphone/Live open during builds/deploys.
 - Automated tests keep fake LLM clients. Real-provider probes must answer a concrete unresolved question;
   never repeat them merely to re-confirm an unchanged path. Report what remains physically unverified.
 

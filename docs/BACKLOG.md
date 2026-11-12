@@ -1175,6 +1175,11 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
 - **Checks:** Ruff and all 532 PostgreSQL-backed backend tests pass. A real free weather-only lookup of
   Кофу/JP resolves Kofu, Yamanashi, Japan and returns the requested forecast day/source. No Gemini generation,
   ASR change or emulator run; existing 24 P-12 Android HTTP tests cover the unchanged client contract.
+- **Rollout:** Clean 22b4c58e55670d0e725523c31b018bf43aa48cb4 API/APK are deployed/installed. Public
+  health/auth/version and exact installed-file hash/certificate pass, data/mic permission retained.
+  A weather-only lookup inside the actual GCP container also returns Kofu/Yamanashi and the expected day.
+  Runtime question model is gemini-3.8-flash. Owner's two-question voice recheck is pending; do not mark
+  P-27/P-12 done from the source-only smoke test. No emulator or extra model-generation probe.
 
 ### P-12a — Read-only Flash question API and weather source · done
 - **Depends on:** B-04, P-09
@@ -1361,6 +1366,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Codex | P-27 rollout; owner recheck pending | Deployed clean 22b4c58 API with retained source/image/database rollback and original artifact volume; Compose and public health/version/auth pass, SDK 2.34.0. Installed same-revision APK with exact hash/signature, unchanged first-install time and mic grant. Weather-only smoke inside the GCP container resolves Кофу to Kofu/Yamanashi/Japan with the expected forecast day, without Gemini. Runtime question model verified as gemini-3.8-flash. Asked owner to check Kofu weather and a neutral factual question, then close voice; numeric logs can be read after closing. Extended AGENTS.md to avoid idle open voice during unrelated builds/deploys. P-27/P-12 still await physical results. No emulator, repeated Android suite or extra model-generation probe. |
 
 | 2026-11-13 | Owner / Codex | P-27 geocoding fix implemented | Owner reports correctly recognized Кофу is not found, so P-12 phone acceptance fails. Reproduced source alias/localization defect and nearby PPLA/PPLA2 city duplicates. Added bounded Cyrillic-to-Latin query fallback, canonical source names, exact-match preference and conservative same-country/region/name administrative duplicate handling within 5km; genuinely ambiguous settlements remain a clarification. No ASR/model call/dependency change. Real free weather lookup now returns Kofu/Yamanashi/Japan and forecast metadata. Ruff and all 532 backend tests pass, including Kofu and cross-country/region/distant/same-level protections. No emulator or automated Gemini generation. Deployment/phone recheck pending; owner can close voice while waiting. |
 
