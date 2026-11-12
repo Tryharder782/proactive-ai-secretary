@@ -41,3 +41,9 @@ The API entrypoint applies checksummed, append-only migrations before starting U
 The image revision is baked into `app/_revision.txt` during the Docker build. Runtime `.env`
 cannot relabel an old image. Unstamped local builds return `unknown`. Android records Git HEAD
 and marks tracked/untracked source changes rather than presenting a dirty build as a release.
+
+For a backend-only additive diagnostic change with unchanged Android source/protocol, retain the
+already verified APK and record both its revision and the new API revision explicitly (ADR-059).
+Do not rebuild/reinstall an unchanged client solely for a Git stamp. Preserve the same API rollback,
+auth/health/version checks. Enable consent-gated diagnostics only for the authorized user UUIDs;
+never replace production `.env` with a local credentials file.

@@ -9,6 +9,7 @@ import httpx
 from app.main import create_app
 from app.runtime import AppState
 from app.services.diagnostics import DiagnosticsStore
+from app.services import diagnostics
 from tests.test_interactions import state as state
 
 DEVICE_HEADERS = {"Authorization": "Bearer test-device-token"}
@@ -17,6 +18,11 @@ INTERNAL_HEADERS = {"Authorization": "Bearer test-internal-token"}
 
 async def test_client_diagnostic_event_ingestion_and_internal_snapshot(state: AppState) -> None:
     state.diagnostics_store = DiagnosticsStore(max_entries=10)
+    state.diagnostics_store.record_voice_recognition(
+        user_id=UUID("00000000-0000-0000-0000-000000000001"), connection_id="voice-1",
+        provider_turn=1, sequence=1, fragment="Гофу", recognized_text="Погода в Гофу. Bearer private_token",
+        finished=None, truncated=False, model="configured-voice-model", api_revision="test-revision",
+    )
     state.diagnostics_store.record_server_log(
         level="warning",
         logger_name="proactive_ai_backend.live",
@@ -68,6 +74,8 @@ async def test_client_diagnostic_event_ingestion_and_internal_snapshot(state: Ap
         assert snap.status_code == 200
         body = snap.json()
         assert body["build"]["google_genai_version"] == "2.34.0"
+        assert body["voice_recognitions"][0]["fragment"] == "Гофу"
+        assert "private_token" not in body["voice_recognitions"][0]["recognized_text"]
         assert len(body["client_events"]) == 1
         client_ev = body["client_events"][0]
         assert client_ev["source"] == "live_voice"
@@ -83,3 +91,23 @@ async def test_client_diagnostic_event_ingestion_and_internal_snapshot(state: Ap
         assert len(body["recent_episodic_logs"]) == 1
         assert body["recent_episodic_logs"][0]["event_type"] == "user_reschedule"
         assert body["recent_episodic_logs"][0]["user_id"] == str(UUID("00000000-0000-0000-0000-000000000001"))
+
+
+def test_recognition_ring_bounds_redaction_and_expiry(monkeypatch) -> None:
+    clock = [10.0]
+    monkeypatch.setattr(diagnostics, "monotonic", lambda: clock[0])
+    store = DiagnosticsStore(max_entries=2)
+    for sequence in range(3):
+        store.record_voice_recognition(
+            user_id=UUID("00000000-0000-0000-0000-000000000001"), connection_id="voice-1",
+            provider_turn=1, sequence=sequence, fragment="Гофу" * 1000,
+            recognized_text="Bearer private_token " + "я" * 4000,
+            finished=False, truncated=False, model="configured-voice-model", api_revision="test-revision",
+        )
+    entries = store.recent_voice_recognitions(200)
+    assert len(entries) == 2 and [row["sequence"] for row in entries] == [2, 1]
+    assert len(entries[0]["fragment"]) == 512 and len(entries[0]["recognized_text"]) == 2048
+    assert entries[0]["truncated"] and "private_token" not in entries[0]["recognized_text"]
+    assert store.recent_server_logs() == [] and store.recent_client_events() == []
+    clock[0] += diagnostics.VOICE_RECOGNITION_MAX_AGE_SECONDS + 1
+    assert store.recent_voice_recognitions() == []

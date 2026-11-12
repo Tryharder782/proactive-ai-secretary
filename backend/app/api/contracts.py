@@ -204,6 +204,7 @@ class DiagnosticsSnapshotResponse(BaseModel):
     build: BuildInfo
     server_logs: List[Dict[str, Any]] = Field(default_factory=list)
     client_events: List[Dict[str, Any]] = Field(default_factory=list)
+    voice_recognitions: List[Dict[str, Any]] = Field(default_factory=list)
     recent_episodic_logs: List[Dict[str, Any]] = Field(default_factory=list)
 
 

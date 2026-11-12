@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     enable_reply_tts: bool = True
     device_tokens: dict[UUID, list[SecretStr]] = Field(default_factory=dict)
     internal_api_token: SecretStr = SecretStr("")
+    voice_diagnostic_users: set[UUID] = Field(default_factory=set)
     archivist_enabled: bool = True
     archivist_timezone: str = "Asia/Tokyo"
     archivist_timeout_seconds: float = Field(default=120, gt=0)

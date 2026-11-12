@@ -6,7 +6,7 @@ import logging
 from time import monotonic
 from datetime import datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
@@ -22,6 +22,7 @@ from app.schemas.tools import ORCHESTRATOR_TOOL_DECLARATIONS
 from app.services.llm import connect_live
 from app.services.device_feedback import DeviceReceipt
 from app.services.tools import BackgroundJob, ToolContext, ToolOutcome, dispatch
+from app.build_info import get_build_info
 from app.services.timer_labels import CurrentRecognition
 
 logger = logging.getLogger("proactive_ai_backend")
@@ -287,6 +288,9 @@ async def live_voice_negotiation_ws(
 
             async def gemini_to_client() -> str:
                 recognition = CurrentRecognition()
+                diagnostic_connection = str(uuid4())
+                diagnostic_revision = get_build_info().revision
+                diagnostic_sequence, diagnostic_turn = 0, 1
                 while True:
                     received = False
                     # SDK receive() stops at each completed model turn; keep listening for later turns.
@@ -306,6 +310,17 @@ async def live_voice_negotiation_ws(
                         if content is not None:
                             if content.input_transcription is not None:
                                 recognition.append(content.input_transcription.text, content.input_transcription.finished)
+                                if user_id in state.settings.voice_diagnostic_users and (
+                                    content.input_transcription.text or content.input_transcription.finished
+                                ):
+                                    diagnostic_sequence += 1
+                                    state.diagnostics_store.record_voice_recognition(
+                                        user_id=user_id, connection_id=diagnostic_connection,
+                                        provider_turn=diagnostic_turn, sequence=diagnostic_sequence,
+                                        fragment=content.input_transcription.text, recognized_text=recognition.text,
+                                        finished=content.input_transcription.finished, truncated=recognition.overflow,
+                                        model=state.settings.model_voice_live, api_revision=diagnostic_revision,
+                                    )
                             if content.model_turn:
                                 for part in content.model_turn.parts or []:
                                     if part.inline_data and part.inline_data.data:
@@ -341,6 +356,7 @@ async def live_voice_negotiation_ws(
                             executor.enqueue(calls, recognition.snapshot(), recognition.complete_phrase())
                         if content is not None and content.turn_complete:
                             recognition.complete_turn()
+                            diagnostic_turn += 1
                         if response.go_away is not None:
                             await executor.queue.join()
                             return "server_closing"

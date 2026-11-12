@@ -79,6 +79,8 @@
 | P-25 | Cancel obsolete read-only question work on Live interruption | todo | P-12a |
 | P-26 | Account for slow cold API startup in deployment readiness | todo | P-06 |
 | P-27 | Resolve Russian weather city aliases and geocoder duplicates | doing | P-12a |
+| P-28 | Owner-authorized recognized speech diagnostics | doing | P-09 |
+| P-29 | Recognize rare city names and spelled corrections reliably | todo | P-28 |
 | P-12 | Ordinary Flash questions with grounded current weather | doing | B-04, P-09 |
 | P-12a | Read-only Flash question API and bounded weather source | done | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
@@ -1180,6 +1182,27 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
   A weather-only lookup inside the actual GCP container also returns Kofu/Yamanashi and the expected day.
   Runtime question model is gemini-3.8-flash. Owner's two-question voice recheck is pending; do not mark
   P-27/P-12 done from the source-only smoke test. No emulator or extra model-generation probe.
+- **Owner follow-up:** Ordinary sky explanation is neutral/helpful. Weather recognition produced Офу,
+  Тофу, then Гофу twice, even with spelling. This is a separate ASR defect (P-29); no fuzzy replacement
+  of those words with Кофу is authorized. Existing numeric logs cannot reconstruct past recognition text.
+
+### P-28 — Recognized speech diagnostics · doing
+- **Depends on:** P-09
+- Owner explicitly requests recognized text in logs (2026-11-13) after Офу/Тофу/Гофу recognition failures.
+- [x] Capture exact user-ASR fragments and bounded current text, connection/turn/sequence, completion flag and model/build
+- [x] Keep text out of prompts/SQL/audio files/stdout; use a separate bounded memory ring with expiry and secret redaction
+- [x] Default off; allowlist authorized users, with access through existing internal authentication
+- [x] Cover fragmentation, limits, expiry, access control and default-off behavior without Gemini/emulator
+- [ ] Deploy and verify enabled configuration and diagnostics endpoint; exact rare-name ASR remains P-29
+- Ruff and all 536 PostgreSQL-backed tests pass. No emulator, Android source edit or real Gemini generation.
+  ADR-059 records explicit owner consent, retention/access rules and compatibility with APK 22b4c58.
+
+### P-29 — Rare city names in voice input · todo
+- **Depends on:** P-28
+- Owner reports Кофу becomes Офу/Тофу/Гофу even after spelling; ordinary neutral answer works.
+- [ ] Use actual ASR evidence to distinguish capture loss, language/proper-name recognition and model question rewriting
+- [ ] Improve correction/clarification without silently substituting a different valid city
+- [ ] Verify the owner's city and spelled correction on the phone; preserve ordinary answers and timer effects
 
 ### P-12a — Read-only Flash question API and weather source · done
 - **Depends on:** B-04, P-09
@@ -1366,6 +1389,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Owner / Codex | P-28 recognized-text logging implemented | Owner clarifies Кофу was recognized as Офу/Тофу/Гофу and explicitly asks to log recognized text. Existing trace has interrupted attempts and 10–12s EOS-notice-to-render proxies but cannot reconstruct past text; tool_rejected was cancellation, not evidence of a missing city. Neutral sky answer is confirmed. Added default-off per-user ASR allowlist and separate 200-entry memory journal with lazy 24h expiry, exact fragments/bounded current text, sequence/provider-turn/session/model/build metadata and existing secret redaction. Existing internal-auth diagnostics exposes it; no audio, SQL, prompt/history, stdout or extra SDK request. Ruff/536 backend tests pass, including default-off/other-user, fragmentation, bounds/expiry and access control. No emulator/Android changes. P-29 tracks actual rare-name accuracy; P-28 deployment/owner enablement pending. |
 
 | 2026-11-13 | Codex | P-27 rollout; owner recheck pending | Deployed clean 22b4c58 API with retained source/image/database rollback and original artifact volume; Compose and public health/version/auth pass, SDK 2.34.0. Installed same-revision APK with exact hash/signature, unchanged first-install time and mic grant. Weather-only smoke inside the GCP container resolves Кофу to Kofu/Yamanashi/Japan with the expected forecast day, without Gemini. Runtime question model verified as gemini-3.8-flash. Asked owner to check Kofu weather and a neutral factual question, then close voice; numeric logs can be read after closing. Extended AGENTS.md to avoid idle open voice during unrelated builds/deploys. P-27/P-12 still await physical results. No emulator, repeated Android suite or extra model-generation probe. |
 

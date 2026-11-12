@@ -17,6 +17,7 @@ from app.api.contracts import ActiveSubagentSession, AndroidAlarmDirective
 from app.runtime import AppState
 from app.schemas.persona import UserPersonaState
 from app.services import tools
+from app.services.diagnostics import DiagnosticsStore
 from tests.test_interactions import TASK_ID, USER_ID
 from tests.test_interactions import persona as persona
 from tests.test_interactions import state as state
@@ -133,6 +134,35 @@ async def run_bridge(setup: tuple, batches: list[list[dict]]) -> FakeLiveSession
     await asyncio.wait_for(live.live_voice_negotiation_ws(phone, USER_ID, state), timeout=2)
     assert state.genai_client.closed
     return session
+
+
+@pytest.mark.parametrize("consent", ["off", "other_user", "owner"])
+async def test_exact_asr_fragments_are_logged_only_for_authorized_owner(setup_live, caplog, consent):
+    from uuid import UUID
+
+    state, _, _, _ = setup_live
+    state.diagnostics_store = DiagnosticsStore()
+    state.settings.voice_diagnostic_users = (
+        {USER_ID} if consent == "owner" else {UUID("00000000-0000-0000-0000-000000000099")} if consent == "other_user" else set()
+    )
+    session = await run_bridge(setup_live, [
+        [{"server_content": {"input_transcription": {"text": "О", "finished": False}}},
+         {"server_content": {"input_transcription": {"text": "фу."}, "turn_complete": True}}],
+        [{"server_content": {"input_transcription": {"text": "Тофу", "finished": True},
+                             "output_transcription": {"text": "Assistant reply"}, "turn_complete": True}}], []])
+    records = list(reversed(state.diagnostics_store.recent_voice_recognitions()))
+    if consent == "owner":
+        assert [row["fragment"] for row in records] == ["О", "фу.", "Тофу"]
+        assert [row["recognized_text"] for row in records] == ["О", "Офу.", "Тофу"]
+        assert [row["provider_turn"] for row in records] == [1, 1, 2]
+        assert [row["sequence"] for row in records] == [1, 2, 3]
+        assert records[1]["finished"] is None and records[2]["finished"] is True
+        assert len({row["connection_id"] for row in records}) == 1
+        assert all(row["model"] == state.settings.model_voice_live for row in records)
+    else:
+        assert records == []
+    assert "Офу" not in caplog.text and "Тофу" not in caplog.text
+    assert session.send_client_content.await_count == 1
 
 
 async def test_audio_transcripts_and_multiple_turns_keep_dynamic_state_out_of_system(setup_live: tuple) -> None:

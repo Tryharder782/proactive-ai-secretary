@@ -81,5 +81,6 @@ async def get_recent_diagnostics(
         build=get_build_info(),
         server_logs=state.diagnostics_store.recent_server_logs(limit=limit),
         client_events=state.diagnostics_store.recent_client_events(limit=limit),
+        voice_recognitions=state.diagnostics_store.recent_voice_recognitions(limit=limit),
         recent_episodic_logs=episodic,
     )

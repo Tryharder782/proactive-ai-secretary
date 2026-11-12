@@ -8,8 +8,10 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
+from time import monotonic
 
 MAX_DIAGNOSTIC_ENTRIES = 200
+VOICE_RECOGNITION_MAX_AGE_SECONDS = 24 * 60 * 60
 
 _SECRET_PATTERNS = (
     re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.IGNORECASE),
@@ -32,6 +34,33 @@ class DiagnosticsStore:
     def __init__(self, max_entries: int = MAX_DIAGNOSTIC_ENTRIES) -> None:
         self.server_logs: deque[dict[str, Any]] = deque(maxlen=max_entries)
         self.client_events: deque[dict[str, Any]] = deque(maxlen=max_entries)
+        self._voice_recognitions: deque[tuple[float, dict[str, Any]]] = deque(maxlen=max_entries)
+
+    def record_voice_recognition(
+        self, *, user_id: UUID, connection_id: str, provider_turn: int, sequence: int,
+        fragment: str | None, recognized_text: str, finished: bool | None,
+        truncated: bool, model: str, api_revision: str,
+    ) -> None:
+        """Owner-authorized ASR text only; never Python logging, SQL, audio or model context."""
+        self._expire_voice_recognitions()
+        self._voice_recognitions.append((monotonic(), {
+            "timestamp_iso": datetime.now(timezone.utc).isoformat(), "user_id": str(user_id),
+            "connection_id": connection_id[:64], "provider_turn": provider_turn, "sequence": sequence,
+            "fragment": (redact_secrets(fragment) or "")[:512],
+            "recognized_text": (redact_secrets(recognized_text) or "")[:2048],
+            "finished": finished,
+            "truncated": truncated or len(fragment or "") > 512 or len(recognized_text) > 2048,
+            "model": model[:128], "api_revision": api_revision[:64],
+        }))
+
+    def _expire_voice_recognitions(self) -> None:
+        cutoff = monotonic() - VOICE_RECOGNITION_MAX_AGE_SECONDS
+        while self._voice_recognitions and self._voice_recognitions[0][0] <= cutoff:
+            self._voice_recognitions.popleft()
+
+    def recent_voice_recognitions(self, limit: int = 50) -> list[dict[str, Any]]:
+        self._expire_voice_recognitions()
+        return [dict(entry) for _, entry in reversed(list(self._voice_recognitions)[-max(1, min(limit, MAX_DIAGNOSTIC_ENTRIES)):])]
 
     def record_server_log(
         self,
