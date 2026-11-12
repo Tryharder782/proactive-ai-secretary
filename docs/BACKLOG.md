@@ -79,7 +79,7 @@
 | P-25 | Cancel obsolete read-only question work on Live interruption | todo | P-12a |
 | P-26 | Account for slow cold API startup in deployment readiness | todo | P-06 |
 | P-27 | Resolve Russian weather city aliases and geocoder duplicates | doing | P-12a |
-| P-28 | Owner-authorized recognized speech diagnostics | doing | P-09 |
+| P-28 | Owner-authorized recognized speech diagnostics | done | P-09 |
 | P-29 | Recognize rare city names and spelled corrections reliably | todo | P-28 |
 | P-12 | Ordinary Flash questions with grounded current weather | doing | B-04, P-09 |
 | P-12a | Read-only Flash question API and bounded weather source | done | B-04, P-09 |
@@ -1186,16 +1186,23 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
   Тофу, then Гофу twice, even with spelling. This is a separate ASR defect (P-29); no fuzzy replacement
   of those words with Кофу is authorized. Existing numeric logs cannot reconstruct past recognition text.
 
-### P-28 — Recognized speech diagnostics · doing
+### P-28 — Recognized speech diagnostics · done
 - **Depends on:** P-09
 - Owner explicitly requests recognized text in logs (2026-11-13) after Офу/Тофу/Гофу recognition failures.
 - [x] Capture exact user-ASR fragments and bounded current text, connection/turn/sequence, completion flag and model/build
 - [x] Keep text out of prompts/SQL/audio files/stdout; use a separate bounded memory ring with expiry and secret redaction
 - [x] Default off; allowlist authorized users, with access through existing internal authentication
 - [x] Cover fragmentation, limits, expiry, access control and default-off behavior without Gemini/emulator
-- [ ] Deploy and verify enabled configuration and diagnostics endpoint; exact rare-name ASR remains P-29
+- [x] Deploy and verify enabled configuration and diagnostics endpoint; exact rare-name ASR remains P-29
 - Ruff and all 536 PostgreSQL-backed tests pass. No emulator, Android source edit or real Gemini generation.
   ADR-059 records explicit owner consent, retention/access rules and compatibility with APK 22b4c58.
+- **Deployment:** API 04647986c29176004bac5b3ca08df686fba5f88e is healthy; verified installed APK
+  22b4c58 is retained with unchanged Android source/protocol. Existing production environment bytes and
+  permissions were preserved while appending only the consent allowlist; private original-env/image/source/DB
+  rollback retained. Runtime confirms exactly the authenticated owner's UUID is enabled. Journal exists,
+  internal auth succeeds, unauthenticated/device-token access returns 401. Zero real entries at deployment
+  is expected; old recognition cannot be recovered and no fake speech event was inserted. Future real
+  invocations will populate it without extra SDK calls. No emulator or APK reinstall.
 
 ### P-29 — Rare city names in voice input · todo
 - **Depends on:** P-28
@@ -1389,6 +1396,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Codex | P-28 deployed and owner logging enabled | Deployed healthy API 0464798 with exact source revision and original artifact volume; retained compatible verified APK 22b4c58, without Android rebuild/reinstall. Added only the explicitly authorized owner UUID to production VOICE_DIAGNOSTIC_USERS, preserving existing environment bytes/permissions and a private pre-change backup; keys were not copied/transferred/printed. Runtime confirms one exact consenting owner enabled. Public health/version and protected journal checks pass; ordinary device and unauthenticated access are 401, internal access 200, initially zero real ASR entries. No fabricated production event, real provider probe or emulator. P-28 done; future input text is available after voice closes, while past ASR is unavailable. P-29 rare city recognition and P-11/P-25 latency remain open; neutral ordinary answer is owner-confirmed. |
 
 | 2026-11-13 | Owner / Codex | P-28 recognized-text logging implemented | Owner clarifies Кофу was recognized as Офу/Тофу/Гофу and explicitly asks to log recognized text. Existing trace has interrupted attempts and 10–12s EOS-notice-to-render proxies but cannot reconstruct past text; tool_rejected was cancellation, not evidence of a missing city. Neutral sky answer is confirmed. Added default-off per-user ASR allowlist and separate 200-entry memory journal with lazy 24h expiry, exact fragments/bounded current text, sequence/provider-turn/session/model/build metadata and existing secret redaction. Existing internal-auth diagnostics exposes it; no audio, SQL, prompt/history, stdout or extra SDK request. Ruff/536 backend tests pass, including default-off/other-user, fragmentation, bounds/expiry and access control. No emulator/Android changes. P-29 tracks actual rare-name accuracy; P-28 deployment/owner enablement pending. |
 
