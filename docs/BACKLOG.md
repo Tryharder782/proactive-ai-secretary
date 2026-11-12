@@ -77,6 +77,7 @@
 | P-23 | Prevent ordinary Live playback aborts | done | P-09 |
 | P-24 | Keep the assistant microphone eligible and detect OS silencing | done | P-09 |
 | P-12 | Ordinary Flash questions with grounded current weather | todo | B-04, P-09 |
+| P-12a | Read-only Flash question API and bounded weather source | done | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
 | P-14 | Working assistant entry points and everyday home screen | todo | A-07, A-09 |
 
@@ -1032,6 +1033,10 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   the owner's short phone-run repeated-turn/interruption scenario and inspect numeric logs; no emulator
   rerun is needed for this acceptance-only step. Keep quiet/noisy and acoustic timing gates explicitly open
   until measured; do not substitute two successful responses for a p95 or an agreed responsiveness budget.
+- **Owner batch result (2026-11-13):** Repeated questions and interruption seem normal; perceived interruption
+  delay is about 0.5–1s and currently acceptable. Saved numeric trace has 38 events/four turn groups,
+  one interruption and no capture/playback error; incomplete best-effort telemetry is not a count of all
+  utterances. Quiet/noisy acoustic distributions remain unmeasured; no emulator rerun or provider probe.
 
 ### P-22 — Preserve speech spoken during assistant connection · done
 - **Depends on:** P-09
@@ -1118,6 +1123,8 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   Two diagnostic EOS-notice-to-render values are 568/1090ms; these are not acoustic EOS or P-11 acceptance.
 
 ### P-12 — Ordinary assistant questions through Flash · todo
+- **Implementation split (2026-11-13):** P-12a delivers the separate backend question/weather route;
+  this parent remains open for Live/AppFunctions/UI wiring and physical ordinary-question acceptance.
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
 and the tool set has no current-weather/web data. The task disciplinarian prompt is also used for general voice.
 - **Phone evidence (2026-11-12):** The correct 42+17 answer included an unsolicited reprimand about needing AI.
@@ -1125,6 +1132,22 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
 - [ ] Route ordinary questions to a supported Flash interaction flow while preserving isolated study/homework rules
 - [ ] Provide current weather with an explicit city/location policy, user-local date, source and retrieval time
 - [ ] Test ordinary factual questions, tomorrow's weather, missing location/data and tool-versus-answer routing
+
+### P-12a — Read-only Flash question API and weather source · done
+- **Depends on:** B-04, P-09
+- [x] Add an authenticated, bounded single-question Flash Interactions route with neutral Russian answers
+- [x] Allow only read-only weather lookup; no task mutation, study tutoring or homework execution in this flow
+- [x] Resolve explicit city/ambiguity and user-local today/tomorrow; return source/retrieval time and visible missing-data errors
+- [x] Record actual optional input/cached/output counters; cover SDK contracts, weather failures and auth with fakes
+- [x] Run required backend checks once, document limits and commit; no emulator or phone rebuild for backend-only work
+- This is backend delivery, not proof that ordinary voice already routes through Flash. P-12 retains that gate.
+- **Verification (2026-11-13):** 29 new tests include SDK-backed fake answers/weather results, auth and bounds,
+  model/config identity, missing counters, finite source data, ambiguity/errors, user-local midnight and real
+  PostgreSQL owner timezone isolation. Ruff passes. One full run: 523 passed and the additive OpenAPI baseline
+  check failed as expected for the new route; after explicitly documenting its auth/schema, all 36 affected
+  question/structure/usage tests pass. No broad rerun, emulator or real Gemini generation. A direct free HTTP
+  smoke check succeeds for Tokyo/JP and identified/fixed non-city geocoding prefixes. ADR-058 records limits.
+  Not deployed or wired into voice/Android yet; the installed release remains 2c6b004 until P-12 integration.
 
 ### P-13 — Text and screenshot input · todo
 The assistant overlay contains no editable question field, image attachment UI or screenshot/assist callbacks.
@@ -1295,6 +1318,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Codex | P-12a backend done; P-12 integration remains | Added authenticated bounded single-question Flash API, neutral static header, private read-only weather/routing tools and scoped optional token counters. Weather uses explicit city/ambiguity, inhabited-place filtering, user-local today/tomorrow frozen at request start, verified source units/date/ranges, source/UTC retrieval metadata and bounded HTTPS. Failures return deterministic clarification/error without another paid round. General questions load only owner timezone, never tasks/history; actions/exam/homework return routing metadata without executing. 29 new fake/DB tests; Ruff passes, 523 full-suite tests passed plus corrected additive OpenAPI baseline and all 36 affected tests passed on targeted verification. Free weather HTTP smoke succeeded; no emulator/Android rebuild/real Gemini generation. ADR-058 added. Ordinary voice integration, app UI and deployment are explicitly still P-12. |
 
 | 2026-11-13 | Owner / Codex | P-11 acceptance and verification cost policy | Owner prefers doing phone scenarios personally, with agent diagnosis from logs, rather than spending time/context on repeated emulator work. Recorded this in AGENTS.md: targeted tests, required checks once after code changes, emulator only for a specific unresolved platform issue, compact outputs/bounded waits, fake LLMs in automated tests and concrete-purpose real-provider probes only. Resumed P-11 with one short repeated-turn/interruption scenario; updated the measurement document to current installed capture/playback policy and verified P-24 phone evidence. No application code, emulator run or provider generation for this documentation step; implementation checks remain those of 2c6b004. |
 

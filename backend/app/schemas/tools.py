@@ -237,3 +237,22 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "parameters": to_function_parameters(SearchMemoryArgs)
     }
 ]
+
+
+# Private P-12a tools; these do not grant the question flow task-dispatcher capabilities.
+class WeatherQuery(BaseModel):
+    city: str | None = Field(default=None, max_length=120)
+    country_code: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    day: Literal["today", "tomorrow"] = "tomorrow"
+
+
+class RouteRequest(BaseModel):
+    kind: Literal["action", "study_exam", "study_routine"]
+
+
+QUESTION_TOOL_DECLARATIONS = [
+    {"type": "function", "name": "lookup_weather", "description": "Fresh daily weather for an explicitly named city; clarify missing/ambiguous location.",
+     "parameters": to_function_parameters(WeatherQuery)},
+    {"type": "function", "name": "route_request", "description": "Return an action/exam/homework request to the task orchestrator; does not execute it.",
+     "parameters": to_function_parameters(RouteRequest)},
+]

@@ -10,7 +10,8 @@ COUNTERS = ("total_input_tokens", "total_cached_tokens", "total_output_tokens")
 
 
 class UsageMeter:
-    def __init__(self) -> None:
+    def __init__(self, scope: str = "orchestrator") -> None:
+        self.scope = scope
         self.requests = 0
         self.totals = dict.fromkeys(COUNTERS, 0)
         self.unknown: set[str] = set()
@@ -37,6 +38,7 @@ class UsageMeter:
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> None:
         logger.info(
-            "orchestrator_usage %s",
+            "%s_usage %s",
+            self.scope,
             json.dumps({**self.snapshot(), "outcome": "error" if exc_type else "completed"}, separators=(",", ":")),
         )

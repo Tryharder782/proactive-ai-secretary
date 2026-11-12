@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import asyncpg
 
@@ -336,6 +337,15 @@ class MemoryRepository:
                 interaction_id,
                 user_id,
             )
+
+    async def get_question_timezone(self, user_id: UUID) -> ZoneInfo:
+        """Read only the owner's timezone; general questions do not load tasks or cold memory."""
+        async with self.pool.acquire() as conn:
+            name = await conn.fetchval(
+                "SELECT persona_payload#>>'{identity_summary,timezone}' FROM user_persona_state WHERE user_id=$1",
+                user_id,
+            )
+        return resolve_timezone(name)
 
     async def get_persona_and_active_slice(self, user_id: UUID) -> tuple[UserPersonaState, str]:
         """Fetches Layer 1 (Persona) and Layer 2 (36-hour compact task slice) in a single round-trip."""

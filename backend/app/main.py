@@ -24,6 +24,7 @@ from google import genai
 from pydantic import ValidationError
 
 from app.api import artifacts, diagnostics, health, internal, live, materials, orchestrator, subagent, system, tasks, timers
+from app.api import questions
 from app.build_info import API_VERSION
 from app.config import Settings
 from app.db.pool import init_connection
@@ -90,6 +91,7 @@ def create_app() -> FastAPI:
     )
     for router in (
         orchestrator.router,
+        questions.router,
         subagent.router,
         live.router,
         internal.router,

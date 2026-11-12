@@ -33,6 +33,13 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "Manually run the latest due local day; shares deduplication with the scheduler."
     )
     actual = main.create_app().openapi()
+    question_route = actual["paths"].pop("/api/v1/assistant/question")["post"]
+    assert question_route["security"] == [{"HTTPBearer": []}]
+    question_schema = actual["components"]["schemas"].pop("QuestionRequest")
+    assert question_schema["additionalProperties"] is False
+    assert question_schema["properties"]["question"]["maxLength"] == 2000
+    answer_schema = actual["components"]["schemas"].pop("QuestionResponse")
+    assert set(answer_schema["required"]) == {"route", "answer", "model", "weather", "usage"}
     stop_route = actual["paths"].pop("/api/v1/timers/{task_id}/stop")["post"]
     assert stop_route["security"] == [{"HTTPBearer": []}]
     stopped_schema = actual["components"]["schemas"].pop("TimerCancellation")
