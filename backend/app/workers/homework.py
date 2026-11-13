@@ -172,12 +172,16 @@ async def _execute_claim(
                 if not artifact_key:
                     if draft_text is None:
                         phase = "generation"
+                        study_lang = str(claim.get("study_language") or "en")
+                        summary_lang = str(claim.get("summary_language") or "ru")
                         interaction = await create_interaction(
                             state.genai_client,
                             model=state.settings.model_orchestrator,
                             system_instruction=HOMEWORK_WORKER_SYSTEM_PROMPT,
                             input=(
-                                f"Предмет: {args.subject}\nФормат: {args.output_format}\nЗадание: {args.assignment_prompt}"
+                                f"Предмет: {args.subject}\nФормат: {args.output_format}\n"
+                                f"Язык черновика: {study_lang}\nЯзык выжимки: {summary_lang}\n"
+                                f"Задание: {args.assignment_prompt}"
                             ),
                             previous_interaction_id=None,
                             generation_config={"thinking_level": "medium", "temperature": 0.4},

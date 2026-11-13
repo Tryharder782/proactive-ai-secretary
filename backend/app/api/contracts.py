@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator,
 from app.build_info import BuildInfo
 from app.config import MODEL_SUBAGENT_TUTOR
 from app.schemas.attachments import ImageMimeType, MAX_IMAGE_BASE64_CHARS, validate_image_attachment
+from app.schemas.persona import UserPersonaState
 from app.schemas.tools import EscalationLevelEnum
 
 MAX_STUDY_MATERIAL_CHARS = 200_000
@@ -232,6 +233,17 @@ class DiagnosticsSnapshotResponse(BaseModel):
     client_events: List[Dict[str, Any]] = Field(default_factory=list)
     voice_recognitions: List[Dict[str, Any]] = Field(default_factory=list)
     recent_episodic_logs: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class PersonaProfileResponse(BaseModel):
+    persona: UserPersonaState
+    compact_char_count: int
+    updated_at_iso: Optional[str] = None
+
+
+class PersonaUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    persona: UserPersonaState
 
 
 

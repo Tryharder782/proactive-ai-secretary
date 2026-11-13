@@ -26,12 +26,15 @@ def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
         finish_timer=AsyncMock(return_value={"status": "server_stopped", "task_id": TASK_ID, "end_reason": "cancelled"}),
         reschedule_task_record=AsyncMock(return_value={"snooze_count": 2}),
         search_episodic_memory=AsyncMock(return_value=[{"event_type": "task_snoozed"}]),
+        update_persona_profile=AsyncMock(return_value=persona),
+        append_episodic_log=AsyncMock(),
     )
     return ToolContext(USER_ID, persona, repo, state)
 
 
 ARGS = {
     "answer_question": {"question": "Столица Японии?"},
+    "update_persona_profile": {"sleep_window": "23:30-07:30", "resistance_level": 2},
     "cancel_timer": {"task_id": TASK_ID},
     "create_task": task_call("test")["arguments"],
     "reschedule_task": {
@@ -113,6 +116,10 @@ async def test_each_declared_tool_returns_result_and_side_effects(
     elif name == "search_memory":
         ctx.repo.search_episodic_memory.assert_awaited_once_with(USER_ID, [0.1, 0.2], 3, "task_snoozed")
         assert result.action["matches_count"] == 1
+    elif name == "update_persona_profile":
+        ctx.repo.update_persona_profile.assert_awaited_once()
+        ctx.repo.append_episodic_log.assert_awaited_once()
+        assert result.payload["status"] == "updated"
     if name not in {"sync_android_alarm_state", "create_task"}:
         assert result.alarm_directive is None
     if name != "spawn_study_subagent":

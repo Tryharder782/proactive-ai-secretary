@@ -96,7 +96,13 @@
 | P-19 | Separate graceful-close delivery from forced-close test timing | done | A-12 |
 | P-20 | Capability-send failure is a transport failure, not microphone denial | done | A-12, P-15a |
 | P-18 | Detailed token usage and USD cost history | todo | B-16, P-07 |
-| P-30 | UI/UX overhaul: clean minimal assistant home, overlay, and settings | todo | P-14 |
+| **Phase 7 — Personalized Profile & Secretary Planning** ||||
+| P-31 | demo owner's real `UserPersonaState`, editable profile API/tool & supportive prompts | done | B-09, P-02 |
+| P-32 | Full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations | todo | P-31 |
+| P-33 | Smart AI secretary scheduler, conflict checks & history-based duration estimates | todo | P-32 |
+| P-34 | Recurring schedules, weekly anchors & proactive Nudge briefings | todo | P-33 |
+| **Phase 8 — UX/UI overhaul (after planning & profile)** ||||
+| P-30 | UI/UX overhaul: clean minimal assistant home, overlay, and settings | todo | P-14, P-34 |
 
 ---
 
@@ -1437,14 +1443,43 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Preserve privacy and token invariants: this ledger does not add conversation history or raw screenshots/audio to prompts
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
+## Phase 7 — Personalized Profile & Secretary Planning
+
+### P-31 — demo owner's real `UserPersonaState`, editable profile API/tool & supportive prompts · done
+- **Depends on:** B-09, P-02
+- **Owner goal (2026-11-13):** Replace the generic "chronic procrastinator / sarcastic" defaults with demo owner's actual lifestyle, schedule anchors, values, study-language preference, and supportive communication style before building scheduling logic and UX/UI.
+- [x] Extend `UserPersonaState` backward-compatibly with compact `identity_summary`, `priority_matrix`, `daily_routine`, `energy_and_procrastination_patterns`, and `nudge_preferences` keeping deterministic `indent=None` serialization for Prefix Caching
+- [x] Seed demo owner's baseline profile via idempotent SQL migration `012_owner_persona_profile.sql` (Kofu `Asia/Tokyo`, 4th-year university (EN) + Russian summaries, freelance web-dev goal, close-ones/promises priority, Mon/Wed post-16:45 + Fri gym, 00:00–08:00 sleep, durations `gym_total=75m, meal=30m, shower=10m`, friendly/supportive tone, forgetfulness-while-busy pattern, soft Nudge default vs lock only for critical promises/deadlines)
+- [x] Add authenticated `GET /api/v1/persona` and `PUT /api/v1/persona` routes plus Orchestrator tool `update_persona_profile` (shared dispatcher + `BaseProactiveMcpAppFunctionService`) so the owner can view and adjust preferences conversationally or from settings
+- [x] Update Orchestrator, Homework (`study_language` English drafts with Russian 2-min summary), Study Subagent, TTS kick (warm encouraging friend instead of sarcastic nagging), and Archivist prompts cleanly while preserving token/test bounds
+- **Verification (2026-11-13):** `ruff check .` clean, **574 backend tests passed** (0 failed, 0 skipped, including real local PostgreSQL migrations `001`–`012`, persona API/tool/homework language tests, and updated tool/contract tests), and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` passed. Not yet deployed to GCP or installed on the phone (`d88a56d` remains live).
+
+### P-32 — Full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations · todo
+- **Depends on:** P-31
+- [ ] Add SQL migration columns for `completed_at`, `actual_duration_min`, `completion_note`, `recurrence_rule`
+- [ ] Add `complete_task`, `update_task`, `cancel_task` tools, shared dispatcher, AppFunctions, HTTP endpoints, and a minimal completion action in Android Today UI
+- [ ] Persist actual task duration and outcomes into `tasks_state_machine` + `episodic_logs` for future estimation
+
+### P-33 — Smart AI secretary scheduler, conflict checks & history-based duration estimates · todo
+- **Depends on:** P-32
+- [ ] Split ordinary schedule shifts from critical procrastination bargaining in `reschedule_task` (`mode`: `shift` vs `bargain`) so normal shifts do not inflate resistance or force `fullscreen_lock`
+- [ ] Give the Orchestrator schedule conflict detection, history/routine duration estimation, slot recommendations, sleep-window protection (`00:00–08:00`), and proactive suggestions to delegate approaching routine university deadlines
+
+### P-34 — Recurring schedules, weekly anchors & proactive Nudge briefings · todo
+- **Depends on:** P-33
+- [ ] Support recurring rules (`daily`, `weekdays`, custom weekday masks) and seed university Mon–Thu + Mon/Wed/Fri gym weekly anchors
+- [ ] Add proactive Nudge notifications/voice briefings ("what to do right now + what comes next") with soft follow-ups for normal tasks and `fullscreen_lock` reserved for critical commitments
+
 ### P-30 — UI/UX overhaul: clean minimal assistant home, overlay, and settings · todo
-- **Depends on:** P-14
-- **Owner feedback (2026-11-13):** Current overlay and home layouts look cluttered and overly verbose.
-- [ ] Redesign home screen, quick-assist/power-button overlay, and setup/settings into a concise, calm hierarchy
+- **Depends on:** P-14, P-34
+- **Owner feedback (2026-11-13):** Current overlay and home layouts look cluttered and overly verbose; tackle after P-31..P-34 functionality is ready.
+- [ ] Redesign home screen, quick-assist/power-button overlay, settings, and personal profile/schedule view into a concise, calm hierarchy
 - [ ] Remove redundant labels, excess chrome, and multi-line debug noise from primary user flows
 - [ ] Preserve all required accessibility labels, safety badges, lock guards, and core test expectations
 
 ## Session log
+
+| 2026-11-13 | Antigravity | P-31 personalized `UserPersonaState`, profile API/tool & supportive prompts | Extended `UserPersonaState` backward-compatibly (adding `preferred_name`, `location`, `study_language`, `core_values`, `daily_routine` with sorted `typical_durations_min` for byte-deterministic PostgreSQL JSONB round-trips, `nudge_preferences`, and forgetfulness-while-busy patterns), seeded demo owner's profile in migration `012_owner_persona_profile.sql`, added `GET/PUT /api/v1/persona`, Orchestrator tool `update_persona_profile` across shared dispatch and `BaseProactiveMcpAppFunctionService`, passed `study_language`/`summary_language` atomically in `claim_homework` SQL, and updated Orchestrator/Tutor/Homework/Archivist/TTS prompts to a warm supportive Russian tone with English academic drafts + 2-min Russian summaries (`<USER_LEARNING_PROFILE>` tag ordering preserved for tutor prefix caching). Verified `ruff check .` clean, 574 PostgreSQL-backed pytest tests passed, and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded (`d88a56d` remains on GCP/phone until Phase 7 planning rollout). |
 
 | 2026-11-13 | Owner / Antigravity | Deployed `d88a56d`, verified phone batch & closed `P-12` | Deployed clean `d88a56d6d656138994791529d5a605d5b7039098` to GCP (`proactive_ai_api` healthy, `/healthz` 200, unauth `/internal/diagnostics/recent` 401, live GCP MET Norway Kofu probe `status='ok'`), installed cleanly stamped `app-debug.apk` (`8F41052F...`, preserved `firstInstallTime=2026-11-08 01:29:39` and granted permissions) onto `device-serial`. Owner confirmed all 4 checks passed; diagnostics confirmed `answer_question` factual replies (`is_error=False`), Kofu explicit weather + missing-city clarification via MET Norway (`weather_statuses=["ok"]`), `assist_screenshot_protected_blackout` (`1440x3200`) in Incognito, clean reopen reset, and `speech_start` -> `response_interrupted` without `tool_rejected` errors (aside from one initial `Live voice session failed: APIError 1011`). Marked `P-12` `done`; `P-13`/`P-14` remain `doing` until HTTP text/screenshot submit and `MainActivity`/fallback entry routes are checked, with `P-30` UI/UX overhaul ready next. |
 | 2026-11-13 | Antigravity | First `ca6bcd4` phone batch fixes (weather fallback, FLAG_SECURE blackout, reopen reset, Live speech_start/read-only cancel) | Deployed `ca6bcd4` to GCP and installed APK on owner's Xiaomi `test-device`; owner feedback & logs exposed Open-Meteo `api.open-meteo.com` TLS timeout from GCP `us-west1-b` VM, Chrome Incognito blacked-out non-null composited screenshots (`720x1600` ~13KB), persistent reopen state (`onHide`/`onShow`), false `Rejected` alerts on P-25 read-only cancellations, and UI clutter. Fixed with MET Norway `api.met.no` fallback on Open-Meteo timeout/network errors + explicit no-timezone city guess guard in `QUESTION_SYSTEM_PROMPT`, `ScreenshotBlackoutDetector` pixel + `AssistStructure` blackout detection, full close/reopen UI/session state reset (`openGeneration` counter), top-level `readonly_aborted_ids` + `LiveToolAction.ReadOnlyCancelled`, `speech_start` active-playback interruption without double flush, and logged `P-30` UI/UX overhaul ticket (`ADR-062`). Verified Ruff clean, 568 backend tests passed with local Postgres, Android `assembleDebug`, `compileDebugAndroidTestKotlin`, and 150 Android JVM unit tests (0 failures, 0 skipped). |

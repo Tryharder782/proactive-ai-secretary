@@ -19,10 +19,12 @@ from app.schemas.tools import (
     SpawnStudySubagentArgs,
     SyncAndroidAlarmStateArgs,
     TaskCategoryEnum,
+    UpdatePersonaProfileArgs,
 )
 
 TOOL_MODELS = (
     AnswerQuestionArgs,
+    UpdatePersonaProfileArgs,
     CancelTimerArgs,
     CreateTaskArgs,
     RescheduleTaskArgs,

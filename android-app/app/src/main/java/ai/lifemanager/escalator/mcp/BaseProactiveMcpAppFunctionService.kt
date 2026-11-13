@@ -185,6 +185,23 @@ abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
         return response.userMessage()
     }
 
+    /**
+     * Updates the owner's saved profile, schedule anchors, sleep hours, routine durations, or tone preferences.
+     * @param preferenceUpdate Natural-language preference or schedule adjustment to save in the owner's profile.
+     * @return Russian confirmation or failure message.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun update_persona_profile(preferenceUpdate: String): String {
+        nonblank(preferenceUpdate, "Настройка профиля")
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Обнови мой профиль и настройки расписания: $preferenceUpdate",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
     private fun nonblank(value: String, field: String) {
         if (value.isBlank()) invalid("$field: значение не должно быть пустым.")
     }

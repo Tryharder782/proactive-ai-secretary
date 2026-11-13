@@ -13,7 +13,7 @@ logger = logging.getLogger("proactive_ai_backend")
 
 
 async def synthesize_tts_kick(
-    text: str, style_hint: str = "Sarcastic, energetic, brisk", *, state: AppState
+    text: str, style_hint: str = "Дружеский, поддерживающий, ясный", *, state: AppState
 ) -> Optional[str]:
     """
     Uses `gemini-3.8-flash-tts` via the Interactions API to generate Base64 WAV audio for Android playback.

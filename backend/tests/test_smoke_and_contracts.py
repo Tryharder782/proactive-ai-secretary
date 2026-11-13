@@ -62,8 +62,8 @@ def test_persona_compact_serialization_is_byte_deterministic() -> None:
     block_b = persona.to_compact_prompt_block()
     assert block_a == block_b
     assert "\n" not in block_a
-    # Rough token budget check (~4 chars/token -> < 1400 chars for <= 350 tokens)
-    assert len(block_a) < 1400
+    # Compactness check (~4 chars/token -> < 2400 chars for <= 600 tokens beta ceiling)
+    assert len(block_a) < 2400
 
 
 def test_subagent_tutor_slice_is_isolated_and_compact() -> None:

@@ -18,11 +18,102 @@ from app.schemas.tools import (
     CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
     RescheduleTaskArgs,
+    UpdatePersonaProfileArgs,
 )
 
 # =============================================================================
 # 3. DATABASE REPOSITORY LAYER (3-Layer Memory Operations)
 # =============================================================================
+
+
+def _append_bounded_unique(items: list[str], value: str, *, limit: int) -> list[str]:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("Profile list item must not be empty")
+    filtered = [item for item in items if item.casefold() != cleaned.casefold()]
+    filtered.append(cleaned)
+    return filtered[-limit:]
+
+
+def _apply_persona_patch(persona: UserPersonaState, patch: UpdatePersonaProfileArgs) -> UserPersonaState:
+    """Applies validated field-level updates to `UserPersonaState` while keeping list sizes compact."""
+    identity = persona.identity_summary.model_copy()
+    priorities = persona.priority_matrix.model_copy()
+    routine = persona.daily_routine.model_copy()
+    patterns = persona.energy_and_procrastination_patterns.model_copy()
+    nudge = persona.nudge_preferences.model_copy()
+    resistance = persona.current_resistance_level
+
+    if patch.preferred_name is not None:
+        cleaned = patch.preferred_name.strip()
+        if not cleaned:
+            raise ValueError("preferred_name must not be empty")
+        identity.preferred_name = cleaned
+    if patch.communication_style is not None:
+        cleaned = patch.communication_style.strip()
+        if not cleaned:
+            raise ValueError("communication_style must not be empty")
+        identity.communication_style = cleaned
+    if patch.study_language is not None:
+        cleaned = patch.study_language.strip().lower()
+        if not cleaned:
+            raise ValueError("study_language must not be empty")
+        identity.study_language = cleaned
+    if patch.timezone is not None:
+        identity = type(identity).model_validate({**identity.model_dump(), "timezone": patch.timezone})
+
+    if patch.sleep_window is not None:
+        cleaned = patch.sleep_window.strip()
+        if not cleaned:
+            raise ValueError("sleep_window must not be empty")
+        routine.sleep_window = cleaned
+
+    anchors = list(routine.weekly_anchors)
+    if patch.remove_anchor is not None:
+        needle = patch.remove_anchor.strip().casefold()
+        if not needle:
+            raise ValueError("remove_anchor must not be empty")
+        anchors = [item for item in anchors if needle not in item.casefold()]
+    if patch.weekly_anchor is not None:
+        anchors = _append_bounded_unique(anchors, patch.weekly_anchor, limit=8)
+    routine.weekly_anchors = anchors
+
+    if patch.quiet_window is not None:
+        routine.quiet_hours = _append_bounded_unique(list(routine.quiet_hours), patch.quiet_window, limit=6)
+    if patch.peak_focus_window is not None:
+        patterns.peak_focus_windows = _append_bounded_unique(
+            list(patterns.peak_focus_windows), patch.peak_focus_window, limit=6
+        )
+
+    if patch.duration_activity is not None and patch.duration_min is not None:
+        key = patch.duration_activity.strip()
+        if not key:
+            raise ValueError("duration_activity must not be empty")
+        durations = dict(routine.typical_durations_min)
+        durations[key] = patch.duration_min
+        if len(durations) > 10:
+            raise ValueError("Too many duration_activity keys (max 10)")
+        routine.typical_durations_min = durations
+
+    if patch.priority_key is not None and patch.priority_rule is not None:
+        rule = patch.priority_rule.strip()
+        if not rule:
+            raise ValueError("priority_rule must not be empty")
+        setattr(priorities, patch.priority_key, rule)
+
+    if patch.proactive_delegation_offers is not None:
+        nudge.proactive_delegation_offers = patch.proactive_delegation_offers
+    if patch.resistance_level is not None:
+        resistance = patch.resistance_level
+
+    return UserPersonaState(
+        identity_summary=identity,
+        priority_matrix=priorities,
+        daily_routine=routine,
+        energy_and_procrastination_patterns=patterns,
+        nudge_preferences=nudge,
+        current_resistance_level=resistance,
+    )
 
 
 class MemoryRepository:
@@ -116,10 +207,10 @@ class MemoryRepository:
                 )
                 UPDATE homework_jobs j SET status='running',lease_token=$4,
                     lease_expires_at=clock_timestamp()+$5::double precision*INTERVAL '1 second',updated_at=NOW()
-                FROM candidate c JOIN tasks_state_machine t ON t.id=c.task_id
+                FROM candidate c JOIN tasks_state_machine t ON t.id=c.task_id LEFT JOIN user_persona_state u ON u.user_id=t.user_id
                 WHERE j.task_id=c.task_id AND t.user_id=$2 AND j.generation_id=$3
                 RETURNING j.lease_token,j.attempts,j.attempt_limit,j.request_payload,j.artifact_key,
-                    j.model_interaction_id,t.status::text AS task_status,t.category::text AS category
+                    j.model_interaction_id,t.status::text AS task_status,t.category::text AS category,COALESCE(u.persona_payload->'identity_summary'->>'study_language', 'en') AS study_language,COALESCE(u.persona_payload->'identity_summary'->>'language', 'ru') AS summary_language
             """,
                 task_id,
                 user_id,
@@ -346,6 +437,66 @@ class MemoryRepository:
                 user_id,
             )
         return resolve_timezone(name)
+
+    async def get_persona_profile(self, user_id: UUID) -> tuple[UserPersonaState, datetime | None]:
+        """Returns the owner's Layer 1 persona state and its last DB update timestamp."""
+        persona, _ = await self.get_persona_and_active_slice(user_id)
+        async with self.pool.acquire() as conn:
+            updated_at = await conn.fetchval(
+                "SELECT updated_at FROM user_persona_state WHERE user_id = $1",
+                user_id,
+            )
+        return persona, updated_at
+
+    async def save_persona_profile(
+        self, user_id: UUID, persona: UserPersonaState
+    ) -> tuple[UserPersonaState, datetime | None]:
+        """Persists a validated full `UserPersonaState` for the owner."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            updated_at = await conn.fetchval(
+                """
+                INSERT INTO user_persona_state (user_id, persona_payload)
+                VALUES ($1, $2::jsonb)
+                ON CONFLICT (user_id) DO UPDATE
+                SET persona_payload = EXCLUDED.persona_payload
+                RETURNING updated_at
+                """,
+                user_id,
+                persona.model_dump_json(),
+            )
+        return persona, updated_at
+
+    async def update_persona_profile(
+        self, user_id: UUID, patch: UpdatePersonaProfileArgs
+    ) -> UserPersonaState:
+        """Applies targeted preference/schedule updates inside a row-locked transaction."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT persona_payload FROM user_persona_state WHERE user_id = $1 FOR UPDATE",
+                user_id,
+            )
+            if row is None:
+                current = UserPersonaState(
+                    identity_summary={},
+                    priority_matrix={},
+                    energy_and_procrastination_patterns={},
+                )
+            else:
+                raw = json.loads(row["persona_payload"]) if isinstance(row["persona_payload"], str) else row["persona_payload"]
+                current = UserPersonaState.model_validate(raw)
+
+            updated = _apply_persona_patch(current, patch)
+            await conn.execute(
+                """
+                INSERT INTO user_persona_state (user_id, persona_payload)
+                VALUES ($1, $2::jsonb)
+                ON CONFLICT (user_id) DO UPDATE
+                SET persona_payload = EXCLUDED.persona_payload
+                """,
+                user_id,
+                updated.model_dump_json(),
+            )
+        return updated
 
     async def get_persona_and_active_slice(self, user_id: UUID) -> tuple[UserPersonaState, str]:
         """Fetches Layer 1 (Persona) and Layer 2 (36-hour compact task slice) in a single round-trip."""

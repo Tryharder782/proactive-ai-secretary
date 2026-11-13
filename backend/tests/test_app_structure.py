@@ -125,6 +125,22 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert status_route["security"] == [{"HTTPBearer": []}]
     actual["components"]["schemas"].pop("SystemStatusResponse")
     actual["components"]["schemas"].pop("BuildInfo")
+    persona_route = actual["paths"].pop("/api/v1/persona")
+    assert persona_route["get"]["security"] == [{"HTTPBearer": []}]
+    assert persona_route["put"]["security"] == [{"HTTPBearer": []}]
+    persona_update = actual["components"]["schemas"].pop("PersonaUpdateRequest")
+    assert persona_update["additionalProperties"] is False
+    for schema_name in (
+        "PersonaProfileResponse",
+        "UserPersonaState",
+        "IdentitySummary",
+        "PriorityMatrix",
+        "DailyRoutine",
+        "EnergyAndProcrastinationPatterns",
+        "ExcuseTriggerRule",
+        "NudgePreferences",
+    ):
+        actual["components"]["schemas"].pop(schema_name)
     assert actual == baseline
 
 

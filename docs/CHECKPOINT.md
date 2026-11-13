@@ -7,7 +7,7 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Matched revision `d88a56d6d656138994791529d5a605d5b7039098` is deployed on GCP and installed on `device-serial`; `P-12` phone acceptance passed (`done`), `P-13`/`P-14` core power-button batch verified (`doing` only for explicit HTTP text/screenshot send & `MainActivity`/fallback home smoke), and `P-30` UI/UX overhaul / secretary planning features are next.**
+**Matched revision `d88a56d6d656138994791529d5a605d5b7039098` remains deployed on GCP and installed on `device-serial`; locally on `main`, `P-31` (demo owner's `UserPersonaState`, `012_owner_persona_profile.sql`, `GET/PUT /api/v1/persona`, `update_persona_profile` tool + AppFunction, and supportive bilingual prompts) is `done`, and `P-32` (`complete_task`, `update_task`, `cancel_task` & actual durations) is next before `P-33`, `P-34`, and `P-30` UI/UX overhaul.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
@@ -33,8 +33,8 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 
 Phone data (`firstInstallTime=2026-11-08 01:29:39`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
 
-Last application checks: Ruff + **568 backend tests passed**, including real local PostgreSQL.
-Latest Android verification: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded with **150 JVM unit tests passed** (0 failures, 0 skipped).
+Last local application checks (`P-31`): Ruff clean + **574 backend tests passed** (0 failed, 0 skipped), including real local PostgreSQL migrations `001`–`012`.
+Latest Android verification: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded after `P-31` `BaseProactiveMcpAppFunctionService.kt` update (`BUILD SUCCESSFUL`). Earlier `:app:compileDebugAndroidTestKotlin` / 150-test verification applies to `d88a56d`.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.

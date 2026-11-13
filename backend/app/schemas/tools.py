@@ -177,10 +177,62 @@ class AnswerQuestionArgs(BaseModel):
     question: str = Field(min_length=1, max_length=2000, description="The complete current ordinary question, including explicitly named city/country and day if weather is requested.")
 
 
+class UpdatePersonaProfileArgs(BaseModel):
+    preferred_name: Optional[str] = Field(default=None, max_length=80, description="Updated preferred name.")
+    communication_style: Optional[str] = Field(default=None, max_length=220, description="Preferred assistant tone/style.")
+    study_language: Optional[str] = Field(default=None, max_length=16, description="Academic draft/drill language, e.g. 'en' or 'ru'.")
+    timezone: Optional[str] = Field(default=None, max_length=64, description="IANA timezone, e.g. 'Asia/Tokyo'.")
+    sleep_window: Optional[str] = Field(default=None, max_length=40, description="Target sleep hours, e.g. '00:00-08:00'.")
+    weekly_anchor: Optional[str] = Field(default=None, max_length=120, description="Add/update a recurring schedule anchor.")
+    remove_anchor: Optional[str] = Field(default=None, max_length=120, description="Substring of anchor to remove.")
+    peak_focus_window: Optional[str] = Field(default=None, max_length=60, description="Add a focus window, e.g. '08:30-13:45'.")
+    quiet_window: Optional[str] = Field(default=None, max_length=60, description="Add a quiet rest window.")
+    priority_key: Optional[Literal["study_routine", "study_exam", "project", "life"]] = Field(default=None, description="Priority bucket to update.")
+    priority_rule: Optional[str] = Field(default=None, max_length=200, description="New rule for priority_key.")
+    duration_activity: Optional[str] = Field(default=None, max_length=40, description="Routine name, e.g. 'gym_total', 'meal', 'shower'.")
+    duration_min: Optional[int] = Field(default=None, ge=1, le=480, description="Typical minutes for duration_activity.")
+    proactive_delegation_offers: Optional[bool] = Field(default=None, description="Offer background homework drafts proactively.")
+    resistance_level: Optional[int] = Field(default=None, ge=1, le=5, description="Pushiness 1 (gentle) .. 5 (strict).")
+
+    @model_validator(mode="after")
+    def validate_nonempty_patch(self) -> Self:
+        if (self.priority_key is None) != (self.priority_rule is None):
+            raise ValueError("priority_key and priority_rule must be provided together")
+        if (self.duration_activity is None) != (self.duration_min is None):
+            raise ValueError("duration_activity and duration_min must be provided together")
+        has_any = any(
+            getattr(self, field) is not None
+            for field in (
+                "preferred_name",
+                "communication_style",
+                "study_language",
+                "timezone",
+                "sleep_window",
+                "weekly_anchor",
+                "remove_anchor",
+                "peak_focus_window",
+                "quiet_window",
+                "priority_key",
+                "duration_activity",
+                "proactive_delegation_offers",
+                "resistance_level",
+            )
+        )
+        if not has_any:
+            raise ValueError("At least one profile field must be provided")
+        return self
+
+
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {"type": "function", "name": "answer_question",
      "description": "Answer any ordinary factual/general question through Flash, including fresh weather. No actions, exams or homework; preserve explicit location.",
      "parameters": to_function_parameters(AnswerQuestionArgs)},
+    {
+        "type": "function",
+        "name": "update_persona_profile",
+        "description": "Update user's saved profile, schedule anchors, tone, sleep/quiet windows, routine durations or nudge preferences when explicitly requested.",
+        "parameters": to_function_parameters(UpdatePersonaProfileArgs),
+    },
     {
         "type": "function",
         "name": "cancel_timer",

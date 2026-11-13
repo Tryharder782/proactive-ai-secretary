@@ -25,6 +25,7 @@ from app.schemas.tools import (
     SearchMemoryArgs,
     SpawnStudySubagentArgs,
     SyncAndroidAlarmStateArgs,
+    UpdatePersonaProfileArgs,
 )
 from app.services.embeddings import compute_embedding
 from app.services.study import spawn_isolated_study_subagent
@@ -98,6 +99,7 @@ async def dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     known = {
         "answer_question",
+        "update_persona_profile",
         "create_task",
         "cancel_timer",
         "delegate_homework_worker",
@@ -139,6 +141,24 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         outcome.payload = result
         outcome.timer_cancellation = TimerCancellation(task_id=result["task_id"], end_reason=result["end_reason"])
         ctx.created_timers.pop(result["task_id"], None)
+
+    elif name == "update_persona_profile":
+        parsed = UpdatePersonaProfileArgs.model_validate(args)
+        updated_persona = await ctx.repo.update_persona_profile(ctx.user_id, parsed)
+        ctx.persona = updated_persona
+        changed = parsed.model_dump(exclude_none=True)
+        await ctx.repo.append_episodic_log(
+            ctx.user_id,
+            "persona_updated",
+            ctx.recognized_text or "Обновление профиля личности",
+            {"tool": name, "changed": changed},
+        )
+        outcome.payload = {
+            "status": "updated",
+            "changed_fields": sorted(changed.keys()),
+            "resistance_level": updated_persona.current_resistance_level,
+            "compact_char_count": len(updated_persona.to_compact_prompt_block()),
+        }
 
     elif name == "create_task":
         parsed = CreateTaskArgs.model_validate(args)
