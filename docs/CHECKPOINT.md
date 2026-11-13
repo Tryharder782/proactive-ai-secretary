@@ -7,24 +7,24 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Matched revision `d88a56d6d656138994791529d5a605d5b7039098` remains deployed on GCP and installed on `device-serial`; locally on `main`, Phase 7 (`P-31`–`P-34`: owner persona, task lifecycle, smart scheduler, recurring university/gym weekly anchors, and proactive Nudge briefings) is `done`, and `P-30` (UX/UI overhaul — plus optional Phase 7 GCP/phone deploy & verification) is next.**
+**Matched revision `52f5537f264c81212a5ddb164017328435dcb51b` (Phase 7: `P-31`–`P-34`) is deployed on GCP and installed on `device-serial`, with external endpoints and live phone schedule/task batch verified. Next up: `P-30` (UX/UI overhaul).**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
-- Verified in `d88a56d` live GCP + phone batch (`device-serial`, owner confirmed + diagnostics inspected):
-  - **P-12 (`done`)**: `answer_question` answered ordinary voice queries (`is_error=False`), explicit-city weather (`Какая сегодня погода в Кофу?`), and missing-city clarification (`Какая сегодня погода?` -> `для Кофу`) via MET Norway fallback (`weather_statuses=["ok"]`) without timezone guessing.
-  - **Incognito & Reopen**: `assist_screenshot_protected_blackout` (`1440x3200`) replaced the blacked-out viewport with an explicit unavailable notice; closing/reopening cleared prior text, reply, badges, scroll, and `previousInteractionId`.
-  - **Voice interruption**: `speech_start` -> `response_interrupted` interrupted playback without `tool_rejected` errors (10 observed turns on `d88a56d`, 1 interrupted turn excluded, `first_received_to_first_render` p50 `175ms`; one initial transient `APIError 1011` occurred before retry).
-- Remaining gates before moving beyond UI/planning: `P-13` HTTP text-only / attached-screenshot submit & cancellation check and `P-14` `MainActivity` / fallback `QuickAssistOverlayActivity` check (or combine them with `P-30` UI/UX overhaul verification).
+- Verified in `52f5537` live GCP + phone batch (`device-serial`, owner confirmed + diagnostics inspected):
+  - **External API**: `/healthz` 200, `/api/v1/system/status` = `52f5537f264c81212a5ddb164017328435dcb51b`, `/api/v1/persona` = `Алекс`, `/api/v1/schedule/anchors` = `9` anchors, `/api/v1/schedule/plan` & `/briefing` 200 OK; rollback preserved at `rollback-Phase7-52f5537`.
+  - **Phone voice & UI batch**: `8` observed turns (`0` interrupted, `0` failed; `socket_to_provider_ready` p50 `463ms`, `provider_eos_notice_to_first_render` p50 `1422ms`, `first_received_to_first_render` p50 `169ms`). `plan_schedule` (Mon anchors + evening free window `11ms`, sleep-window guard for `01:00` Project `5ms` with no `01:00` task created), `create_task` daily `Растяжка` at `22:00` (`127ms`), and `complete_task` (`122ms`, `10m`) all succeeded (`is_error=False`) and auto-materialized `2026-11-14T22:00+09:00` (`recurrence_rule=daily`). `GET /api/v1/tasks/today` & `/briefing` 200 OK from phone.
+- Earlier verified in `d88a56d` live GCP + phone batch (`device-serial`): **P-12 (`done`)**, Incognito blackout notice & close/reopen state reset, voice interruption (`speech_start` -> `response_interrupted`).
+- Remaining gates before moving beyond UI/planning: `P-13` HTTP text-only / attached-screenshot submit & cancellation check and `P-14` `MainActivity` / fallback `QuickAssistOverlayActivity` check (combine with `P-30` UI/UX overhaul verification).
 
 ## Verified application/deployment state
 
 | Item | Current verified value |
 |---|---|
-| Application-code commit / deployed API | `d88a56d6d656138994791529d5a605d5b7039098` |
-| Latest docs/checkpoint update | right after `d88a56d` phone batch |
-| Installed APK source revision | `d88a56d6d656138994791529d5a605d5b7039098` (`SOURCE_DIRTY=false`) |
-| APK SHA-256 | `8F41052F117176C2FCE563548D75C9E6059B99F5BB4A3868157063A577757254` |
+| Application-code commit / deployed API | `52f5537f264c81212a5ddb164017328435dcb51b` |
+| Latest docs/checkpoint update | right after `52f5537` Phase 7 live GCP + phone verification |
+| Installed APK source revision | `52f5537f264c81212a5ddb164017328435dcb51b` (`SOURCE_DIRTY=false`) |
+| APK SHA-256 | `333E87BF957A18A39DDD57E93B809B89005DFE79D3B7A9B97C07BE18412D1FA1` |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
 | Phone | Android 16 test device (`device-serial`), Android 16 / API 36 |
 | SDK | `google-genai==2.34.0` |
