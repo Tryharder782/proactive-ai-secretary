@@ -40,6 +40,7 @@ fun SetupScreen(
     onDismissRationale: () -> Unit,
     onOpenMaterials: (() -> Unit)? = null,
     onOpenTodayTasks: (() -> Unit)? = null,
+    onOpenAssistantHome: (() -> Unit)? = null,
     buildDescription: String? = null,
     onCheckServer: (() -> Unit)? = null
 ) {
@@ -60,17 +61,26 @@ fun SetupScreen(
                         Text(stringResource(R.string.setup_progress,
                             items.count { it.status == SetupItem.Status.GRANTED }, items.size))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (onOpenAssistantHome != null) {
+                                Button(onClick = onOpenAssistantHome, enabled = !busy) {
+                                    Text("Перейти к ассистенту")
+                                }
+                            }
                             OutlinedButton(onClick = onRefresh, enabled = !busy) {
                                 Text(stringResource(R.string.setup_refresh))
                             }
-                            if (onOpenTodayTasks != null) {
-                                OutlinedButton(onClick = onOpenTodayTasks, enabled = !busy) {
-                                    Text("Задачи на сегодня")
+                        }
+                        if (onOpenTodayTasks != null || onOpenMaterials != null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (onOpenTodayTasks != null) {
+                                    OutlinedButton(onClick = onOpenTodayTasks, enabled = !busy) {
+                                        Text("Задачи на сегодня")
+                                    }
                                 }
-                            }
-                            if (onOpenMaterials != null) {
-                                OutlinedButton(onClick = onOpenMaterials, enabled = !busy) {
-                                    Text("Учебные конспекты")
+                                if (onOpenMaterials != null) {
+                                    OutlinedButton(onClick = onOpenMaterials, enabled = !busy) {
+                                        Text("Учебные конспекты")
+                                    }
                                 }
                             }
                         }

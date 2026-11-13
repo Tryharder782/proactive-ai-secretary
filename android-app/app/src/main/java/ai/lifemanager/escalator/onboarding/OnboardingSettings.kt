@@ -60,6 +60,15 @@ class OnboardingSettings(private val context: Context) {
 
     fun appDetailsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri())
 
+    fun isCoreSetupComplete(items: List<SetupItem> = read()): Boolean {
+        val byCapability = items.associateBy { it.capability }
+        return listOf(
+            SetupCapability.MICROPHONE,
+            SetupCapability.NOTIFICATIONS,
+            SetupCapability.EXACT_ALARMS
+        ).all { capability -> byCapability[capability]?.status == SetupItem.Status.GRANTED }
+    }
+
     private fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     private fun declares(permission: String): Boolean = context.packageManager.getPackageInfo(

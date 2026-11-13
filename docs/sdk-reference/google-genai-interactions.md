@@ -315,3 +315,25 @@ The text diagnostic budget is 256 output tokens; the orchestrator probe uses low
 32-token limit caused an incomplete orchestrator response and was too small for this check.
 Tool execution, chained Interactions semantics, prompt-schema compatibility and Android playback are not
 established by these availability probes. Unit tests validate the checker with fakes only.
+
+---
+
+## 10. Multimodal image input (P-13, verified on `google-genai==2.34.0`)
+
+Verified via `google.genai._gaos.types.interactions.CreateModelInteraction.model_validate(...)` against `google-genai==2.34.0`:
+
+```python
+input = [
+    {"type": "text", "text": "..."},
+    {
+        "type": "image",
+        "data": "<base64-encoded PNG/JPEG/WEBP>",
+        "mime_type": "image/png",  # or "image/jpeg" / "image/webp"
+    },
+]
+```
+
+- Helper implementation: `backend/app/schemas/attachments.py` (`build_multimodal_input`, `validate_image_attachment`).
+- Text-only requests continue passing a plain `str` in `input` so single-turn text caching and prompt contracts remain identical.
+- Multimodal turns pass only the single current text+image payload; client `messages=[...]` history remains forbidden.
+

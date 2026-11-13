@@ -7,8 +7,7 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Next implementation: P-13 / P-14 — editable text input, screenshot questions, and everyday assistant home screen** (per owner roadmap agreement after P-25).
-**P-25 (cancel stale read-only `answer_question` work on Live interruption) is implemented and verified locally; GCP deployment is pending.**
+**P-25, P-13, and P-14 are implemented and verified locally (`main` workspace); GCP API rollout, debug APK update, and owner phone verification checklist are next.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-12/P-29 are open parent/acceptance work,
 not instructions to rewrite their already implemented backend/voice paths.
@@ -17,10 +16,10 @@ not instructions to rewrite their already implemented backend/voice paths.
   runs in an individually cancellable `asyncio.Task`; mutating/receipt/subagent/memory tools retain B-18
   non-abortable execution and commit fences; `UsageMeter` logs `outcome="cancelled"` and keeps issued
   requests/unknown counters without inferring refunds.
-- Next focus for `P-13` / `P-14`: text + attachment input on the Android assistant screen (`MainActivity`
-  and existing backend REST `/api/v1/assistant/question` or `/api/v1/assistant/turn`), preserving the
-  zero-chat-history server state and existing voice/lock contracts. Relevant docs: `docs/BACKLOG.md`
-  (`P-13`, `P-14`) and `android-app/app/src/main/java/ai/lifemanager/escalator/MainActivity.kt`.
+- P-13 / P-14 backend + Android + diagnostics changes:
+  - Backend: `backend/app/schemas/attachments.py` (`1.5 MB` PNG/JPEG/WEBP validation), multimodal `/api/v1/assistant/question` and `/api/v1/orchestrator/voice-turn` (`synthesize_reply_audio` support, zero `messages` history), non-PII `assistant_question_*`/`orchestrator_turn_completed`/`live_tool_*` events, and `deploy/gcp/read_diagnostics.py --kind events`.
+  - Android: `AssistantHomeScreen`, `AssistantComposerCard`, `AssistantTurnCoordinator`, `ImageEncoder`, `LiveActionFormatter`, non-looping setup gating (`OnboardingSettings.isCoreSetupComplete`), interactive `QuickAssistOverlayActivity`, API 37 `ProactivePowerButtonSession.onHandleScreenshot` explicit preview + `FLAG_SECURE`/unavailable message, and client event telemetry.
+- Next focus after phone verification of `P-25`/`P-13`/`P-14`: deploy/install matched revision, collect logs (`--kind events`, `--kind timings`, `--kind recognition`), then advance to `complete_task` / secretary planning enhancements.
 
 ## Verified application/deployment state
 
@@ -41,8 +40,8 @@ and protocol. ADR-059 and `deploy/gcp/RELEASE.md` document retaining the verifie
 rebuilding it only for a Git stamp. Phone data, original first-install time and microphone permission
 were preserved. No background job or partially executed command is being handed off.
 
-Last application checks: Ruff + **550 backend tests passed**, including real local PostgreSQL (local workspace after P-25; deployed GCP API remains at `8a8177d`).
-Latest relevant Android change had `assembleDebug` and **24 targeted HTTP JVM tests** passing.
+Last application checks: Ruff + **567 backend tests passed**, including real local PostgreSQL (local workspace after P-13/P-14; deployed GCP API remains at `8a8177d`, installed phone APK remains at `22b4c58`).
+Latest Android verification: `.\gradlew.bat assembleDebug testDebugUnitTest --no-daemon` succeeded with **145 JVM unit tests passed** (0 failures, 0 skipped).
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.
@@ -81,8 +80,7 @@ Subsequent real phone questions verified the normal city/food behavior. The app 
   a new owner acceptance statement or an acoustic measurement.
 - P-12 implementation is shipped; its final phone acceptance record is still open. Do not invent a new
   general-answer/weather subsystem. Review remaining city/source/clarification acceptance instead.
-- P-13 text editing/screenshots and P-14 normal home/fallback invocation are still absent. P-13 depends
-  on P-12. P-18 detailed token/USD history is a requested later feature; numeric usage logs are not that UI.
+- P-13 text/screenshot input and P-14 normal home/fallback invocation are implemented locally (`doing`), awaiting matched deploy/install and owner physical phone checklist execution. P-18 detailed token/USD history is a requested later feature; numeric usage logs are not that UI.
 - P-26 records slow cold API startup: one Compose wait briefly reported unhealthy, then the same container
   became healthy with zero restarts. Do not confuse this with conversation latency or reset Docker/data.
 

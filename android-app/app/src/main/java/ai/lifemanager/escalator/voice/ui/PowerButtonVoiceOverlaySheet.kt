@@ -2,22 +2,31 @@
 
 package ai.lifemanager.escalator.voice.ui
 
+import ai.lifemanager.escalator.assist.AssistantComposerCard
+import ai.lifemanager.escalator.assist.AttachedImagePayload
+import android.graphics.Bitmap
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,7 +43,25 @@ fun PowerButtonVoiceOverlaySheet(
     onFinishTurn: (() -> Unit)? = null,
     onOpenStudySprint: (() -> Unit)? = null,
     recognizedPhrase: String? = null,
-    onResumeTurn: (() -> Unit)? = null
+    onResumeTurn: (() -> Unit)? = null,
+    textInput: String = "",
+    onTextInputChange: (String) -> Unit = {},
+    availableScreenshot: AttachedImagePayload? = null,
+    availableScreenshotPreview: Bitmap? = null,
+    attachedScreenshot: AttachedImagePayload? = null,
+    attachedScreenshotPreview: Bitmap? = null,
+    screenshotStatusMessage: String? = null,
+    textBusy: Boolean = false,
+    textReply: String? = null,
+    textToolBadge: String? = null,
+    textToolFailed: Boolean = false,
+    hasActiveTextSession: Boolean = false,
+    onTextFieldFocused: () -> Unit = {},
+    onAttachCapturedScreenshot: (() -> Unit)? = null,
+    onClearAttachedScreenshot: () -> Unit = {},
+    onSubmitText: () -> Unit = {},
+    onCancelText: () -> Unit = {},
+    onResetTextSession: () -> Unit = {}
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
@@ -47,7 +74,8 @@ fun PowerButtonVoiceOverlaySheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f)),
+            .background(Color.Black.copy(alpha = 0.55f))
+            .imePadding(),
         contentAlignment = Alignment.BottomCenter
     ) {
         Surface(
@@ -59,51 +87,58 @@ fun PowerButtonVoiceOverlaySheet(
             tonalElevation = 12.dp
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Pulsing Live Indicator
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
+                        .size(48.dp)
                         .scale(pulseScale)
                         .background(Color(0xFFFF3B30).copy(alpha = 0.25f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(24.dp)
                             .background(Color(0xFFFF3B30), CircleShape)
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "ГОЛОСОВОЙ АССИСТЕНТ",
+                    text = "АССИСТЕНТ",
                     color = Color(0xFF8E929F),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
-                connectionMessage?.let { Text(it, color = Color(0xFFCBD5E1), fontSize = 14.sp) }
+                Spacer(modifier = Modifier.height(6.dp))
+                connectionMessage?.let { Text(it, color = Color(0xFFCBD5E1), fontSize = 13.sp) }
 
                 if (!recognizedPhrase.isNullOrBlank() && transcript != "Вы: $recognizedPhrase") {
-                    Text("Распознано: $recognizedPhrase", color = Color(0xFFCBD5E1), fontSize = 14.sp,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "Распознано: $recognizedPhrase",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
 
                 Text(
                     text = transcript,
                     color = Color.White,
-                    fontSize = 18.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Medium
                 )
 
                 if (lastToolBadge != null) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         color = Color(0xFF1E2D24),
                         shape = RoundedCornerShape(8.dp)
@@ -117,7 +152,7 @@ fun PowerButtonVoiceOverlaySheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 onOpenStudySprint?.let { openStudy ->
                     Button(onClick = openStudy, modifier = Modifier.fillMaxWidth()) {
@@ -140,6 +175,69 @@ fun PowerButtonVoiceOverlaySheet(
                 onResumeTurn?.let { resume ->
                     Button(onClick = resume, modifier = Modifier.fillMaxWidth()) { Text("Говорить дальше") }
                 }
+
+                if (attachedScreenshot == null && availableScreenshot != null && availableScreenshotPreview != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = Color(0xFF1B1E28),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                bitmap = availableScreenshotPreview.asImageBitmap(),
+                                contentDescription = "Доступный снимок экрана",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Доступен скриншот экрана", color = Color.White, fontSize = 13.sp)
+                                Text(
+                                    "${availableScreenshot.width}x${availableScreenshot.height}",
+                                    color = Color(0xFF8E929F),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            if (onAttachCapturedScreenshot != null) {
+                                TextButton(onClick = onAttachCapturedScreenshot, enabled = !textBusy) {
+                                    Text("Прикрепить")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                AssistantComposerCard(
+                    text = textInput,
+                    onTextChange = onTextInputChange,
+                    attachedImage = attachedScreenshot,
+                    previewBitmap = attachedScreenshotPreview,
+                    attachmentStatus = screenshotStatusMessage,
+                    busy = textBusy,
+                    reply = textReply,
+                    toolBadge = textToolBadge,
+                    isToolError = textToolFailed,
+                    hasActiveSession = hasActiveTextSession,
+                    onFieldFocused = onTextFieldFocused,
+                    onAttachAction = if (availableScreenshot != null && attachedScreenshot == null) onAttachCapturedScreenshot else null,
+                    primaryAttachLabel = "Прикрепить скриншот",
+                    onClearAttachment = onClearAttachedScreenshot,
+                    onSubmit = onSubmitText,
+                    onCancel = onCancelText,
+                    onResetSession = onResetTextSession
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 OutlinedButton(
                     onClick = onDismiss,

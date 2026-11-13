@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from app.runtime import AppState
 from app.prompts import QUESTION_SYSTEM_PROMPT
+from app.schemas.attachments import build_multimodal_input
 from app.schemas.tools import QUESTION_TOOL_DECLARATIONS as QUESTION_TOOLS, RouteRequest
 from app.services.llm import create_interaction, extract_function_calls, function_result
 from app.services.usage import UsageMeter
@@ -16,7 +17,8 @@ from app.services.weather import WeatherQuery, lookup_weather
 
 
 async def answer_question(question: str, state: AppState, user_timezone: ZoneInfo,
-                          *, parent_meter: UsageMeter | None = None) -> dict[str, Any]:
+                          *, image: tuple[str, str] | None = None,
+                          parent_meter: UsageMeter | None = None) -> dict[str, Any]:
     now = datetime.now(user_timezone)
     weather: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -27,8 +29,12 @@ async def answer_question(question: str, state: AppState, user_timezone: ZoneInf
             usage_meter=meter,
             model=state.settings.model_orchestrator,
             system_instruction=QUESTION_SYSTEM_PROMPT,
-            input=json.dumps(
-                {"now": now.isoformat(), "timezone": user_timezone.key, "question": question}, ensure_ascii=False
+            input=build_multimodal_input(
+                json.dumps(
+                    {"now": now.isoformat(), "timezone": user_timezone.key, "question": question},
+                    ensure_ascii=False,
+                ),
+                image,
             ),
             previous_interaction_id=None,
             tools=QUESTION_TOOLS,

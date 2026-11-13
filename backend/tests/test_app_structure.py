@@ -38,6 +38,20 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     question_schema = actual["components"]["schemas"].pop("QuestionRequest")
     assert question_schema["additionalProperties"] is False
     assert question_schema["properties"]["question"]["maxLength"] == 2000
+    assert {"image_base64", "image_mime_type"} <= set(question_schema["properties"])
+    voice_req = actual["components"]["schemas"]["VoiceTurnRequest"]
+    for field in ("image_base64", "image_mime_type", "synthesize_reply_audio"):
+        assert field in voice_req["properties"]
+        voice_req["properties"].pop(field)
+    voice_trigger = voice_req["properties"]["trigger_source"]
+    assert {"text_input", "assist_overlay"} <= set(voice_trigger["enum"])
+    voice_trigger["enum"] = [v for v in voice_trigger["enum"] if v not in {"text_input", "assist_overlay"}]
+    voice_req["properties"]["voice_transcript"].pop("default", None)
+    voice_req["properties"]["voice_transcript"]["description"] = baseline["components"]["schemas"]["VoiceTurnRequest"][
+        "properties"
+    ]["voice_transcript"]["description"]
+    if "required" not in voice_req:
+        voice_req["required"] = ["voice_transcript"]
     answer_schema = actual["components"]["schemas"].pop("QuestionResponse")
     assert set(answer_schema["required"]) == {"route", "answer", "model", "weather", "usage"}
     stop_route = actual["paths"].pop("/api/v1/timers/{task_id}/stop")["post"]

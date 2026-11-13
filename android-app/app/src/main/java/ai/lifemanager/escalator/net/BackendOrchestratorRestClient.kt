@@ -48,28 +48,52 @@ class BackendOrchestratorRestClient(
     private val deviceToken: String,
     private val callFactory: Call.Factory = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(40, TimeUnit.SECONDS)
         // Mutation requests must never be automatically replayed or redirected.
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
 ) {
-    suspend fun answerQuestion(question: String): BackendResult<QuestionResponse> =
-        post("/api/v1/assistant/question", buildJsonObject { put("question", question) }.toString()) { raw ->
+    suspend fun answerQuestion(
+        question: String,
+        imageBase64: String? = null,
+        imageMimeType: String? = null
+    ): BackendResult<QuestionResponse> {
+        val payload = buildJsonObject {
+            if (question.isNotBlank()) put("question", question.trim())
+            if (imageBase64 != null && imageMimeType != null) {
+                put("image_base64", imageBase64)
+                put("image_mime_type", imageMimeType)
+            }
+        }.toString()
+        return post("/api/v1/assistant/question", payload) { raw ->
             val reply = BackendJson.format.decodeFromString<QuestionResponse>(raw)
             require(reply.route in setOf("answer", "orchestrator_required") && reply.answer.isNotBlank())
         }
+    }
 
     suspend fun sendVoiceTurn(
         transcript: String,
         triggerSource: TriggerSource,
         previousInteractionId: String? = null,
+        imageBase64: String? = null,
+        imageMimeType: String? = null,
+        synthesizeReplyAudio: Boolean? = null,
         onAlarmDirective: suspend (AndroidAlarmDirective) -> Unit
     ): BackendResult<VoiceTurnResponse> {
         val result = post<VoiceTurnResponse>(
             "/api/v1/orchestrator/voice-turn",
-            BackendJson.format.encodeToString(VoiceTurnRequest(transcript, triggerSource, previousInteractionId))
+            BackendJson.format.encodeToString(
+                VoiceTurnRequest(
+                    voiceTranscript = transcript,
+                    triggerSource = triggerSource,
+                    previousInteractionId = previousInteractionId,
+                    imageBase64 = imageBase64,
+                    imageMimeType = imageMimeType,
+                    synthesizeReplyAudio = synthesizeReplyAudio
+                )
+            )
         )
         if (result !is BackendResult.Success) return result
         val directives = result.value.alarmDirectives.ifEmpty { listOfNotNull(result.value.alarmDirective) }
@@ -172,6 +196,7 @@ class BackendOrchestratorRestClient(
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
+                    if (call.isCanceled() || !continuation.isActive) return
                     continuation.resume(networkFailure(e))
                 }
 
@@ -220,6 +245,7 @@ class BackendOrchestratorRestClient(
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
+                    if (call.isCanceled() || !continuation.isActive) return
                     continuation.resume(networkFailure(e))
                 }
 

@@ -18,7 +18,7 @@ from uuid import UUID
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kind", choices=("status", "timings", "recognition"), default="status")
+    parser.add_argument("--kind", choices=("status", "timings", "recognition", "events"), default="status")
     parser.add_argument("--base-url", help="Defaults to RELEASE_BACKEND_BASE_URL in android-app/local.properties")
     parser.add_argument("--api-revision", help="Refuse to use a snapshot from a different deployment")
     parser.add_argument("--apk-revision", help="Filter numeric events to this APK source revision")
@@ -99,6 +99,22 @@ def main() -> None:
             result = {
                 "build": snapshot["build"],
                 "records": [{key: row.get(key) for key in fields} for row in rows[: args.limit]],
+            }
+        elif args.kind == "events":
+            client_rows = [
+                row
+                for row in snapshot.get("client_events", [])
+                if row.get("user_id") == user
+                and (
+                    not args.apk_revision
+                    or (row.get("device_info") or "").startswith("APK " + args.apk_revision)
+                )
+            ][: args.limit]
+            server_rows = snapshot.get("server_logs", [])[: args.limit]
+            result = {
+                "build": snapshot["build"],
+                "client_events": client_rows,
+                "server_logs": server_rows,
             }
         else:
             from scripts.report_voice_latency import summarize

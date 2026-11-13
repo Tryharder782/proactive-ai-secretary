@@ -1,6 +1,8 @@
 import asyncio
+import json
 import logging
 from datetime import datetime
+from time import monotonic
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -22,6 +24,7 @@ from app.prompts import (
     build_orchestrator_turn_input,
 )
 from app.runtime import AppState, get_db, get_runtime
+from app.schemas.attachments import build_multimodal_input
 from app.schemas.tools import (
     ORCHESTRATOR_TOOL_DECLARATIONS,
 )
@@ -71,6 +74,8 @@ async def handle_orchestrator_voice_turn(
 
     # Dynamic thinking_level selection: "low" for fast command routing, "high" for complex schedule conflicts
     thinking_level = "high" if req.force_deep_planning else "low"
+    image = req.validated_image()
+    started = monotonic()
 
     with UsageMeter() as usage_meter:
         interaction = await create_interaction(
@@ -78,7 +83,7 @@ async def handle_orchestrator_voice_turn(
             usage_meter=usage_meter,
             model=state.settings.model_orchestrator,
             system_instruction=system_prompt,
-            input=turn_input,
+            input=build_multimodal_input(turn_input, image),
             previous_interaction_id=req.previous_interaction_id,
             tools=ORCHESTRATOR_TOOL_DECLARATIONS,
             generation_config={"thinking_level": thinking_level, "temperature": 0.3},
@@ -179,7 +184,12 @@ async def handle_orchestrator_voice_turn(
                 logger.warning("Cold archive logging failed for voice turn")
 
         reply_tts_b64: Optional[str] = None
-        if state.settings.enable_reply_tts:
+        should_tts = (
+            state.settings.enable_reply_tts
+            if req.synthesize_reply_audio is None
+            else (req.synthesize_reply_audio and state.settings.enable_reply_tts)
+        )
+        if should_tts:
             archive_task = asyncio.create_task(_log_to_cold_archive())
             try:
                 reply_tts_b64 = await synthesize_tts_kick(
@@ -200,6 +210,22 @@ async def handle_orchestrator_voice_turn(
         else:
             background_tasks.add_task(_log_to_cold_archive)
 
+        logger.info(
+            "orchestrator_turn_completed %s",
+            json.dumps(
+                {
+                    "trigger_source": req.trigger_source,
+                    "has_image": image is not None,
+                    "image_bytes": req.image_byte_count(),
+                    "action_count": len(executed_actions),
+                    "alarm_count": len(alarm_directives),
+                    "timer_cancellations": len(timer_cancellations),
+                    "subagent_started": subagent_session is not None,
+                    "has_tts": reply_tts_b64 is not None,
+                    "latency_ms": round((monotonic() - started) * 1000),
+                }
+            ),
+        )
         return VoiceTurnResponse(
             interaction_id=interaction.id,
             spoken_reply=spoken_reply,

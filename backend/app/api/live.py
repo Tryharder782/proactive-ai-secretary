@@ -201,12 +201,14 @@ class LiveToolQueue:
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
                 raise
+            logger.info("live_tool_cancelled_readonly tool=%s call_id=%s", call.name, call.id)
             return None
         finally:
             if call.id:
                 self.running.discard(call.id)
                 self.cancellable_tasks.pop(call.id, None)
         if call.id and call.id in self.cancelled:
+            logger.info("live_tool_cancelled_readonly tool=%s call_id=%s", call.name, call.id)
             return None
         return outcome
 
@@ -230,6 +232,12 @@ class LiveToolQueue:
                         outcome = await self._execute_call(call)
                         if outcome is None:
                             continue
+                        logger.info(
+                            "live_tool_completed tool=%s call_id=%s is_error=%s",
+                            call.name,
+                            call.id,
+                            outcome.is_error,
+                        )
                         for job in outcome.background_jobs:
                             self.jobs.append(asyncio.create_task(_run_background_job(job)))
                         if call.id:

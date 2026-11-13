@@ -469,4 +469,46 @@ class BackendOrchestratorRestClientTest {
         assertTrue(body.contains("power_button_live"))
         assertTrue(body.contains("live_connection_error"))
     }
+
+    @Test
+    fun multimodalQuestionAndTextOrchestratorTurnSendImageAndRespectCancellation() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{"route":"orchestrator_required","kind":"action","answer":"Передать планировщику.","model":"configured","weather":[],"usage":{}}"""
+            )
+        )
+        val qResult = client.answerQuestion("Поставь задачу", "AAAA", "image/png") as BackendResult.Success
+        assertEquals("orchestrator_required", qResult.value.route)
+        assertEquals("action", qResult.value.kind)
+        val qReq = server.takeRequest()
+        val qPayload = BackendJson.format.parseToJsonElement(qReq.body.readUtf8()).jsonObject
+        assertEquals("Поставь задачу", qPayload["question"]?.jsonPrimitive?.content)
+        assertEquals("AAAA", qPayload["image_base64"]?.jsonPrimitive?.content)
+        assertEquals("image/png", qPayload["image_mime_type"]?.jsonPrimitive?.content)
+
+        server.enqueue(MockResponse().setBody(valid))
+        val turnResult = client.sendVoiceTurn(
+            transcript = "Поставь задачу",
+            triggerSource = TriggerSource.TEXT_INPUT,
+            previousInteractionId = "prev-id-1",
+            imageBase64 = "AAAA",
+            imageMimeType = "image/png",
+            synthesizeReplyAudio = false
+        ) {} as BackendResult.Success
+        assertEquals("turn-2", turnResult.value.interactionId)
+        val tReq = server.takeRequest()
+        val tPayload = BackendJson.format.parseToJsonElement(tReq.body.readUtf8()).jsonObject
+        assertEquals("text_input", tPayload["trigger_source"]?.jsonPrimitive?.content)
+        assertEquals("prev-id-1", tPayload["previous_interaction_id"]?.jsonPrimitive?.content)
+        assertEquals("AAAA", tPayload["image_base64"]?.jsonPrimitive?.content)
+        assertEquals("image/png", tPayload["image_mime_type"]?.jsonPrimitive?.content)
+        assertEquals("false", tPayload["synthesize_reply_audio"]?.jsonPrimitive?.content)
+        assertFalse(tPayload.containsKey("messages"))
+
+        server.enqueue(MockResponse().setBody("""{"route":"answer","answer":"Ок"}""").setBodyDelay(800, TimeUnit.MILLISECONDS))
+        val deferred = async(Dispatchers.IO) { client.answerQuestion("Долгий вопрос") }
+        server.takeRequest(2, TimeUnit.SECONDS)
+        deferred.cancelAndJoin()
+        assertTrue(deferred.isCancelled)
+    }
 }

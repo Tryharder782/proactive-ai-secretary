@@ -1,10 +1,11 @@
 from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from app.build_info import BuildInfo
 from app.config import MODEL_SUBAGENT_TUTOR
+from app.schemas.attachments import ImageMimeType, MAX_IMAGE_BASE64_CHARS, validate_image_attachment
 from app.schemas.tools import EscalationLevelEnum
 
 MAX_STUDY_MATERIAL_CHARS = 200_000
@@ -38,14 +39,39 @@ def canonicalize_study_material_content(value: str) -> str:
 
 class VoiceTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    voice_transcript: str = Field(..., description="Recognized speech or quick voice reply from user.")
-    trigger_source: Literal["power_button", "alarm_negotiation", "quick_tile"] = "power_button"
+    voice_transcript: str = Field(default="", description="Recognized speech, typed request, or quick reply from user.")
+    trigger_source: Literal["power_button", "alarm_negotiation", "quick_tile", "text_input", "assist_overlay"] = "power_button"
     previous_interaction_id: Optional[str] = Field(
         default=None, description="Server-side session ID from Interactions API if continuing a multi-turn bargain."
     )
     force_deep_planning: bool = Field(
         default=False, description="If True, upgrades gemini-3.8-flash thinking_level from 'low' to 'high'."
     )
+    image_base64: Optional[str] = Field(default=None, max_length=MAX_IMAGE_BASE64_CHARS)
+    image_mime_type: Optional[ImageMimeType] = None
+    synthesize_reply_audio: Optional[bool] = Field(
+        default=None, description="Override TTS synthesis for text-first turns when False."
+    )
+    _image_bytes: int = PrivateAttr(default=0)
+
+    @model_validator(mode="after")
+    def validate_multimodal_turn(self) -> "VoiceTurnRequest":
+        validated_image = validate_image_attachment(self.image_base64, self.image_mime_type)
+        if validated_image is not None:
+            self.image_base64, self.image_mime_type, self._image_bytes = validated_image  # type: ignore[assignment]
+        cleaned = self.voice_transcript.strip()
+        if not cleaned and validated_image is None:
+            raise ValueError("voice_transcript must not be empty without an attached image")
+        self.voice_transcript = cleaned or "Посмотри на прикреплённое изображение и помоги с задачей."
+        return self
+
+    def validated_image(self) -> tuple[str, str] | None:
+        if self.image_base64 and self.image_mime_type:
+            return (self.image_base64, self.image_mime_type)
+        return None
+
+    def image_byte_count(self) -> int:
+        return self._image_bytes
 
 
 class AndroidAlarmDirective(BaseModel):

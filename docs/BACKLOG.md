@@ -85,8 +85,8 @@
 | P-29 | Recognize rare city names and spelled corrections reliably | doing | P-28 |
 | P-12 | Ordinary Flash questions with grounded current weather | doing | B-04, P-09 |
 | P-12a | Read-only Flash question API and bounded weather source | done | B-04, P-09 |
-| P-13 | Editable assistant input and screenshot questions | todo | P-12 |
-| P-14 | Working assistant entry points and everyday home screen | todo | A-07, A-09 |
+| P-13 | Editable assistant input and screenshot questions | doing | P-12 |
+| P-14 | Working assistant entry points and everyday home screen | doing | A-07, A-09 |
 | P-10a | Typed timer contract and transport implementation | done | P-09 |
 | P-15a | Device-feedback implementation checkpoint | done | P-09, A-09, B-18 |
 | P-15 | Device feedback before spoken tool confirmation | todo | P-15a |
@@ -1263,19 +1263,19 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
   At the original P-12a checkpoint this was not deployed/wired yet. P-12/P-27/P-29 subsequently shipped it;
   current API/APK identities are in CHECKPOINT.md, not this historical implementation paragraph.
 
-### P-13 — Text and screenshot input · todo
+### P-13 — Text and screenshot input · doing
 The assistant overlay contains no editable question field, image attachment UI or screenshot/assist callbacks.
 The existing text material share target is a separate feature.
-- [ ] Add editable text submission and an explicit screenshot attachment/preview action
-- [ ] Support permitted assist screenshots and handle unavailable/protected screen content visibly
-- [ ] Send one current multimodal input through the verified SDK and server-owned session IDs, without messages history
+- [x] Add editable text submission and an explicit screenshot attachment/preview action
+- [x] Support permitted assist screenshots and handle unavailable/protected screen content visibly
+- [x] Send one current multimodal input through the verified SDK and server-owned session IDs, without messages history
 - [ ] Test text-only, screenshot question, cancellation, image limits and denied/unavailable capture on a phone
 
-### P-14 — Usable invocation and home screen · todo
+### P-14 — Usable invocation and home screen · doing
 QuickAssistOverlayActivity handles ACTION_ASSIST/VOICE_COMMAND but only opens setup. MainActivity also defaults
 to the setup checklist. The supported invocation path must lead to an actual assistant once setup is complete.
-- [ ] Make both session and fallback entry routes usable, preserving permission/lifecycle/audio ownership checks
-- [ ] Provide a normal assistant home after setup, with access to text, voice, tasks and screen questions
+- [x] Make both session and fallback entry routes usable, preserving permission/lifecycle/audio ownership checks
+- [x] Provide a normal assistant home after setup, with access to text, voice, tasks and screen questions
 - [ ] Test the owner's actual invocation gesture/device, cancellation and reopen; avoid permanent setup loops
 
 ### P-15a — Device-feedback implementation checkpoint · done
@@ -1433,6 +1433,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 ## Session log
 
+| 2026-11-13 | Antigravity | P-13 + P-14 implementation + diagnostic events | Implemented bounded single-image attachment validation and multimodal Interactions input across backend question and orchestrator turn routes (`synthesize_reply_audio=False` support, zero `messages` history, server `previous_interaction_id` chaining), plus non-PII backend telemetry and `deploy/gcp/read_diagnostics.py --kind events`. Built shared Android composer/home UI (`AssistantComposerCard`, `AssistantHomeScreen`, `AssistantTurnCoordinator`, `ImageEncoder`, `LiveActionFormatter`), updated `MainActivity` and `QuickAssistOverlayActivity` to route granted devices directly to the interactive assistant while preserving `OnboardingTest` and `VoiceSessionLifecycleTest` guards, and added explicit API 37 `onHandleScreenshot`/`onHandleAssist`/`FLAG_SECURE` handling in `ProactivePowerButtonSession` with in-flight HTTP cancellation. Verified Ruff (`All checks passed!`), 567 backend pytest tests with local Postgres, Android `assembleDebug`, and 145 Android JVM unit tests (0 failures, 0 skipped). P-13/P-14 marked `doing` pending GCP deploy, debug APK install, and owner phone checklist. |
 | 2026-11-13 | Antigravity | P-25 read-only question cancellation | Cancelled only idempotent read-only answer_question tasks inside LiveToolQueue on provider tool_call_cancellation, keeping all mutating/receipt/subagent/memory tools non-abortable with existing B-18/P-15a commit fences. Cancelled calls report execution_state="running", suppress stale tool_result/FunctionResponse, unblock the queue immediately for follow-ups, and propagate disconnect cancellation cleanly. UsageMeter logs outcome="cancelled" on CancelledError and continues counting issued requests and unknown counters without inferring refunds. Verified with fake Live/Interactions clients (interrupt-then-question, mutation fence, disconnect, and three-stage usage cancellation); Ruff and full backend pytest with local PostgreSQL pass (550 passed). Deployment and real-device check pending. |
 | 2026-11-13 | Codex | F-00 cross-harness handoff | Added tracked docs/CHECKPOINT.md with exact API/APK/signature identities, owner confirmations, unverified gates, P-25 next task, credentials locations, GCP runbook and test-cost preference. Made AGENTS.md agent-neutral and linked checkpoint from AGENTS/GEMINI/CLAUDE/README. Restored ten missing overview rows and corrected P-10 dependency; automated overview/detail audit now agrees and selects P-25 as first eligible todo. Labelled stale audit/rollout statements as historical. Promoted read-only diagnostics into deploy/gcp/read_diagnostics.py, removing reliance on ignored build helpers; Ruff/help and real numeric-only GET smoke pass without Gemini/emulator. Application unchanged; last application verification remains 544 backend tests, no full rerun for handoff. Git has no remote; same-folder continuation retains private configuration, while another machine needs separate credentials/signing/access setup. |
 

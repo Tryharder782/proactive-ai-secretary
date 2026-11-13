@@ -63,7 +63,7 @@ fun TodayTasksScreen(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedButton(onClick = onBack, enabled = !busy) {
-                                Text("Назад к настройкам")
+                                Text("Назад")
                             }
                             OutlinedButton(onClick = onRefresh, enabled = !busy) {
                                 Text("Обновить задачи")

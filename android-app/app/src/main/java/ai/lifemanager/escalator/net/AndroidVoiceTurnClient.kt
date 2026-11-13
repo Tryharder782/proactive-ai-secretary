@@ -15,7 +15,10 @@ object AndroidVoiceTurnClient {
         triggerSource: TriggerSource,
         previousInteractionId: String? = null,
         expectedTaskId: String? = null,
-        expectedGeneration: String? = null
+        expectedGeneration: String? = null,
+        imageBase64: String? = null,
+        imageMimeType: String? = null,
+        synthesizeReplyAudio: Boolean? = null
     ): BackendResult<VoiceTurnResponse> {
         val snapshot = try {
             EscalationAlarmScheduler.snapshotGenerations(context)
@@ -24,7 +27,14 @@ object AndroidVoiceTurnClient {
         } catch (_: Exception) {
             return BackendResult.Failure(BackendResult.Kind.LOCAL_ALARM, "Не удалось прочитать сохранённые напоминания. Откройте приложение и повторите попытку.")
         }
-        val result = client.sendVoiceTurn(transcript, triggerSource, previousInteractionId) { directive ->
+        val result = client.sendVoiceTurn(
+            transcript = transcript,
+            triggerSource = triggerSource,
+            previousInteractionId = previousInteractionId,
+            imageBase64 = imageBase64,
+            imageMimeType = imageMimeType,
+            synthesizeReplyAudio = synthesizeReplyAudio
+        ) { directive ->
             require(expectedTaskId == null || directive.taskId == expectedTaskId)
             EscalationAlarmScheduler.scheduleFromDirective(context, directive)
         }

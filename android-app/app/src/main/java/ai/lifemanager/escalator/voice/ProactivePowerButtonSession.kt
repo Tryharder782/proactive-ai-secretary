@@ -2,6 +2,16 @@
 
 package ai.lifemanager.escalator.voice
 
+import ai.lifemanager.escalator.BuildConfig
+import ai.lifemanager.escalator.MainActivity
+import ai.lifemanager.escalator.R
+import ai.lifemanager.escalator.assist.AssistantTurnCoordinator
+import ai.lifemanager.escalator.assist.AssistantTurnOutcome
+import ai.lifemanager.escalator.assist.AttachedImagePayload
+import ai.lifemanager.escalator.assist.ImageAttachmentResult
+import ai.lifemanager.escalator.assist.ImageEncoder
+import ai.lifemanager.escalator.assist.LiveActionFormatter
+import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.escalation.FullScreenLockActivity
 import ai.lifemanager.escalator.live.LiveCallbacks
@@ -10,23 +20,33 @@ import ai.lifemanager.escalator.live.LiveConnection
 import ai.lifemanager.escalator.live.LiveConnectionState
 import ai.lifemanager.escalator.live.LiveConversation
 import ai.lifemanager.escalator.live.LiveToolAction
+import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
+import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.voice.ui.PowerButtonVoiceOverlaySheet
 import android.Manifest
-import ai.lifemanager.escalator.R
-import ai.lifemanager.escalator.BuildConfig
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
 import android.view.View
+import android.view.WindowManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 class ProactivePowerButtonSession(
     context: Context,
@@ -45,13 +65,31 @@ class ProactivePowerButtonSession(
     private val connectionState = mutableStateOf(LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен"))
     private val toolFailed = mutableStateOf(false)
 
+    private val textInputState = mutableStateOf("")
+    private val availableScreenshotState = mutableStateOf<AttachedImagePayload?>(null)
+    private val availableScreenshotPreviewState = mutableStateOf<Bitmap?>(null)
+    private val attachedScreenshotState = mutableStateOf<AttachedImagePayload?>(null)
+    private val attachedScreenshotPreviewState = mutableStateOf<Bitmap?>(null)
+    private val screenshotStatusMessageState = mutableStateOf<String?>(null)
+    private val textBusyState = mutableStateOf(false)
+    private val textReplyState = mutableStateOf<String?>(null)
+    private val textToolBadgeState = mutableStateOf<String?>(null)
+    private val textToolFailedState = mutableStateOf(false)
+    private val previousInteractionIdState = mutableStateOf<String?>(null)
+    private var textJob: Job? = null
+    private var screenshotJob: Job? = null
+
     override fun onCreateContentView(): View {
         check(viewLifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED)
         contentView?.disposeComposition()
         // WindowRecomposer searches from the content root, above the ComposeView itself.
-        window.window?.decorView?.apply {
-            setViewTreeLifecycleOwner(viewLifecycleOwner)
-            setViewTreeSavedStateRegistryOwner(viewLifecycleOwner)
+        window.window?.let { hostWindow ->
+            @Suppress("DEPRECATION")
+            runCatching { hostWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
+            hostWindow.decorView.apply {
+                setViewTreeLifecycleOwner(viewLifecycleOwner)
+                setViewTreeSavedStateRegistryOwner(viewLifecycleOwner)
+            }
         }
         return ComposeView(context).apply {
             setViewTreeLifecycleOwner(viewLifecycleOwner)
@@ -61,15 +99,42 @@ class ProactivePowerButtonSession(
                 val studyTaskId = activeStudyTaskIdState.value
                 PowerButtonVoiceOverlaySheet(
                     transcript = transcriptState.value,
-                    recognizedPhrase = recognizedPhraseState.value,
                     lastToolBadge = lastExecutedToolState.value,
                     onDismiss = { hide() },
                     connectionMessage = connectionState.value.message,
                     toolFailed = toolFailed.value,
                     onRetry = if (!connectionState.value.isRunning) ({ closeConnection(); startConnection() }) else null,
                     onFinishTurn = if (connectionState.value.isRunning && (connectionState.value.captureStarted || connectionState.value.phase == LiveConnectionState.Phase.CONNECTED) && !connectionState.value.inputPaused) ({ liveConnection?.finishUserTurn() }) else null,
+                    onOpenStudySprint = studyTaskId?.let { taskId -> { openStudySprint(taskId) } },
+                    recognizedPhrase = recognizedPhraseState.value,
                     onResumeTurn = if (connectionState.value.phase == LiveConnectionState.Phase.CONNECTED && connectionState.value.inputPaused) ({ liveConnection?.resumeUserTurn() }) else null,
-                    onOpenStudySprint = studyTaskId?.let { taskId -> { openStudySprint(taskId) } }
+                    textInput = textInputState.value,
+                    onTextInputChange = { textInputState.value = it },
+                    availableScreenshot = availableScreenshotState.value,
+                    availableScreenshotPreview = availableScreenshotPreviewState.value,
+                    attachedScreenshot = attachedScreenshotState.value,
+                    attachedScreenshotPreview = attachedScreenshotPreviewState.value,
+                    screenshotStatusMessage = screenshotStatusMessageState.value,
+                    textBusy = textBusyState.value,
+                    textReply = textReplyState.value,
+                    textToolBadge = textToolBadgeState.value,
+                    textToolFailed = textToolFailedState.value,
+                    hasActiveTextSession = previousInteractionIdState.value != null,
+                    onTextFieldFocused = {
+                        if (liveConnection != null) {
+                            closeConnection()
+                            releaseCapture()
+                        }
+                    },
+                    onAttachCapturedScreenshot = if (availableScreenshotState.value != null) ::attachCapturedScreenshot else null,
+                    onClearAttachedScreenshot = ::clearAttachedScreenshot,
+                    onSubmitText = ::submitTextTurn,
+                    onCancelText = ::cancelTextTurn,
+                    onResetTextSession = {
+                        previousInteractionIdState.value = null
+                        textToolBadgeState.value = null
+                        textReplyState.value = null
+                    }
                 )
             }
             contentView = this
@@ -80,9 +145,187 @@ class ProactivePowerButtonSession(
         super.onShow(args, showFlags)
         if (viewLifecycleOwner.lifecycle.currentState == Lifecycle.State.DESTROYED) return
         viewLifecycleOwner.show()
+        ClientDiagnosticsReporter.report(
+            source = "power_button_assist",
+            code = "session_shown",
+            message = "VoiceInteractionSession opened",
+            details = buildJsonObject {
+                put("show_flags", showFlags)
+                put("with_assist_flag", (showFlags and SHOW_WITH_ASSIST) != 0)
+                put("with_screenshot_flag", (showFlags and SHOW_WITH_SCREENSHOT) != 0)
+            }.toString(),
+            level = "info"
+        )
         // The framework may deliver onShow again while this same window is already visible.
         if (liveConnection != null) return
         startConnection()
+    }
+
+    override fun onHandleAssist(state: AssistState) {
+        super.onHandleAssist(state)
+        ClientDiagnosticsReporter.report(
+            source = "power_button_assist",
+            code = "assist_context_received",
+            message = "Assist context delivered",
+            details = buildJsonObject {
+                put("has_data", state.assistData != null)
+                put("has_structure", state.assistStructure != null)
+                put("has_content", state.assistContent != null)
+            }.toString(),
+            level = "info"
+        )
+    }
+
+    override fun onAssistStructureFailure(failure: Throwable?) {
+        super.onAssistStructureFailure(failure)
+        ClientDiagnosticsReporter.report(
+            source = "power_button_assist",
+            code = "assist_structure_failure",
+            message = "AssistStructure delivery failed",
+            details = failure?.javaClass?.simpleName,
+            level = "warning"
+        )
+    }
+
+    override fun onHandleScreenshot(screenshot: Bitmap?) {
+        super.onHandleScreenshot(screenshot)
+        screenshotJob?.cancel()
+        if (screenshot == null) {
+            clearScreenshots()
+            screenshotStatusMessageState.value = "Содержимое экрана защищено (FLAG_SECURE) или скриншот недоступен."
+            ClientDiagnosticsReporter.report(
+                source = "power_button_assist",
+                code = "assist_screenshot_unavailable",
+                message = "System returned null assist screenshot",
+                level = "info"
+            )
+            return
+        }
+        val bitmapCopy = screenshot.copy(Bitmap.Config.ARGB_8888, false) ?: return
+        screenshotJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val encoded = withContext(Dispatchers.Default) {
+                    try {
+                        ImageEncoder.encodeBitmap(bitmapCopy, "power_button_assist")
+                    } finally {
+                        if (!bitmapCopy.isRecycled) bitmapCopy.recycle()
+                    }
+                }
+                when (encoded) {
+                    is ImageAttachmentResult.Ready -> {
+                        clearAvailableScreenshot()
+                        availableScreenshotState.value = encoded.payload
+                        availableScreenshotPreviewState.value = encoded.preview
+                        screenshotStatusMessageState.value = null
+                    }
+                    is ImageAttachmentResult.Failed -> {
+                        screenshotStatusMessageState.value = encoded.message
+                    }
+                }
+            } finally {
+                screenshotJob = null
+            }
+        }
+    }
+
+    private fun attachCapturedScreenshot() {
+        val payload = availableScreenshotState.value ?: return
+        val preview = availableScreenshotPreviewState.value ?: return
+        attachedScreenshotState.value = payload
+        attachedScreenshotPreviewState.value = preview.copy(Bitmap.Config.ARGB_8888, false)
+        screenshotStatusMessageState.value = null
+        ClientDiagnosticsReporter.report(
+            source = "power_button_assist",
+            code = "assist_screenshot_attached",
+            message = "User attached captured assist screenshot",
+            details = buildJsonObject {
+                put("width", payload.width)
+                put("height", payload.height)
+                put("byte_count", payload.byteCount)
+            }.toString(),
+            level = "info"
+        )
+    }
+
+    private fun clearAttachedScreenshot() {
+        attachedScreenshotPreviewState.value?.let {
+            if (!it.isRecycled && it !== availableScreenshotPreviewState.value) it.recycle()
+        }
+        attachedScreenshotPreviewState.value = null
+        attachedScreenshotState.value = null
+    }
+
+    private fun clearAvailableScreenshot() {
+        availableScreenshotPreviewState.value?.let { if (!it.isRecycled) it.recycle() }
+        availableScreenshotPreviewState.value = null
+        availableScreenshotState.value = null
+    }
+
+    private fun clearScreenshots() {
+        clearAttachedScreenshot()
+        clearAvailableScreenshot()
+        screenshotStatusMessageState.value = null
+    }
+
+    private fun submitTextTurn() {
+        if (textBusyState.value) return
+        val query = textInputState.value
+        val image = attachedScreenshotState.value
+        if (query.isBlank() && image == null) return
+        if (liveConnection != null) {
+            closeConnection()
+            releaseCapture()
+        }
+        textBusyState.value = true
+        textToolBadgeState.value = null
+        textToolFailedState.value = false
+        val restClient = MainActivity.restClientFactory?.invoke() ?: BackendOrchestratorRestClient(
+            baseUrl = AppConfig.backendBaseUrl,
+            deviceToken = AppConfig.deviceApiToken
+        )
+        textJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                when (
+                    val outcome = AssistantTurnCoordinator.submit(
+                        context = context.applicationContext,
+                        restClient = restClient,
+                        text = query,
+                        image = image,
+                        triggerSource = TriggerSource.ASSIST_OVERLAY,
+                        previousInteractionId = previousInteractionIdState.value,
+                        entrySource = "power_button_assist"
+                    )
+                ) {
+                    is AssistantTurnOutcome.Answer -> {
+                        textReplyState.value = outcome.reply
+                        previousInteractionIdState.value = outcome.interactionId ?: previousInteractionIdState.value
+                        textToolBadgeState.value = outcome.toolBadge
+                        textToolFailedState.value = outcome.warningMessage != null
+                        if (outcome.studyTaskId != null) activeStudyTaskIdState.value = outcome.studyTaskId
+                        textInputState.value = ""
+                        clearAttachedScreenshot()
+                    }
+                    is AssistantTurnOutcome.Cancelled -> {
+                        textReplyState.value = "Запрос отменён."
+                    }
+                    is AssistantTurnOutcome.Failed -> {
+                        textToolFailedState.value = true
+                        textToolBadgeState.value = outcome.message
+                    }
+                }
+            } catch (_: CancellationException) {
+                textReplyState.value = "Запрос отменён."
+            } finally {
+                textBusyState.value = false
+                textJob = null
+            }
+        }
+    }
+
+    private fun cancelTextTurn() {
+        textJob?.cancel()
+        textJob = null
+        textBusyState.value = false
     }
 
     private fun startConnection() {
@@ -120,23 +363,7 @@ class ProactivePowerButtonSession(
                 if (action is LiveToolAction.StudyStarted) {
                     activeStudyTaskIdState.value = action.session.taskId
                 }
-                lastExecutedToolState.value = when (action) {
-                    is LiveToolAction.TimerCancelled -> "Таймер остановлен на этом телефоне"
-                    is LiveToolAction.Rejected -> action.message
-                    is LiveToolAction.TaskCreated -> when {
-                        action.directive?.timerSeconds != null -> "Таймер сохранён на телефоне: ${action.title}"
-                        action.timerSeconds != null -> when (action.clockStatus) {
-                            ai.lifemanager.escalator.live.ClockTimerRequestStatus.REQUEST_SENT -> "Напоминание сохранено; в Часы отправлен запрос. Запуск таймера не подтверждён: ${action.title}"
-                            else -> "Напоминание сохранено; таймер в Часах не подтверждён: ${action.title}"
-                        }
-                        action.directive != null -> "Задача и будильник сохранены: ${action.title}"
-                        else -> "Задача создана: ${action.title}"
-                    }
-                    is LiveToolAction.Rescheduled -> "Перенос подтверждён: ${action.confirmation.fallbackAction}"
-                    is LiveToolAction.AlarmSynced -> "Будильник сохранён на телефоне"
-                    is LiveToolAction.StudyStarted -> action.session.openingQuestion
-                    is LiveToolAction.Other -> "Команда подтверждена сервером"
-                }
+                lastExecutedToolState.value = LiveActionFormatter.formatBadge(action)
             },
             createConnection = createConnection ?: { callbacks -> LiveClientProvider.create(context, callbacks, allowed) }
         )
@@ -161,6 +388,9 @@ class ProactivePowerButtonSession(
 
     override fun onHide() {
         try {
+            cancelTextTurn()
+            screenshotJob?.cancel()
+            clearScreenshots()
             closeConnection()
         } finally {
             releaseCapture()
@@ -171,6 +401,9 @@ class ProactivePowerButtonSession(
 
     override fun onDestroy() {
         try {
+            cancelTextTurn()
+            screenshotJob?.cancel()
+            clearScreenshots()
             closeConnection()
         } finally {
             releaseCapture()
