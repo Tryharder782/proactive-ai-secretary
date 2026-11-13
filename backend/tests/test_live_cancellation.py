@@ -3,16 +3,19 @@
 import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
+from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from google.genai import types
 
 from app.api import live
-from tests.test_interactions import USER_ID
+from tests.test_interactions import USER_ID, completed
 from tests.test_live import FakeLiveClient, FakeLiveSession, run_bridge, tool_message
 from tests.test_live import persona as persona
 from tests.test_live import setup_live as setup_live
 from tests.test_live import state as state
+from tests.test_questions import BlockingLLMClient
 from tests.test_tools import ARGS
 
 
@@ -214,3 +217,103 @@ async def test_disconnect_cleans_up_a_running_dispatch_without_false_confirmatio
         await asyncio.gather(task, return_exceptions=True)
     assert stopped.is_set() and session.receive_cancelled and runtime.genai_client.closed
     assert not any(frame["type"] == "tool_result" for frame in phone.json)
+
+
+async def test_interrupting_readonly_question_cancels_stale_work_and_runs_followup_question(
+    setup_live: tuple,
+) -> None:
+    runtime, phone, repo, events = setup_live
+    repo.get_question_timezone = AsyncMock(return_value=ZoneInfo("Asia/Tokyo"))
+    session = ControlledSession(events)
+    client = FakeLiveClient(session)
+    llm = BlockingLLMClient([completed("q-1", "Старый ответ"), completed("q-2", "Новый ответ")], block_on_call=1)
+    client.aio.interactions = llm
+    runtime.genai_client = client
+    task = asyncio.create_task(live.live_voice_negotiation_ws(phone, USER_ID, runtime))
+    try:
+        session.messages.put_nowait(tool_message("answer_question", "q-call-1", {"question": "Первый вопрос?"}))
+        await asyncio.wait_for(llm.started.wait(), 1)
+        session.messages.put_nowait(cancellation("q-call-1"))
+        session.messages.put_nowait(tool_message("answer_question", "q-call-2", {"question": "Второй вопрос?"}))
+        await asyncio.wait_for(session.responded.wait(), 1)
+        session.messages.put_nowait({"server_content": {"turn_complete": True}})
+        phone.incoming.put_nowait({"type": "websocket.disconnect"})
+        await asyncio.wait_for(task, 1)
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert llm.cancelled.is_set()
+    cancelled_frames = [frame for frame in phone.json if frame["type"] == "tool_cancelled"]
+    assert any({"call_id": "q-call-1", "execution_state": "running"} in frame["calls"] for frame in cancelled_frames)
+    tool_results = [frame for frame in phone.json if frame["type"] == "tool_result"]
+    assert [frame["call_id"] for frame in tool_results] == ["q-call-2"]
+    assert len(session.responses) == 1
+    assert session.responses[0][0].id == "q-call-2"
+    assert session.responses[0][0].response["answer"] == "Новый ответ"
+
+
+async def test_cancelling_readonly_question_preserves_mutation_commit_fence(setup_live: tuple) -> None:
+    runtime, phone, repo, events = setup_live
+    repo.get_question_timezone = AsyncMock(return_value=ZoneInfo("Asia/Tokyo"))
+    session = ControlledSession(events)
+    client = FakeLiveClient(session)
+    llm = BlockingLLMClient([completed("q-1", "Старый ответ")], block_on_call=1)
+    client.aio.interactions = llm
+    runtime.genai_client = client
+    mutation_started, release_mutation = asyncio.Event(), asyncio.Event()
+
+    async def slow_reschedule(*args: Any) -> dict:
+        mutation_started.set()
+        await release_mutation.wait()
+        return {"snooze_count": 2}
+
+    repo.reschedule_task_record.side_effect = slow_reschedule
+    task = asyncio.create_task(live.live_voice_negotiation_ws(phone, USER_ID, runtime))
+    try:
+        session.messages.put_nowait(tool_message("answer_question", "q-call", {"question": "Сколько сейчас времени?"}))
+        await asyncio.wait_for(llm.started.wait(), 1)
+        session.messages.put_nowait(cancellation("q-call"))
+        session.messages.put_nowait(tool_message("reschedule_task", "mut-call", ARGS["reschedule_task"]))
+        await asyncio.wait_for(mutation_started.wait(), 1)
+        session.messages.put_nowait(cancellation("mut-call"))
+        release_mutation.set()
+        session.messages.put_nowait({"server_content": {"turn_complete": True}})
+        phone.incoming.put_nowait({"type": "websocket.disconnect"})
+        await asyncio.wait_for(task, 1)
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert llm.cancelled.is_set()
+    repo.reschedule_task_record.assert_awaited_once()
+    tool_results = [frame for frame in phone.json if frame["type"] == "tool_result"]
+    assert [frame["call_id"] for frame in tool_results] == ["mut-call"]
+    assert tool_results[0]["cancel_requested"] is True
+    assert not session.responses
+
+
+async def test_disconnect_cancels_running_readonly_question_without_false_confirmation(setup_live: tuple) -> None:
+    runtime, phone, repo, events = setup_live
+    repo.get_question_timezone = AsyncMock(return_value=ZoneInfo("Asia/Tokyo"))
+    session = ControlledSession(events)
+    client = FakeLiveClient(session)
+    llm = BlockingLLMClient([completed("q-1", "Старый ответ")], block_on_call=1)
+    client.aio.interactions = llm
+    runtime.genai_client = client
+    task = asyncio.create_task(live.live_voice_negotiation_ws(phone, USER_ID, runtime))
+    try:
+        session.messages.put_nowait(tool_message("answer_question", "q-running", {"question": "Вопрос?"}))
+        await asyncio.wait_for(llm.started.wait(), 1)
+        phone.incoming.put_nowait({"type": "websocket.disconnect"})
+        await asyncio.wait_for(task, 1)
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert llm.cancelled.is_set()
+    assert not any(frame["type"] == "tool_result" for frame in phone.json)
+    assert session.receive_cancelled and runtime.genai_client.closed

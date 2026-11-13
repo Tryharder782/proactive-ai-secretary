@@ -1,5 +1,6 @@
 """Numeric-only per-turn Interactions accounting; unavailable counters stay unknown."""
 
+import asyncio
 import json
 import logging
 from types import TracebackType
@@ -43,8 +44,15 @@ class UsageMeter:
             self.parent.unknown.update(self.unknown)
             for key in COUNTERS:
                 self.parent.totals[key] += self.totals[key]
+        outcome = (
+            "cancelled"
+            if exc_type is not None and issubclass(exc_type, asyncio.CancelledError)
+            else "error"
+            if exc_type
+            else "completed"
+        )
         logger.info(
             "%s_usage %s",
             self.scope,
-            json.dumps({**self.snapshot(), "outcome": "error" if exc_type else "completed"}, separators=(",", ":")),
+            json.dumps({**self.snapshot(), "outcome": outcome}, separators=(",", ":")),
         )

@@ -78,7 +78,7 @@
 | P-22 | Preserve speech spoken during assistant connection | done | P-09 |
 | P-23 | Prevent ordinary Live playback aborts | done | P-09 |
 | P-24 | Keep the assistant microphone eligible and detect OS silencing | done | P-09 |
-| P-25 | Cancel obsolete read-only question work on Live interruption | todo | P-12a |
+| P-25 | Cancel obsolete read-only question work on Live interruption | done | P-12a |
 | P-26 | Account for slow cold API startup in deployment readiness | todo | P-06 |
 | P-27 | Resolve Russian weather city aliases and geocoder duplicates | done | P-12a |
 | P-28 | Owner-authorized recognized speech diagnostics | done | P-09 |
@@ -1159,14 +1159,14 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
   usage is included in outer REST turn accounting. No emulator run. Deployment/phone acceptance pending.
   Character-only guards become 1850/3900 (actual char/4=1824/3879); these are not a new measured token baseline.
 
-### P-25 — Cancel stale read-only work after Live interruption · todo
+### P-25 — Cancel stale read-only work after Live interruption · done
 - **Depends on:** P-12a
 - Existing Live cancellation suppresses stale results but deliberately does not abort dispatch because task
   mutations may have committed. The new read-only question branch can safely support earlier cancellation;
   today it may keep working until completion/deadline and delay the next queued request.
-- [ ] Cancel only read-only question execution; preserve committed mutation/receipt/background-job fences
-- [ ] Count already-issued/unknown provider usage honestly; do not infer refunds from cancellation
-- [ ] Verify interrupt-then-question without stale speech, duplicate work or lost task effects
+- [x] Cancel only read-only question execution; preserve committed mutation/receipt/background-job fences
+- [x] Count already-issued/unknown provider usage honestly; do not infer refunds from cancellation
+- [x] Verify interrupt-then-question without stale speech, duplicate work or lost task effects
 
 ### P-26 — Cold API deployment readiness · todo
 - **Depends on:** P-06
@@ -1433,6 +1433,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 ## Session log
 
+| 2026-11-13 | Antigravity | P-25 read-only question cancellation | Cancelled only idempotent read-only answer_question tasks inside LiveToolQueue on provider tool_call_cancellation, keeping all mutating/receipt/subagent/memory tools non-abortable with existing B-18/P-15a commit fences. Cancelled calls report execution_state="running", suppress stale tool_result/FunctionResponse, unblock the queue immediately for follow-ups, and propagate disconnect cancellation cleanly. UsageMeter logs outcome="cancelled" on CancelledError and continues counting issued requests and unknown counters without inferring refunds. Verified with fake Live/Interactions clients (interrupt-then-question, mutation fence, disconnect, and three-stage usage cancellation); Ruff and full backend pytest with local PostgreSQL pass (550 passed). Deployment and real-device check pending. |
 | 2026-11-13 | Codex | F-00 cross-harness handoff | Added tracked docs/CHECKPOINT.md with exact API/APK/signature identities, owner confirmations, unverified gates, P-25 next task, credentials locations, GCP runbook and test-cost preference. Made AGENTS.md agent-neutral and linked checkpoint from AGENTS/GEMINI/CLAUDE/README. Restored ten missing overview rows and corrected P-10 dependency; automated overview/detail audit now agrees and selects P-25 as first eligible todo. Labelled stale audit/rollout statements as historical. Promoted read-only diagnostics into deploy/gcp/read_diagnostics.py, removing reliance on ignored build helpers; Ruff/help and real numeric-only GET smoke pass without Gemini/emulator. Application unchanged; last application verification remains 544 backend tests, no full rerun for handoff. Git has no remote; same-folder continuation retains private configuration, while another machine needs separate credentials/signing/access setup. |
 
 | 2026-11-13 | Owner / Codex | P-29 deployed; normal city/food check passes | Deployed API 8a8177d with private source/image/DB/env rollback, original environment bytes and consent logging preserved. Runtime verifies Russian input hint and exactly the owner's two supplied city terms; installed compatible APK 22b4c58 retained without rebuild/reinstall. Owner reports Kofu weather and tofu-food responses normal. Journal confirms full Russian weather question with Кофу/Japan, an additional Кофу clarification and exact Что такое тофу? with no substitution. No client error recorded; one interruption excluded, n=2 response proxies 743/6286ms remain small/unmeasured acoustic samples. P-27 geocoding done; P-29 spelling/repeatability and P-11/P-25 latency remain open. No emulator or synthetic speech matrix. |

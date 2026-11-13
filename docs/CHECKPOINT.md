@@ -7,20 +7,20 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Next implementation: P-25 — cancel obsolete read-only question work after Live interruption.**
-The owner last agreed to reducing response/interruption delay, then adding editable text and screenshots.
+**Next implementation: P-13 / P-14 — editable text input, screenshot questions, and everyday assistant home screen** (per owner roadmap agreement after P-25).
+**P-25 (cancel stale read-only `answer_question` work on Live interruption) is implemented and verified locally; GCP deployment is pending.**
+P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-12/P-29 are open parent/acceptance work,
 not instructions to rewrite their already implemented backend/voice paths.
 
-- `backend/app/api/live.py`: `LiveToolQueue.cancel()` marks cancelled IDs but `run()` still awaits the
-  serialized dispatcher. An interrupted read-only `answer_question` can hold up the next request.
-- Read-only question inference may be cancelled; task mutations may already have committed and must
-  retain existing cancellation/receipt/background-job fences. Keep queue accounting/late-result suppression.
-- Partial/unknown billed usage must remain honest; cancellation does not establish a refund.
-- Relevant code/tests: `services/tools.py`, `services/questions.py`, `services/llm.py`,
-  `services/usage.py`, `tests/test_live.py`, `tests/test_tools.py`, `tests/test_questions.py`.
-- Use fake SDK clients. Add focused cancellation coverage, then run required checks once. No emulator
-  run is needed for this backend work. Inspect actual logs before asking for another phone scenario.
+- P-25 backend changes (`backend/app/api/live.py`, `backend/app/services/usage.py`): only `answer_question`
+  runs in an individually cancellable `asyncio.Task`; mutating/receipt/subagent/memory tools retain B-18
+  non-abortable execution and commit fences; `UsageMeter` logs `outcome="cancelled"` and keeps issued
+  requests/unknown counters without inferring refunds.
+- Next focus for `P-13` / `P-14`: text + attachment input on the Android assistant screen (`MainActivity`
+  and existing backend REST `/api/v1/assistant/question` or `/api/v1/assistant/turn`), preserving the
+  zero-chat-history server state and existing voice/lock contracts. Relevant docs: `docs/BACKLOG.md`
+  (`P-13`, `P-14`) and `android-app/app/src/main/java/ai/lifemanager/escalator/MainActivity.kt`.
 
 ## Verified application/deployment state
 
@@ -41,7 +41,7 @@ and protocol. ADR-059 and `deploy/gcp/RELEASE.md` document retaining the verifie
 rebuilding it only for a Git stamp. Phone data, original first-install time and microphone permission
 were preserved. No background job or partially executed command is being handed off.
 
-Last application checks: Ruff + **544 backend tests passed**, including real local PostgreSQL.
+Last application checks: Ruff + **550 backend tests passed**, including real local PostgreSQL (local workspace after P-25; deployed GCP API remains at `8a8177d`).
 Latest relevant Android change had `assembleDebug` and **24 targeted HTTP JVM tests** passing.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.

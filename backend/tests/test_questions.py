@@ -1,5 +1,6 @@
 """P-12a uses SDK-shaped fakes and injected HTTP; never a real provider/weather call."""
 
+import asyncio
 import json
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock
@@ -267,3 +268,96 @@ async def test_question_timezone_is_owner_scoped_and_missing_profile_uses_defaul
     assert (await repo.get_question_timezone(first)).key == "America/New_York"
     assert (await repo.get_question_timezone(second)).key == "Europe/Paris"
     assert (await repo.get_question_timezone(uuid4())).key == "Asia/Tokyo"
+
+
+class BlockingLLMClient(FakeLLMClient):
+    def __init__(self, responses: list[dict], *, block_on_call: int | None = None) -> None:
+        super().__init__(responses)
+        self.block_on_call = block_on_call
+        self.started = asyncio.Event()
+        self.cancelled = asyncio.Event()
+
+    async def create(self, **kwargs):
+        result = await super().create(**kwargs)
+        if self.block_on_call == len(self.requests):
+            self.started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.cancelled.set()
+                raise
+        return result
+
+
+@pytest.mark.parametrize("stage", ["first_llm", "weather", "second_llm"])
+async def test_cancelled_question_accounts_issued_and_unknown_usage_honestly(
+    state, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, stage: str
+) -> None:
+    round1_usage = {"total_input_tokens": 120, "total_cached_tokens": 80, "total_output_tokens": 20}
+    weather_started, weather_cancelled = asyncio.Event(), asyncio.Event()
+
+    if stage == "first_llm":
+        client = BlockingLLMClient([completed("i-1", "Поздний ответ")], block_on_call=1)
+        started_event = client.started
+    else:
+        first_round = {**call(identifier="c-1", interaction="i-1"), "usage": round1_usage}
+        client = BlockingLLMClient(
+            [first_round, completed("i-2", "Поздний ответ")],
+            block_on_call=2 if stage == "second_llm" else None,
+        )
+
+        async def fake_weather(*args, **kwargs):
+            if stage == "weather":
+                weather_started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    weather_cancelled.set()
+                    raise
+            return {"status": "ok", "source": "Open-Meteo"}
+
+        monkeypatch.setattr(questions, "lookup_weather", fake_weather)
+        started_event = weather_started if stage == "weather" else client.started
+
+    state.genai_client = client
+    parent = UsageMeter(scope="live")
+    caplog.set_level("INFO", logger="proactive_ai_backend")
+
+    task = asyncio.create_task(questions.answer_question("Погода в Токио?", state, TOKYO, parent_meter=parent))
+    await asyncio.wait_for(started_event.wait(), 1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 1)
+
+    logs = [
+        json.loads(record.message.removeprefix("assistant_usage "))
+        for record in caplog.records
+        if record.message.startswith("assistant_usage ")
+    ]
+    assert len(logs) == 1
+    report = logs[0]
+    assert report["outcome"] == "cancelled"
+    snapshot = parent.snapshot()
+
+    if stage == "first_llm":
+        assert client.cancelled.is_set()
+        assert snapshot == {
+            "requests": 1,
+            "total_input_tokens": None,
+            "total_cached_tokens": None,
+            "total_output_tokens": None,
+        }
+    elif stage == "weather":
+        assert weather_cancelled.is_set()
+        assert len(client.requests) == 1
+        assert snapshot == {"requests": 1, **round1_usage}
+    else:
+        assert client.cancelled.is_set()
+        assert len(client.requests) == 2
+        assert snapshot == {
+            "requests": 2,
+            "total_input_tokens": None,
+            "total_cached_tokens": None,
+            "total_output_tokens": None,
+        }
+    assert {key: report[key] for key in snapshot} == snapshot

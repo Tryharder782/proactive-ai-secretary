@@ -28,6 +28,7 @@ from app.services.timer_labels import CurrentRecognition
 logger = logging.getLogger("proactive_ai_backend")
 router = APIRouter()
 DEVICE_RECEIPT_TIMEOUT_SECONDS = 3.0
+CANCELLABLE_READONLY_TOOLS = frozenset({"answer_question"})
 
 
 def live_config(
@@ -102,6 +103,7 @@ class LiveToolQueue:
         self.rounds = 0
         self.pending_receipts: dict[str, asyncio.Future[DeviceReceipt]] = {}
         self.receipts_supported = False
+        self.cancellable_tasks: dict[str, asyncio.Task[ToolOutcome]] = {}
 
     def receive_receipt(self, control: dict[str, Any]) -> None:
         try:
@@ -155,24 +157,58 @@ class LiveToolQueue:
 
     async def cancel(self, ids: list[str]) -> None:
         self.cancelled.update(ids)
-        await self.websocket.send_json(
+        cancelled_calls = [
             {
-                "type": "tool_cancelled",
-                "calls": [
-                    {
-                        "call_id": call_id,
-                        "execution_state": (
-                            "finished"
-                            if call_id in self.completed
-                            else "running"
-                            if call_id in self.running
-                            else "not_started"
-                        ),
-                    }
-                    for call_id in ids
-                ],
+                "call_id": call_id,
+                "execution_state": (
+                    "finished"
+                    if call_id in self.completed
+                    else "running"
+                    if call_id in self.running
+                    else "not_started"
+                ),
             }
-        )
+            for call_id in ids
+        ]
+        for call_id in ids:
+            task = self.cancellable_tasks.get(call_id)
+            if task is not None and not task.done():
+                task.cancel()
+        await self.websocket.send_json({"type": "tool_cancelled", "calls": cancelled_calls})
+
+    async def _execute_call(self, call: types.FunctionCall) -> ToolOutcome | None:
+        """Execute a tool call, allowing only idempotent read-only calls to abort on cancel."""
+        if call.name not in CANCELLABLE_READONLY_TOOLS:
+            if call.id:
+                self.running.add(call.id)
+            try:
+                # Never abort a running dispatch on a provider cancellation: it may have committed.
+                return await dispatch(call.name, call.args or {}, self.ctx)
+            finally:
+                if call.id:
+                    self.running.discard(call.id)
+        task = asyncio.create_task(dispatch(call.name, call.args or {}, self.ctx))
+        if call.id:
+            self.running.add(call.id)
+            self.cancellable_tasks[call.id] = task
+        try:
+            outcome = await task
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            # Re-raise if this queue task itself is being shut down; absorb per-call cancel.
+            if current is not None and current.cancelling() > 0:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                raise
+            return None
+        finally:
+            if call.id:
+                self.running.discard(call.id)
+                self.cancellable_tasks.pop(call.id, None)
+        if call.id and call.id in self.cancelled:
+            return None
+        return outcome
 
     async def run(self) -> str:
         while True:
@@ -191,14 +227,9 @@ class LiveToolQueue:
                             {"error": "tool_round_limit", "message": "Лимит команд исчерпан."}, is_error=True
                         )
                     else:
-                        if call.id:
-                            self.running.add(call.id)
-                        try:
-                            # Never abort a running dispatch on a provider cancellation: it may have committed.
-                            outcome = await dispatch(call.name, call.args or {}, self.ctx)
-                        finally:
-                            if call.id:
-                                self.running.discard(call.id)
+                        outcome = await self._execute_call(call)
+                        if outcome is None:
+                            continue
                         for job in outcome.background_jobs:
                             self.jobs.append(asyncio.create_task(_run_background_job(job)))
                         if call.id:

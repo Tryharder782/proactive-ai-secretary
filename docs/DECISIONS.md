@@ -590,6 +590,11 @@
 - The owner's recognized Кофу failed source lookup. Direct source checks show no Кофу result, while Kofu returns the Yamanashi city (PPLA), its nearby municipal-capital entry (PPLA2) and unrelated fuzzy prefixes. Russian localization labels one entry Кофе; use the provider's canonical English names instead of propagating this alias defect. ASR/audio are unchanged.
 - If the explicit Cyrillic query has no city match, make at most one deterministic Latin-spelling fallback with the same country filter. This adds no LLM call/dependency/location inference and retains the existing ten-second/256KB source limits. Prefer exact canonical/spelling matches over fuzzy prefixes. Merge only same-name/country/region administrative-capital entries of different levels within 5km; same-level, ordinary settlements, distant or cross-region/country alternatives still require clarification. Never choose a default city by timezone or population.
 
+### P-25 read-only question cancellation — 2026-11-13
+- Only idempotent read-only `answer_question` runs inside an individually cancellable `asyncio.Task` in `LiveToolQueue`. All mutating/receipt/subagent/memory tools (`create_task`, `reschedule_task`, `cancel_timer`, `delegate_homework_worker`, `sync_android_alarm_state`, `spawn_study_subagent`, `search_memory`) retain serialized non-abortable execution and B-18/P-15a commit fences.
+- On Live provider `tool_call_cancellation` for a running `answer_question`, the queue cancels its task, reports `execution_state="running"` in `tool_cancelled`, suppresses stale `tool_result`/`FunctionResponse`, and unblocks the queue immediately for follow-up requests without touching disconnect shutdown cancellation propagation.
+- Already-issued or interrupted provider calls increment `UsageMeter.requests` and leave missing token counters as unknown (`None`) via `create_interaction`'s `BaseException` handler (`outcome="cancelled"` in `assistant_usage`), never inferring token refunds. Fake SDK Live and question tests verify interruption, follow-up ordering, mutation preservation, disconnect cleanup, and usage accounting without real API calls or emulator runs.
+
 ---
 
 ## ADR-059 — Owner-authorized ASR text diagnostics (P-28)
