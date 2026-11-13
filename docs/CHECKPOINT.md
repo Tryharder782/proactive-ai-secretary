@@ -7,7 +7,7 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Matched revision `2705435a18f5e1f9646191ce25301dd27a4bdf5d` (`P-30`: UI/UX dark minimalist overhaul, Live thinking/tool-running indicators, soft-nudge Back/Pareto separation & local alarm cancellation on complete/cancel) is deployed on GCP and installed on `device-serial` (`rollback-P30-2705435`), awaiting owner phone UX/UI & reminder verification.**
+**Deployed GCP API `2705435a18f5e1f9646191ce25301dd27a4bdf5d` (`rollback-P30-2705435`) + installed responsive APK `f41c3d128e412f9d18cc70e8de914f1646968635` (`384×853 dp` / POCO `test-device` adapted) on `device-serial`, awaiting owner phone UX/UI & reminder verification.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
@@ -24,9 +24,9 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 | Item | Current verified value |
 |---|---|
 | Application-code commit / deployed API | `2705435a18f5e1f9646191ce25301dd27a4bdf5d` |
-| Latest docs/checkpoint update | right after `2705435` `P-30` GCP rollout and phone APK install (`device-serial`) |
-| Installed APK source revision | `2705435a18f5e1f9646191ce25301dd27a4bdf5d` (`SOURCE_DIRTY=false`) |
-| APK SHA-256 | `4D72E14A982823D7E81B177B63C38C28251DCF1A4EFAA4C8945212822F66571B` |
+| Latest docs/checkpoint update | right after `f41c3d1` `P-30` responsive UI phone APK install (`device-serial`) |
+| Installed APK source revision | `f41c3d128e412f9d18cc70e8de914f1646968635` (`SOURCE_DIRTY=false`) |
+| APK SHA-256 | `0DABA380DBC820A38A6A3826EC14D37E6DB67A709C16F6EDD3701C17BBE535C7` |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
 | Phone | Android 16 test device (`device-serial`), Android 16 / API 36 |
 | SDK | `google-genai==2.34.0` |
@@ -36,7 +36,7 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 Phone data (`firstInstallTime=2026-11-08 01:29:39`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
 
 Last local application checks (`P-30`): Ruff clean + **574 backend tests passed** (0 failed, 0 skipped), including real local PostgreSQL.
-Latest Android verification (`P-30`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`, **153 JVM unit tests passed**, 0 failed, 0 skipped), and `2705435` cleanly stamped debug APK (`app-debug.apk`) verified with `apksigner` and installed on `device-serial`. Live owner phone UX/UI & reminder test on `2705435` pending.
+Latest Android verification (`P-30` responsive): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`, **153 JVM unit tests passed**, 0 failed, 0 skipped), and `f41c3d1` cleanly stamped debug APK (`app-debug.apk`) verified with `apksigner` and installed on `device-serial`. Live owner phone UX/UI & reminder test pending.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.
