@@ -247,6 +247,7 @@ async def test_interrupting_readonly_question_cancels_stale_work_and_runs_follow
     assert llm.cancelled.is_set()
     cancelled_frames = [frame for frame in phone.json if frame["type"] == "tool_cancelled"]
     assert any({"call_id": "q-call-1", "execution_state": "running"} in frame["calls"] for frame in cancelled_frames)
+    assert any("q-call-1" in frame.get("readonly_aborted_ids", []) for frame in cancelled_frames)
     tool_results = [frame for frame in phone.json if frame["type"] == "tool_result"]
     assert [frame["call_id"] for frame in tool_results] == ["q-call-2"]
     assert len(session.responses) == 1

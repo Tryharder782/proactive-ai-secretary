@@ -83,12 +83,15 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private val previousInteractionId = mutableStateOf<String?>(null)
     private val studyTaskId = mutableStateOf<String?>(null)
     private var submitJob: Job? = null
+    private var awaitingImagePicker = false
+    private var sessionGeneration = 0L
 
     private var liveConnection: LiveConnection? = null
     private val voiceState = mutableStateOf(LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой режим не запущен"))
     private val voiceTranscript = mutableStateOf("")
 
     private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        awaitingImagePicker = false
         if (uri == null) {
             attachmentStatus.value = "Выбор изображения отменён."
             ClientDiagnosticsReporter.report("quick_assist", "image_picker_cancelled", "Cancelled picker", level = "info")
@@ -151,8 +154,10 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                                 onResetSession = {
                                     previousInteractionId.value = null
                                     toolBadge.value = null
+                                    toolError.value = false
                                     textReply.value = null
                                     studyTaskId.value = null
+                                    attachmentStatus.value = null
                                 },
                                 onOpenStudySprint = ::openStudySprint
                             )
@@ -188,7 +193,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                                     Text(if (coreSetupComplete.value) "Открыть приложение" else stringResource(R.string.assist_open_settings))
                                 }
                             }
-                            TextButton(onClick = { finish() }, modifier = Modifier.align(Alignment.End)) {
+                            TextButton(onClick = ::finishOverlay, modifier = Modifier.align(Alignment.End)) {
                                 Text(stringResource(R.string.assist_close))
                             }
                         }
@@ -200,6 +205,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        resetOverlayState()
+        stopVoice()
         setIntent(intent)
         refreshSetupStatus(intent)
     }
@@ -214,11 +221,40 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        if (!awaitingImagePicker && !isChangingConfigurations) {
+            resetOverlayState()
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        sessionGeneration += 1L
         submitJob?.cancel()
         stopVoice()
         clearAttachment()
         super.onDestroy()
+    }
+
+    private fun finishOverlay() {
+        resetOverlayState()
+        stopVoice()
+        finish()
+    }
+
+    private fun resetOverlayState() {
+        sessionGeneration += 1L
+        submitJob?.cancel()
+        submitJob = null
+        textBusy.value = false
+        textInput.value = ""
+        clearAttachment()
+        textReply.value = null
+        toolBadge.value = null
+        toolError.value = false
+        previousInteractionId.value = null
+        studyTaskId.value = null
+        voiceTranscript.value = ""
     }
 
     private fun refreshSetupStatus(incoming: Intent?) {
@@ -240,8 +276,10 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private fun launchPicker() {
         if (textBusy.value) return
         try {
+            awaitingImagePicker = true
             pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } catch (_: ActivityNotFoundException) {
+            awaitingImagePicker = false
             attachmentStatus.value = "На устройстве не найден системный выбор изображений."
             ClientDiagnosticsReporter.report("quick_assist", "image_picker_unavailable", "No photo picker", level = "warning")
         }
@@ -291,19 +329,20 @@ class QuickAssistOverlayActivity : ComponentActivity() {
             baseUrl = AppConfig.backendBaseUrl,
             deviceToken = AppConfig.deviceApiToken
         )
+        val requestGen = sessionGeneration
         val job = lifecycleScope.launch {
             try {
-                when (
-                    val outcome = AssistantTurnCoordinator.submit(
-                        context = applicationContext,
-                        restClient = restClient,
-                        text = query,
-                        image = image,
-                        triggerSource = TriggerSource.ASSIST_OVERLAY,
-                        previousInteractionId = previousInteractionId.value,
-                        entrySource = "quick_assist"
-                    )
-                ) {
+                val outcome = AssistantTurnCoordinator.submit(
+                    context = applicationContext,
+                    restClient = restClient,
+                    text = query,
+                    image = image,
+                    triggerSource = TriggerSource.ASSIST_OVERLAY,
+                    previousInteractionId = previousInteractionId.value,
+                    entrySource = "quick_assist"
+                )
+                if (requestGen != sessionGeneration) return@launch
+                when (outcome) {
                     is AssistantTurnOutcome.Answer -> {
                         textReply.value = outcome.reply
                         previousInteractionId.value = outcome.interactionId ?: previousInteractionId.value
@@ -320,10 +359,14 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                     }
                 }
             } catch (_: CancellationException) {
-                textReply.value = "Запрос отменён."
+                if (requestGen == sessionGeneration) {
+                    textReply.value = "Запрос отменён."
+                }
             } finally {
-                textBusy.value = false
-                submitJob = null
+                if (requestGen == sessionGeneration) {
+                    textBusy.value = false
+                    submitJob = null
+                }
             }
         }
         submitJob = job

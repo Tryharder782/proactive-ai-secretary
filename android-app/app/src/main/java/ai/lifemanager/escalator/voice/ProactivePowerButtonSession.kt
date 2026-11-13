@@ -11,6 +11,7 @@ import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.assist.ImageAttachmentResult
 import ai.lifemanager.escalator.assist.ImageEncoder
 import ai.lifemanager.escalator.assist.LiveActionFormatter
+import ai.lifemanager.escalator.assist.ScreenshotBlackoutDetector
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.escalation.FullScreenLockActivity
@@ -25,6 +26,7 @@ import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.voice.ui.PowerButtonVoiceOverlaySheet
 import android.Manifest
+import android.app.assist.AssistStructure
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -33,6 +35,7 @@ import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
 import android.view.View
 import android.view.WindowManager
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
@@ -78,6 +81,12 @@ class ProactivePowerButtonSession(
     private val previousInteractionIdState = mutableStateOf<String?>(null)
     private var textJob: Job? = null
     private var screenshotJob: Job? = null
+    private var openGeneration = 0L
+    private val openGenerationState = mutableLongStateOf(0L)
+    private var sessionVisible = false
+    private var assistWindowTopPx: Int? = null
+    private var assistWindowBottomPx: Int? = null
+    private var assistBlockedMainWindow = false
 
     override fun onCreateContentView(): View {
         check(viewLifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED)
@@ -133,8 +142,13 @@ class ProactivePowerButtonSession(
                     onResetTextSession = {
                         previousInteractionIdState.value = null
                         textToolBadgeState.value = null
+                        textToolFailedState.value = false
                         textReplyState.value = null
-                    }
+                        activeStudyTaskIdState.value = null
+                        screenshotStatusMessageState.value = null
+                    },
+                    scrollResetKey = openGenerationState.longValue,
+                    isVoiceActive = connectionState.value.isRunning
                 )
             }
             contentView = this
@@ -144,6 +158,11 @@ class ProactivePowerButtonSession(
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         if (viewLifecycleOwner.lifecycle.currentState == Lifecycle.State.DESTROYED) return
+        val wasVisible = sessionVisible
+        sessionVisible = true
+        if (!wasVisible) {
+            resetSessionUiState()
+        }
         viewLifecycleOwner.show()
         ClientDiagnosticsReporter.report(
             source = "power_button_assist",
@@ -163,6 +182,23 @@ class ProactivePowerButtonSession(
 
     override fun onHandleAssist(state: AssistState) {
         super.onHandleAssist(state)
+        val mainWindow = selectMainAssistWindow(state.assistStructure)
+        assistWindowTopPx = mainWindow?.top
+        assistWindowBottomPx = mainWindow?.let { it.top + it.height }
+        assistBlockedMainWindow = mainWindow?.rootViewNode?.let {
+            it.isAssistBlocked && !hasValidAssistUi(it)
+        } == true
+        if (assistBlockedMainWindow && (availableScreenshotState.value != null || attachedScreenshotState.value != null)) {
+            clearScreenshots()
+            screenshotStatusMessageState.value = PROTECTED_SCREENSHOT_MESSAGE
+            ClientDiagnosticsReporter.report(
+                source = "power_button_assist",
+                code = "assist_screenshot_protected_blackout",
+                message = "AssistStructure reported blocked main window without valid UI",
+                details = mainWindow?.let { "${it.width}x${it.height}" },
+                level = "info"
+            )
+        }
         ClientDiagnosticsReporter.report(
             source = "power_button_assist",
             code = "assist_context_received",
@@ -171,6 +207,7 @@ class ProactivePowerButtonSession(
                 put("has_data", state.assistData != null)
                 put("has_structure", state.assistStructure != null)
                 put("has_content", state.assistContent != null)
+                put("assist_blocked", assistBlockedMainWindow)
             }.toString(),
             level = "info"
         )
@@ -192,7 +229,7 @@ class ProactivePowerButtonSession(
         screenshotJob?.cancel()
         if (screenshot == null) {
             clearScreenshots()
-            screenshotStatusMessageState.value = "Содержимое экрана защищено (FLAG_SECURE) или скриншот недоступен."
+            screenshotStatusMessageState.value = PROTECTED_SCREENSHOT_MESSAGE
             ClientDiagnosticsReporter.report(
                 source = "power_button_assist",
                 code = "assist_screenshot_unavailable",
@@ -202,14 +239,48 @@ class ProactivePowerButtonSession(
             return
         }
         val bitmapCopy = screenshot.copy(Bitmap.Config.ARGB_8888, false) ?: return
+        val requestGen = openGeneration
+        val topPx = assistWindowTopPx
+        val bottomPx = assistWindowBottomPx
+        val blocked = assistBlockedMainWindow
+        val srcWidth = bitmapCopy.width
+        val srcHeight = bitmapCopy.height
         screenshotJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val encoded = withContext(Dispatchers.Default) {
+                val (isProtectedBlackout, encoded) = withContext(Dispatchers.Default) {
                     try {
-                        ImageEncoder.encodeBitmap(bitmapCopy, "power_button_assist")
+                        val blackout = blocked || ScreenshotBlackoutDetector.isLikelyProtectedBlackout(
+                            bitmap = bitmapCopy,
+                            focusedWindowTopPx = topPx,
+                            focusedWindowBottomPx = bottomPx,
+                            assistBlocked = blocked
+                        )
+                        if (blackout) {
+                            true to null
+                        } else {
+                            false to ImageEncoder.encodeBitmap(bitmapCopy, "power_button_assist")
+                        }
                     } finally {
                         if (!bitmapCopy.isRecycled) bitmapCopy.recycle()
                     }
+                }
+                if (requestGen != openGeneration) {
+                    (encoded as? ImageAttachmentResult.Ready)?.preview?.let {
+                        if (!it.isRecycled) it.recycle()
+                    }
+                    return@launch
+                }
+                if (isProtectedBlackout) {
+                    clearScreenshots()
+                    screenshotStatusMessageState.value = PROTECTED_SCREENSHOT_MESSAGE
+                    ClientDiagnosticsReporter.report(
+                        source = "power_button_assist",
+                        code = "assist_screenshot_protected_blackout",
+                        message = "Detected protected or blacked-out assist screenshot",
+                        details = "${srcWidth}x${srcHeight}",
+                        level = "info"
+                    )
+                    return@launch
                 }
                 when (encoded) {
                     is ImageAttachmentResult.Ready -> {
@@ -221,9 +292,12 @@ class ProactivePowerButtonSession(
                     is ImageAttachmentResult.Failed -> {
                         screenshotStatusMessageState.value = encoded.message
                     }
+                    null -> Unit
                 }
             } finally {
-                screenshotJob = null
+                if (requestGen == openGeneration) {
+                    screenshotJob = null
+                }
             }
         }
     }
@@ -283,19 +357,20 @@ class ProactivePowerButtonSession(
             baseUrl = AppConfig.backendBaseUrl,
             deviceToken = AppConfig.deviceApiToken
         )
+        val requestGen = openGeneration
         textJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                when (
-                    val outcome = AssistantTurnCoordinator.submit(
-                        context = context.applicationContext,
-                        restClient = restClient,
-                        text = query,
-                        image = image,
-                        triggerSource = TriggerSource.ASSIST_OVERLAY,
-                        previousInteractionId = previousInteractionIdState.value,
-                        entrySource = "power_button_assist"
-                    )
-                ) {
+                val outcome = AssistantTurnCoordinator.submit(
+                    context = context.applicationContext,
+                    restClient = restClient,
+                    text = query,
+                    image = image,
+                    triggerSource = TriggerSource.ASSIST_OVERLAY,
+                    previousInteractionId = previousInteractionIdState.value,
+                    entrySource = "power_button_assist"
+                )
+                if (requestGen != openGeneration) return@launch
+                when (outcome) {
                     is AssistantTurnOutcome.Answer -> {
                         textReplyState.value = outcome.reply
                         previousInteractionIdState.value = outcome.interactionId ?: previousInteractionIdState.value
@@ -314,10 +389,14 @@ class ProactivePowerButtonSession(
                     }
                 }
             } catch (_: CancellationException) {
-                textReplyState.value = "Запрос отменён."
+                if (requestGen == openGeneration) {
+                    textReplyState.value = "Запрос отменён."
+                }
             } finally {
-                textBusyState.value = false
-                textJob = null
+                if (requestGen == openGeneration) {
+                    textBusyState.value = false
+                    textJob = null
+                }
             }
         }
     }
@@ -388,9 +467,8 @@ class ProactivePowerButtonSession(
 
     override fun onHide() {
         try {
-            cancelTextTurn()
-            screenshotJob?.cancel()
-            clearScreenshots()
+            sessionVisible = false
+            resetSessionUiState()
             closeConnection()
         } finally {
             releaseCapture()
@@ -401,9 +479,8 @@ class ProactivePowerButtonSession(
 
     override fun onDestroy() {
         try {
-            cancelTextTurn()
-            screenshotJob?.cancel()
-            clearScreenshots()
+            sessionVisible = false
+            resetSessionUiState()
             closeConnection()
         } finally {
             releaseCapture()
@@ -412,6 +489,66 @@ class ProactivePowerButtonSession(
             contentView = null
             super.onDestroy()
         }
+    }
+
+    private fun resetSessionUiState() {
+        // Bump generation before cancelling in-flight jobs so hide cleanup never writes "Запрос отменён." for the next open.
+        openGeneration += 1L
+        openGenerationState.longValue = openGeneration
+        cancelTextTurn()
+        screenshotJob?.cancel()
+        screenshotJob = null
+        clearScreenshots()
+        transcriptState.value = "Голосовой разговор"
+        recognizedPhraseState.value = null
+        lastExecutedToolState.value = null
+        activeStudyTaskIdState.value = null
+        toolFailed.value = false
+        textInputState.value = ""
+        textReplyState.value = null
+        textToolBadgeState.value = null
+        textToolFailedState.value = false
+        previousInteractionIdState.value = null
+        textBusyState.value = false
+        assistWindowTopPx = null
+        assistWindowBottomPx = null
+        assistBlockedMainWindow = false
+    }
+
+    private fun selectMainAssistWindow(structure: AssistStructure?): AssistStructure.WindowNode? {
+        if (structure == null || structure.windowNodeCount <= 0) return null
+        var bestNonSystem: AssistStructure.WindowNode? = null
+        var bestNonSystemArea = -1L
+        var bestAny: AssistStructure.WindowNode? = null
+        var bestAnyArea = -1L
+        for (i in 0 until structure.windowNodeCount) {
+            val windowNode = structure.getWindowNodeAt(i)
+            val area = windowNode.width.toLong().coerceAtLeast(0L) * windowNode.height.toLong().coerceAtLeast(0L)
+            if (area > bestAnyArea) {
+                bestAny = windowNode
+                bestAnyArea = area
+            }
+            val pkg = windowNode.rootViewNode?.idPackage
+            if (pkg != "com.android.systemui" && area > bestNonSystemArea) {
+                bestNonSystem = windowNode
+                bestNonSystemArea = area
+            }
+        }
+        return bestNonSystem ?: bestAny
+    }
+
+    private fun hasValidAssistUi(node: AssistStructure.ViewNode?): Boolean {
+        if (node == null || node.isAssistBlocked) return false
+        if (!node.text.isNullOrBlank() || !node.contentDescription.isNullOrBlank()) return true
+        for (i in 0 until node.childCount) {
+            if (hasValidAssistUi(node.getChildAt(i))) return true
+        }
+        return false
+    }
+
+    companion object {
+        private const val PROTECTED_SCREENSHOT_MESSAGE =
+            "Содержимое экрана защищено (FLAG_SECURE) или скриншот недоступен."
     }
 
     private fun closeConnection() {

@@ -1,18 +1,21 @@
-"""Bounded, read-only Open-Meteo forecast lookup; never infer a city from timezone."""
+"""Bounded, read-only forecast lookup (Open-Meteo with MET Norway fallback); never infer a city from timezone."""
 
 import asyncio
 import json
+import logging
 import unicodedata
-from math import asin, cos, radians, sin, sqrt
+from math import asin, cos, isfinite, radians, sin, sqrt
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.schemas.tools import WeatherQuery
+
+logger = logging.getLogger("proactive_ai_backend")
 
 
 class Location(BaseModel):
@@ -145,7 +148,8 @@ class DailyForecast(BaseModel):
 
 def _read_json(url: str) -> dict[str, Any]:
     # Only fixed provider hosts are constructed below. Bound response and socket time separately.
-    with urlopen(url, timeout=4) as response:
+    request = Request(url, headers={"User-Agent": "ProactiveAISecretary/2026.11"})
+    with urlopen(request, timeout=3.5) as response:
         body = response.read(256_001)
     if len(body) > 256_000:
         raise ValueError("Weather response too large")
@@ -160,14 +164,170 @@ async def read_json(url: str) -> dict[str, Any]:
     return await asyncio.to_thread(_read_json, url)
 
 
+def _finite_number(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+        raise ValueError("Non-finite weather value")
+    return float(value)
+
+
+def _parse_open_meteo_forecast(
+    forecast: dict[str, Any],
+    location: Location,
+    date: str,
+    user_timezone: ZoneInfo,
+    local_today_iso: str,
+    forecast_url: str,
+) -> dict[str, Any]:
+    daily = DailyForecast.model_validate(forecast["daily"])
+    if daily.time != [date] or any(len(getattr(daily, key)) != 1 for key in DailyForecast.model_fields):
+        raise ValueError("Missing forecast day")
+    units = forecast["daily_units"]
+    if (
+        not isinstance(units, dict)
+        or units.get("temperature_2m_min") != "°C"
+        or units.get("temperature_2m_max") != "°C"
+        or units.get("precipitation_probability_max") != "%"
+    ):
+        raise ValueError("Unexpected temperature units")
+    low, high, rain = (
+        daily.temperature_2m_min[0],
+        daily.temperature_2m_max[0],
+        daily.precipitation_probability_max[0],
+    )
+    if low > high or rain is not None and not 0 <= rain <= 100:
+        raise ValueError("Invalid weather range")
+    return {
+        "status": "ok",
+        "city": location.name,
+        "country": location.country,
+        "region": location.admin1,
+        "date": date,
+        "user_timezone": user_timezone.key,
+        "user_local_today": local_today_iso,
+        "temperature_min_c": low,
+        "temperature_max_c": high,
+        "precipitation_probability_percent": rain,
+        "wmo_weather_code": daily.weather_code[0],
+        "source": "Open-Meteo",
+        "source_url": forecast_url,
+        "geocoding_source": "GeoNames via Open-Meteo",
+        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _parse_met_norway_forecast(
+    forecast: dict[str, Any],
+    location: Location,
+    date: str,
+    user_timezone: ZoneInfo,
+    local_today_iso: str,
+    forecast_url: str,
+) -> dict[str, Any]:
+    properties = forecast["properties"]
+    if not isinstance(properties, dict):
+        raise ValueError("Invalid MET Norway properties")
+    meta = properties["meta"]
+    if not isinstance(meta, dict):
+        raise ValueError("Invalid MET Norway meta")
+    units = meta["units"]
+    if (
+        not isinstance(units, dict)
+        or units.get("air_temperature") != "celsius"
+        or units.get("precipitation_amount") not in (None, "mm")
+    ):
+        raise ValueError("Unexpected temperature units")
+    timeseries = properties["timeseries"]
+    if not isinstance(timeseries, list) or not timeseries:
+        raise ValueError("Missing MET Norway timeseries")
+
+    temps: list[float] = []
+    precip_mm_values: list[float] = []
+    symbol_candidates: list[tuple[int, int, str]] = []
+    for index, point in enumerate(timeseries):
+        if not isinstance(point, dict):
+            raise ValueError("Invalid MET Norway timeseries entry")
+        raw_time = point.get("time")
+        if not isinstance(raw_time, str):
+            raise ValueError("Missing MET Norway timestamp")
+        dt = datetime.fromisoformat(raw_time)
+        if dt.tzinfo is None:
+            raise ValueError("Naive MET Norway timestamp")
+        local_dt = dt.astimezone(user_timezone)
+        if local_dt.date().isoformat() != date:
+            continue
+        data = point["data"]
+        if not isinstance(data, dict):
+            raise ValueError("Invalid MET Norway data")
+        instant = data["instant"]
+        if not isinstance(instant, dict):
+            raise ValueError("Invalid MET Norway instant")
+        instant_details = instant["details"]
+        if not isinstance(instant_details, dict) or "air_temperature" not in instant_details:
+            raise ValueError("Missing MET Norway temperature")
+        temps.append(_finite_number(instant_details["air_temperature"]))
+
+        for period_key in ("next_1_hours", "next_6_hours", "next_12_hours"):
+            period = data.get(period_key)
+            if not isinstance(period, dict):
+                continue
+            details = period.get("details")
+            if isinstance(details, dict) and details.get("precipitation_amount") is not None:
+                amount = _finite_number(details["precipitation_amount"])
+                if amount < 0:
+                    raise ValueError("Invalid precipitation amount")
+                precip_mm_values.append(amount)
+                break
+
+        for period_key in ("next_12_hours", "next_6_hours", "next_1_hours"):
+            period = data.get(period_key)
+            if not isinstance(period, dict):
+                continue
+            summary = period.get("summary")
+            if isinstance(summary, dict):
+                code = summary.get("symbol_code")
+                if isinstance(code, str) and code.strip():
+                    symbol_candidates.append((abs(local_dt.hour - 12), index, code.strip()))
+                    break
+
+    if not temps:
+        raise ValueError("Missing forecast day")
+    low, high = min(temps), max(temps)
+    if low > high:
+        raise ValueError("Invalid weather range")
+
+    result: dict[str, Any] = {
+        "status": "ok",
+        "city": location.name,
+        "country": location.country,
+        "region": location.admin1,
+        "date": date,
+        "user_timezone": user_timezone.key,
+        "user_local_today": local_today_iso,
+        "temperature_min_c": low,
+        "temperature_max_c": high,
+        "precipitation_probability_percent": None,
+        "source": "MET Norway (api.met.no)",
+        "source_url": forecast_url,
+        "geocoding_source": "GeoNames via Open-Meteo",
+        "retrieved_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if precip_mm_values:
+        result["precipitation_mm"] = round(sum(precip_mm_values), 2)
+    if symbol_candidates:
+        symbol_candidates.sort(key=lambda item: (item[0], item[1]))
+        result["weather_symbol"] = symbol_candidates[0][2]
+    return result
+
+
 async def lookup_weather(
     query: WeatherQuery, user_timezone: ZoneInfo, *, now: datetime | None = None
 ) -> dict[str, Any]:
     """Freeze relative dates at turn start; retrieval time remains the actual completed fetch time."""
     if not query.city or not query.city.strip():
         return {"status": "location_required", "message": "Для какого города нужен прогноз?"}
+    stage = "geocoding"
     try:
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(12):
             params = {"name": query.city.strip(), "count": "5", "language": "en", "format": "json"}
             if query.country_code:
                 params["countryCode"] = query.country_code
@@ -195,7 +355,9 @@ async def lookup_weather(
             location = locations[0]
             current = now or datetime.now(timezone.utc)
             local_today = current.astimezone(user_timezone).date()
+            local_today_iso = local_today.isoformat()
             date = (local_today + timedelta(days=query.day == "tomorrow")).isoformat()
+            stage = "forecast"
             params = {
                 "latitude": str(location.latitude),
                 "longitude": str(location.longitude),
@@ -205,45 +367,39 @@ async def lookup_weather(
                 "daily": "temperature_2m_min,temperature_2m_max,precipitation_probability_max,weather_code",
             }
             forecast_url = "https://api.open-meteo.com/v1/forecast?" + urlencode(params)
-            forecast = await read_json(forecast_url)
-            daily = DailyForecast.model_validate(forecast["daily"])
-            if daily.time != [date] or any(len(getattr(daily, key)) != 1 for key in DailyForecast.model_fields):
-                raise ValueError("Missing forecast day")
-            units = forecast["daily_units"]
-            if (
-                not isinstance(units, dict)
-                or units.get("temperature_2m_min") != "°C"
-                or units.get("temperature_2m_max") != "°C"
-                or units.get("precipitation_probability_max") != "%"
-            ):
-                raise ValueError("Unexpected temperature units")
-            low, high, rain = (
-                daily.temperature_2m_min[0],
-                daily.temperature_2m_max[0],
-                daily.precipitation_probability_max[0],
+            try:
+                async with asyncio.timeout(4):
+                    forecast = await read_json(forecast_url)
+            except (OSError, TimeoutError) as primary_exc:
+                logger.warning(
+                    "weather_forecast_fallback %s",
+                    json.dumps(
+                        {
+                            "primary_source": "Open-Meteo",
+                            "fallback_source": "MET Norway (api.met.no)",
+                            "error_type": type(primary_exc).__name__,
+                        }
+                    ),
+                )
+                met_params = {"lat": str(round(location.latitude, 4)), "lon": str(round(location.longitude, 4))}
+                met_url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?" + urlencode(met_params)
+                met_forecast = await read_json(met_url)
+                return _parse_met_norway_forecast(
+                    met_forecast, location, date, user_timezone, local_today_iso, met_url
+                )
+            return _parse_open_meteo_forecast(
+                forecast, location, date, user_timezone, local_today_iso, forecast_url
             )
-            if low > high or rain is not None and not 0 <= rain <= 100:
-                raise ValueError("Invalid weather range")
-            return {
-                "status": "ok",
-                "city": location.name,
-                "country": location.country,
-                "region": location.admin1,
-                "date": date,
-                "user_timezone": user_timezone.key,
-                "user_local_today": local_today.isoformat(),
-                "temperature_min_c": low,
-                "temperature_max_c": high,
-                "precipitation_probability_percent": rain,
-                "wmo_weather_code": daily.weather_code[0],
-                "source": "Open-Meteo",
-                "source_url": forecast_url,
-                "geocoding_source": "GeoNames via Open-Meteo",
-                "retrieved_at": datetime.now(timezone.utc).isoformat(),
-            }
-    except (OSError, TimeoutError, ValueError, KeyError, TypeError, ValidationError):
+    except (OSError, TimeoutError, ValueError, KeyError, TypeError, ValidationError) as exc:
+        error_type = type(exc).__name__
+        logger.warning(
+            "weather_lookup_unavailable %s",
+            json.dumps({"error_stage": stage, "error_type": error_type}),
+        )
         return {
             "status": "unavailable",
-            "source": "Open-Meteo",
+            "source": "Open-Meteo" if stage == "geocoding" else "Open-Meteo / MET Norway",
+            "error_stage": stage,
+            "error_type": error_type,
             "message": "Свежий прогноз сейчас недоступен. Попробуйте позже.",
         }

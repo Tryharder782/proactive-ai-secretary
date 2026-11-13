@@ -136,6 +136,56 @@ async def test_network_failure_is_visible_and_sanitized(error, monkeypatch):
     assert result["status"] == "unavailable" and "private" not in json.dumps(result)
 
 
+async def test_open_meteo_timeout_falls_back_to_met_norway(monkeypatch):
+    met_payload = {
+        "properties": {
+            "meta": {"units": {"air_temperature": "celsius", "precipitation_amount": "mm"}},
+            "timeseries": [
+                {
+                    "time": "2026-11-14T00:00:00Z",
+                    "data": {
+                        "instant": {"details": {"air_temperature": 9.5}},
+                        "next_1_hours": {"summary": {"symbol_code": "fair_day"}, "details": {"precipitation_amount": 0.2}},
+                    },
+                },
+                {
+                    "time": "2026-11-14T05:00:00Z",
+                    "data": {
+                        "instant": {"details": {"air_temperature": 17.0}},
+                        "next_1_hours": {"summary": {"symbol_code": "clearsky_day"}, "details": {"precipitation_amount": 0.0}},
+                    },
+                },
+                {
+                    "time": "2026-11-15T03:00:00Z",
+                    "data": {
+                        "instant": {"details": {"air_temperature": 25.0}},
+                        "next_1_hours": {"summary": {"symbol_code": "rain"}, "details": {"precipitation_amount": 5.0}},
+                    },
+                },
+            ],
+        }
+    }
+
+    async def fake_read_json(url: str) -> dict:
+        if "geocoding-api.open-meteo.com" in url:
+            return {"results": [PLACE]}
+        if "api.open-meteo.com/v1/forecast" in url:
+            raise TimeoutError("Open-Meteo handshake timed out")
+        assert "api.met.no/weatherapi/locationforecast/2.0/compact" in url
+        return met_payload
+
+    monkeypatch.setattr(weather, "read_json", fake_read_json)
+    result = await weather.lookup_weather(weather.WeatherQuery(city="Кофу", day="today"), TOKYO, now=NOW)
+    assert result["status"] == "ok"
+    assert result["date"] == "2026-11-14"
+    assert result["source"] == "MET Norway (api.met.no)"
+    assert result["temperature_min_c"] == 9.5
+    assert result["temperature_max_c"] == 17.0
+    assert result["precipitation_mm"] == 0.2
+    assert result["weather_symbol"] == "clearsky_day"
+    assert result["precipitation_probability_percent"] is None
+
+
 async def test_ordinary_answer_is_one_flash_request_without_tasks_or_history(state):
     response = completed("i-1", "Четыре.")
     response["usage"] = {"total_input_tokens": 120, "total_cached_tokens": 0, "total_output_tokens": 4}

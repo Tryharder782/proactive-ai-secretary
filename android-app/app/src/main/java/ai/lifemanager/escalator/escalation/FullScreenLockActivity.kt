@@ -545,6 +545,7 @@ class FullScreenLockActivity : ComponentActivity() {
                         stopVoiceAndMedia()
                         studyModel.sprint.acceptSession(action.session)
                     }
+                    is LiveToolAction.ReadOnlyCancelled -> voiceNotice.value = null
                     is LiveToolAction.Rejected -> voiceNotice.value = action.message
                     is LiveToolAction.TaskCreated -> voiceNotice.value = when {
                         action.directive?.timerSeconds != null -> "Таймер сохранён на телефоне: ${action.title}"

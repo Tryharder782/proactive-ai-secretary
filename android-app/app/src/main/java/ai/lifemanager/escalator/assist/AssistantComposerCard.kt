@@ -55,9 +55,9 @@ fun AssistantComposerCard(
             value = text,
             onValueChange = onTextChange,
             label = { Text("Вопрос или команда текстом") },
-            placeholder = { Text("Например: поставь таймер, разбери скриншот или какая погода") },
-            minLines = 2,
-            maxLines = 5,
+            placeholder = { Text("Спросите или дайте команду…") },
+            minLines = 1,
+            maxLines = 4,
             enabled = !busy,
             modifier = Modifier
                 .fillMaxWidth()

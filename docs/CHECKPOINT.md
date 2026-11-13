@@ -16,10 +16,10 @@ not instructions to rewrite their already implemented backend/voice paths.
   runs in an individually cancellable `asyncio.Task`; mutating/receipt/subagent/memory tools retain B-18
   non-abortable execution and commit fences; `UsageMeter` logs `outcome="cancelled"` and keeps issued
   requests/unknown counters without inferring refunds.
-- P-13 / P-14 backend + Android + diagnostics changes:
-  - Backend: `backend/app/schemas/attachments.py` (`1.5 MB` PNG/JPEG/WEBP validation), multimodal `/api/v1/assistant/question` and `/api/v1/orchestrator/voice-turn` (`synthesize_reply_audio` support, zero `messages` history), non-PII `assistant_question_*`/`orchestrator_turn_completed`/`live_tool_*` events, and `deploy/gcp/read_diagnostics.py --kind events`.
-  - Android: `AssistantHomeScreen`, `AssistantComposerCard`, `AssistantTurnCoordinator`, `ImageEncoder`, `LiveActionFormatter`, non-looping setup gating (`OnboardingSettings.isCoreSetupComplete`), interactive `QuickAssistOverlayActivity`, API 37 `ProactivePowerButtonSession.onHandleScreenshot` explicit preview + `FLAG_SECURE`/unavailable message, and client event telemetry.
-- Next focus after phone verification of `P-25`/`P-13`/`P-14`: deploy/install matched revision, collect logs (`--kind events`, `--kind timings`, `--kind recognition`), then advance to `complete_task` / secretary planning enhancements.
+- P-13 / P-14 backend + Android + diagnostics changes + `ca6bcd4` phone-batch fixes (`ADR-062`):
+  - Backend: `backend/app/schemas/attachments.py` (`1.5 MB` PNG/JPEG/WEBP validation), multimodal `/api/v1/assistant/question` and `/api/v1/orchestrator/voice-turn` (`synthesize_reply_audio` support, zero `messages` history), MET Norway `api.met.no` fallback on Open-Meteo timeout/network errors + anti-`timezone`-city-inference prompt reinforcement, top-level `readonly_aborted_ids` in `tool_cancelled`, non-PII `assistant_question_*`/`orchestrator_turn_completed`/`live_tool_*` events, and `deploy/gcp/read_diagnostics.py --kind events`.
+  - Android: `AssistantHomeScreen`, `AssistantComposerCard`, `AssistantTurnCoordinator`, `ImageEncoder`, `ScreenshotBlackoutDetector` (`FLAG_SECURE` blacked-out viewport detection), `LiveActionFormatter`, non-looping setup gating (`OnboardingSettings.isCoreSetupComplete`), interactive `QuickAssistOverlayActivity`, full close/reopen state reset (`openGeneration`), neutral `ReadOnlyCancelled`, active `speech_start` interruption, and client event telemetry.
+- Next focus after phone verification of this fixed revision: collect logs (`--kind events`, `--kind timings`, `--kind recognition`), finish `P-13`/`P-14` acceptance, then plan `P-30` UI/UX overhaul and `complete_task` / secretary planning enhancements.
 
 ## Verified application/deployment state
 
@@ -40,8 +40,8 @@ and protocol. ADR-059 and `deploy/gcp/RELEASE.md` document retaining the verifie
 rebuilding it only for a Git stamp. Phone data, original first-install time and microphone permission
 were preserved. No background job or partially executed command is being handed off.
 
-Last application checks: Ruff + **567 backend tests passed**, including real local PostgreSQL (local workspace after P-13/P-14; deployed GCP API remains at `8a8177d`, installed phone APK remains at `22b4c58`).
-Latest Android verification: `.\gradlew.bat assembleDebug testDebugUnitTest --no-daemon` succeeded with **145 JVM unit tests passed** (0 failures, 0 skipped).
+Last application checks: Ruff + **568 backend tests passed**, including real local PostgreSQL.
+Latest Android verification: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded with **150 JVM unit tests passed** (0 failures, 0 skipped).
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.

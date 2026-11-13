@@ -63,10 +63,16 @@ fun AssistantHomeScreen(
     onOpenStudySprint: (String) -> Unit,
     onOpenTodayTasks: () -> Unit,
     onOpenMaterials: () -> Unit,
-    onOpenSetup: () -> Unit
+    onOpenSetup: () -> Unit,
+    onSnackbarConsumed: () -> Unit = {}
 ) {
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(snackbarMessage) { snackbarMessage?.let { snackbar.showSnackbar(it) } }
+    LaunchedEffect(snackbarMessage) {
+        snackbarMessage?.let {
+            snackbar.showSnackbar(it)
+            onSnackbarConsumed()
+        }
+    }
     val missingCount = setupItems.count { it.status == SetupItem.Status.NEEDS_ACTION }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
@@ -81,11 +87,6 @@ fun AssistantHomeScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Ассистент-секретарь", style = MaterialTheme.typography.headlineMedium)
-                        Text(
-                            "Спрашивайте текстом, прикрепляйте скриншоты, запускайте голос и управляйте планами.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -103,7 +104,7 @@ fun AssistantHomeScreen(
                     }
                 }
 
-                if (!coreSetupComplete || missingCount > 0) {
+                if (!coreSetupComplete) {
                     item {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -117,11 +118,7 @@ fun AssistantHomeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = if (!coreSetupComplete) {
-                                        "Некоторые основные разрешения ещё не выданы."
-                                    } else {
-                                        "Есть необязательные рекомендации по системе ($missingCount)."
-                                    },
+                                    text = "Некоторые основные разрешения ещё не выданы.",
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f)
                                 )

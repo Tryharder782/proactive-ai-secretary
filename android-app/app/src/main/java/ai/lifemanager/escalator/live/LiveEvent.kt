@@ -20,9 +20,17 @@ sealed interface LiveEvent {
     ) : LiveEvent
 
     @Serializable
-    data class ToolCancelled(val calls: List<Call>) : LiveEvent {
+    data class ToolCancelled(
+        val calls: List<Call>,
+        @SerialName("readonly_aborted_ids") val readonlyAbortedIds: Set<String> = emptySet()
+    ) : LiveEvent {
         @Serializable
-        data class Call(@SerialName("call_id") val callId: String, @SerialName("execution_state") val executionState: String)
+        data class Call(
+            @SerialName("call_id") val callId: String,
+            @SerialName("execution_state") val executionState: String,
+            val name: String? = null,
+            @SerialName("readonly_aborted") val readonlyAborted: Boolean = false
+        )
     }
 
     @Serializable data class Error(val code: String, val message: String) : LiveEvent

@@ -98,6 +98,7 @@ class LiveToolQueue:
         self.queue: asyncio.Queue[tuple[list[types.FunctionCall], bool, str, bool]] = asyncio.Queue()
         self.completed: dict[str, ToolOutcome] = {}
         self.seen: set[str] = set()
+        self.call_names: dict[str, str] = {}
         self.cancelled: set[str] = set()
         self.running: set[str] = set()
         self.rounds = 0
@@ -152,29 +153,36 @@ class LiveToolQueue:
         capped = new_calls and self.rounds >= self.ctx.state.settings.max_tool_rounds
         if new_calls and not capped:
             self.rounds += 1
+        for call in calls:
+            if call.id and call.name:
+                self.call_names[call.id] = call.name
         self.seen.update(call.id for call in calls if call.id)
         self.queue.put_nowait((calls, capped, recognized_text, recognition_complete))
 
     async def cancel(self, ids: list[str]) -> None:
         self.cancelled.update(ids)
-        cancelled_calls = [
-            {
-                "call_id": call_id,
-                "execution_state": (
-                    "finished"
-                    if call_id in self.completed
-                    else "running"
-                    if call_id in self.running
-                    else "not_started"
-                ),
-            }
-            for call_id in ids
-        ]
+        cancelled_calls = []
+        readonly_aborted_ids = []
+        for call_id in ids:
+            execution_state = (
+                "finished"
+                if call_id in self.completed
+                else "running"
+                if call_id in self.running
+                else "not_started"
+            )
+            tool_name = self.call_names.get(call_id)
+            if tool_name in CANCELLABLE_READONLY_TOOLS and execution_state != "finished":
+                readonly_aborted_ids.append(call_id)
+            cancelled_calls.append({"call_id": call_id, "execution_state": execution_state})
         for call_id in ids:
             task = self.cancellable_tasks.get(call_id)
             if task is not None and not task.done():
                 task.cancel()
-        await self.websocket.send_json({"type": "tool_cancelled", "calls": cancelled_calls})
+        payload: dict[str, Any] = {"type": "tool_cancelled", "calls": cancelled_calls}
+        if readonly_aborted_ids:
+            payload["readonly_aborted_ids"] = readonly_aborted_ids
+        await self.websocket.send_json(payload)
 
     async def _execute_call(self, call: types.FunctionCall) -> ToolOutcome | None:
         """Execute a tool call, allowing only idempotent read-only calls to abort on cancel."""
@@ -229,15 +237,36 @@ class LiveToolQueue:
                             {"error": "tool_round_limit", "message": "Лимит команд исчерпан."}, is_error=True
                         )
                     else:
+                        started = monotonic()
                         outcome = await self._execute_call(call)
                         if outcome is None:
                             continue
-                        logger.info(
-                            "live_tool_completed tool=%s call_id=%s is_error=%s",
-                            call.name,
-                            call.id,
-                            outcome.is_error,
-                        )
+                        latency_ms = round((monotonic() - started) * 1000)
+                        if call.name == "answer_question":
+                            weather_items = [
+                                item for item in (outcome.payload.get("weather") or []) if isinstance(item, dict)
+                            ]
+                            weather_statuses = [
+                                item.get("status") for item in weather_items if item.get("status") is not None
+                            ]
+                            logger.info(
+                                "live_tool_completed tool=%s call_id=%s is_error=%s latency_ms=%s route=%s weather_calls=%s weather_statuses=%s",
+                                call.name,
+                                call.id,
+                                outcome.is_error,
+                                latency_ms,
+                                outcome.payload.get("route"),
+                                len(weather_items),
+                                json.dumps(weather_statuses),
+                            )
+                        else:
+                            logger.info(
+                                "live_tool_completed tool=%s call_id=%s is_error=%s latency_ms=%s",
+                                call.name,
+                                call.id,
+                                outcome.is_error,
+                                latency_ms,
+                            )
                         for job in outcome.background_jobs:
                             self.jobs.append(asyncio.create_task(_run_background_job(job)))
                         if call.id:

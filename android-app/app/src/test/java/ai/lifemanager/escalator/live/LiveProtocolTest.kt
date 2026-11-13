@@ -73,9 +73,36 @@ class LiveProtocolTest {
     fun cancellationNotificationIsNotRollbackAndLaterCommittedResultRemainsAuthoritative() {
         val cancelled = LiveProtocol.decode("""{"type":"tool_cancelled","calls":[{"call_id":"call-1","execution_state":"running"}]}""")
         assertTrue(cancelled is LiveEvent.ToolCancelled)
+        assertTrue(LiveToolAction.fromCancellation(cancelled as LiveEvent.ToolCancelled) is LiveToolAction.Rejected)
         val committed = LiveProtocol.decode("""{"type":"tool_result","call_id":"call-1","name":"reschedule_task","ok":true,"cancel_requested":true,"result":$reschedule}""") as LiveEvent.ToolResult
         assertTrue(committed.cancelRequested)
         assertTrue(LiveToolAction.parse(committed, task) is LiveToolAction.Rescheduled)
+    }
+
+    @Test
+    fun readOnlyToolCancellationIsNeutralWhileMutatingOrMixedRemainRejected() {
+        val roFlag = LiveProtocol.decode(
+            """{"type":"tool_cancelled","calls":[{"call_id":"c1","execution_state":"running","name":"answer_question","readonly_aborted":true}]}"""
+        ) as LiveEvent.ToolCancelled
+        assertEquals("answer_question", roFlag.calls.single().name)
+        assertTrue(roFlag.calls.single().readonlyAborted)
+        assertSame(LiveToolAction.ReadOnlyCancelled, LiveToolAction.fromCancellation(roFlag))
+
+        val roByName = LiveProtocol.decode(
+            """{"type":"tool_cancelled","calls":[{"call_id":"c2","execution_state":"running","name":"answer_question"}]}"""
+        ) as LiveEvent.ToolCancelled
+        assertSame(LiveToolAction.ReadOnlyCancelled, LiveToolAction.fromCancellation(roByName))
+
+        val roByTopLevelIds = LiveProtocol.decode(
+            """{"type":"tool_cancelled","calls":[{"call_id":"c2b","execution_state":"running"}],"readonly_aborted_ids":["c2b"]}"""
+        ) as LiveEvent.ToolCancelled
+        assertEquals(setOf("c2b"), roByTopLevelIds.readonlyAbortedIds)
+        assertSame(LiveToolAction.ReadOnlyCancelled, LiveToolAction.fromCancellation(roByTopLevelIds))
+
+        val mixed = LiveProtocol.decode(
+            """{"type":"tool_cancelled","calls":[{"call_id":"c3","execution_state":"running","name":"answer_question","readonly_aborted":true},{"call_id":"c4","execution_state":"running","name":"reschedule_task","readonly_aborted":false}]}"""
+        ) as LiveEvent.ToolCancelled
+        assertTrue(LiveToolAction.fromCancellation(mixed) is LiveToolAction.Rejected)
     }
 
     @Test

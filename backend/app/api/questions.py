@@ -88,6 +88,7 @@ async def handle_question(
             ),
         )
         raise HTTPException(502, "Сервис ответов временно недоступен.") from None
+    weather_items = [item for item in result.get("weather", []) if isinstance(item, dict)]
     logger.info(
         "assistant_question_completed %s",
         json.dumps(
@@ -96,7 +97,11 @@ async def handle_question(
                 "kind": result.get("kind"),
                 "has_image": image is not None,
                 "image_bytes": req.image_byte_count(),
-                "weather_calls": len(result.get("weather", [])),
+                "weather_calls": len(weather_items),
+                "weather_statuses": [item.get("status") for item in weather_items if item.get("status") is not None],
+                "weather_sources": [item.get("source") for item in weather_items if item.get("source")],
+                "weather_error_stage": next((item.get("error_stage") for item in weather_items if item.get("error_stage")), None),
+                "weather_error_type": next((item.get("error_type") for item in weather_items if item.get("error_type")), None),
                 "latency_ms": round((monotonic() - started) * 1000),
             }
         ),

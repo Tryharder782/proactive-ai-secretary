@@ -243,8 +243,10 @@ class MainActivity : ComponentActivity() {
                     onResetTextSession = {
                         previousInteractionId.value = null
                         textToolBadge.value = null
+                        textToolError.value = false
                         activeStudyTaskId.value = null
                         textReply.value = null
+                        attachmentStatus.value = null
                     },
                     onStartVoice = ::startVoiceConversation,
                     onStopVoice = ::stopVoiceConversation,
@@ -273,7 +275,8 @@ class MainActivity : ComponentActivity() {
                         message.value = null
                         userOpenedSetup.value = true
                         showSetup.value = true
-                    }
+                    },
+                    onSnackbarConsumed = { message.value = null }
                 )
             }
         }
@@ -494,6 +497,11 @@ class MainActivity : ComponentActivity() {
         val current = liveConnection
         liveConnection = null
         current?.close()
+        voiceTranscript.value = ""
+        voiceRecognizedPhrase.value = null
+        voiceToolBadge.value = null
+        voiceToolFailed.value = false
+        voiceStudyTaskId.value = null
         voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Нажмите, чтобы говорить")
     }
 

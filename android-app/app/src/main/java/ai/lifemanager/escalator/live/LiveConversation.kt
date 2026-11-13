@@ -55,7 +55,7 @@ class LiveConversation(
                     val action = when (event) {
                         is LiveEvent.ToolResult -> handler?.handle(event)
                             ?: LiveToolAction.Rejected("Подтверждение получено до готовности соединения. Подключитесь снова.")
-                        is LiveEvent.ToolCancelled -> LiveToolAction.Rejected("Запрошена отмена команды. Уже выполненные действия не отменяются; ожидаю результат сервера.")
+                        is LiveEvent.ToolCancelled -> LiveToolAction.fromCancellation(event)
                         else -> null
                     }
                     if (event is LiveEvent.ToolResult && event.callId != null && action != null) {

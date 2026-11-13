@@ -25,10 +25,17 @@ sealed interface LiveToolAction {
     data class AlarmSynced(val directive: AndroidAlarmDirective, val generation: String? = null) : LiveToolAction
     data class TimerCancelled(val cancellation: TimerCancellation) : LiveToolAction
     data class StudyStarted(val session: ActiveSubagentSession) : LiveToolAction
+    data object ReadOnlyCancelled : LiveToolAction
     data class Other(val name: String) : LiveToolAction
     data class Rejected(val message: String) : LiveToolAction
 
     companion object {
+        fun fromCancellation(event: LiveEvent.ToolCancelled): LiveToolAction =
+            if (event.calls.isNotEmpty() && event.calls.all { it.callId in event.readonlyAbortedIds || it.readonlyAborted || it.name == "answer_question" }) {
+                ReadOnlyCancelled
+            } else {
+                Rejected("Запрошена отмена команды. Уже выполненные действия не отменяются; ожидаю результат сервера.")
+            }
         fun parse(event: LiveEvent.ToolResult, lockedTaskId: String?): LiveToolAction {
             if (!event.ok) return Rejected("Команда не выполнена сервером. Попробуйте ещё раз.")
             return try {

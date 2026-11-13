@@ -174,6 +174,25 @@ class LiveSocketClientTest {
         assertTrue(devices.all { it.closed == 1 })
     }
 
+    @Test
+    fun speechStartInterruptsOnlyWhenPlaybackBufferIsActive() = runBlocking {
+        val socket = arrayOfNulls<WebSocket>(1)
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { socket[0] = webSocket }
+        }))
+        val live = start()
+        withTimeout(5000) { live.isConnected.first { it } }
+        devices.single().playbackIdle = true
+        socket[0]!!.send("""{"type":"turn_state","state":"speech_start","source":"provider"}""")
+        await { received.size == 1 }
+        assertEquals(0, devices.single().interruptions)
+        devices.single().playbackIdle = false
+        socket[0]!!.send("""{"type":"turn_state","state":"speech_start","source":"provider"}""")
+        await { devices.single().interruptions == 1 && received.size == 2 }
+        live.close()
+        withTimeout(5000) { live.awaitClosed() }
+    }
+
     private open class ReplyingListener : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (text.contains("client_capabilities")) webSocket.send("""{"type":"session_ready","protocol":1,"setup_ms":10}""")
@@ -185,10 +204,12 @@ class LiveSocketClientTest {
         @Volatile var input: ((ByteArray) -> Unit)? = null
         @Volatile var interruptions = 0
         @Volatile var closed = 0
+        @Volatile var playbackIdle = true
         val played = CopyOnWriteArrayList<ByteArray>()
         override fun start(onInput: (ByteArray) -> Unit, onFailure: () -> Unit) { input = onInput }
         override fun play(pcm: ByteArray) { played.add(pcm) }
         override fun interruptPlayback() { interruptions++ }
+        override fun isPlaybackIdle(): Boolean = playbackIdle
         override fun close() { closed++ }
     }
 }

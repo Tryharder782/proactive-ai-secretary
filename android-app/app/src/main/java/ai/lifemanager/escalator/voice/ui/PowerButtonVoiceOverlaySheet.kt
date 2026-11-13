@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +62,15 @@ fun PowerButtonVoiceOverlaySheet(
     onClearAttachedScreenshot: () -> Unit = {},
     onSubmitText: () -> Unit = {},
     onCancelText: () -> Unit = {},
-    onResetTextSession: () -> Unit = {}
+    onResetTextSession: () -> Unit = {},
+    scrollResetKey: Any = 0L,
+    isVoiceActive: Boolean = false
 ) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(scrollResetKey) {
+        scrollState.scrollTo(0)
+    }
+
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 0.95f,
@@ -89,32 +97,29 @@ fun PowerButtonVoiceOverlaySheet(
             Column(
                 modifier = Modifier
                     .padding(20.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(scrollState),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Pulsing Live Indicator
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .scale(pulseScale)
-                        .background(Color(0xFFFF3B30).copy(alpha = 0.25f), CircleShape),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
-                            .background(Color(0xFFFF3B30), CircleShape)
+                            .size(10.dp)
+                            .then(if (isVoiceActive) Modifier.scale(pulseScale) else Modifier)
+                            .background(
+                                if (isVoiceActive) Color(0xFFFF3B30) else Color(0xFF64748B),
+                                CircleShape
+                            )
+                    )
+                    Text(
+                        text = "АССИСТЕНТ",
+                        color = Color(0xFF8E929F),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = "АССИСТЕНТ",
-                    color = Color(0xFF8E929F),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
 
                 Spacer(modifier = Modifier.height(6.dp))
                 connectionMessage?.let { Text(it, color = Color(0xFFCBD5E1), fontSize = 13.sp) }
@@ -229,7 +234,7 @@ fun PowerButtonVoiceOverlaySheet(
                     isToolError = textToolFailed,
                     hasActiveSession = hasActiveTextSession,
                     onFieldFocused = onTextFieldFocused,
-                    onAttachAction = if (availableScreenshot != null && attachedScreenshot == null) onAttachCapturedScreenshot else null,
+                    onAttachAction = null,
                     primaryAttachLabel = "Прикрепить скриншот",
                     onClearAttachment = onClearAttachedScreenshot,
                     onSubmit = onSubmitText,
@@ -239,11 +244,11 @@ fun PowerButtonVoiceOverlaySheet(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                OutlinedButton(
+                TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.align(Alignment.End)
                 ) {
-                    Text("Закрыть оверлей", color = Color.White)
+                    Text("Закрыть оверлей")
                 }
             }
         }

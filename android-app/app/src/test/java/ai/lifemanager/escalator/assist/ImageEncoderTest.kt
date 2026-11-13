@@ -11,6 +11,7 @@ import ai.lifemanager.escalator.net.dto.VoiceTurnRequest
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -83,6 +84,78 @@ class ImageEncoderTest {
             )
         )
         assertEquals("Ошибка", LiveActionFormatter.formatBadge(LiveToolAction.Rejected("Ошибка")))
+        assertNull(LiveActionFormatter.formatBadge(LiveToolAction.ReadOnlyCancelled))
+    }
+
+    @Test
+    fun incognitoBlackViewportWithNonBlackSystemBarsIsDetectedAsProtectedBlackout() {
+        val width = 180
+        val height = 400
+        val pixels = IntArray(width * height) { 0xFF000000.toInt() }
+        for (y in 0 until 20) {
+            for (x in 0 until width) {
+                pixels[y * width + x] = if (x in 20..40) 0xFFFFFFFF.toInt() else 0xFF1A1A1A.toInt()
+            }
+        }
+        for (y in 20 until 45) {
+            for (x in 0 until width) {
+                pixels[y * width + x] = 0xFF202124.toInt()
+            }
+        }
+        for (y in 375 until 400) {
+            for (x in 0 until width) {
+                pixels[y * width + x] = if (x in 60..120 && y in 386..390) 0xFFE0E0E0.toInt() else 0xFF181818.toInt()
+            }
+        }
+        assertTrue(ScreenshotBlackoutDetector.isLikelyProtectedBlackoutRows(width, height, pixels))
+    }
+
+    @Test
+    fun fullyBlackFrameAndFocusedWindowBlackoutAreDetectedAsProtectedBlackout() {
+        val width = 180
+        val height = 400
+        val allBlack = IntArray(width * height) { 0xFF000000.toInt() }
+        assertTrue(ScreenshotBlackoutDetector.isLikelyProtectedBlackoutRows(width, height, allBlack))
+
+        val splitFrame = IntArray(width * height) { 0xFF303030.toInt() }
+        for (y in 200 until 215) {
+            for (x in 0 until width) splitFrame[y * width + x] = 0xFF202124.toInt()
+        }
+        for (y in 215 until 395) {
+            for (x in 0 until width) splitFrame[y * width + x] = 0xFF000000.toInt()
+        }
+        assertFalse(ScreenshotBlackoutDetector.isLikelyProtectedBlackoutRows(width, height, splitFrame))
+        assertTrue(
+            ScreenshotBlackoutDetector.isLikelyProtectedBlackoutRows(
+                width = width,
+                height = height,
+                pixels = splitFrame,
+                focusedWindowTopPx = 200,
+                focusedWindowBottomPx = 400
+            )
+        )
+    }
+
+    @Test
+    fun oledAndMaterialDarkThemesAreNotFlaggedAsProtectedBlackout() {
+        val width = 180
+        val height = 400
+        val materialDark = IntArray(width * height) { 0xFF121212.toInt() }
+        assertFalse(ScreenshotBlackoutDetector.isLikelyProtectedBlackoutRows(width, height, materialDark))
+
+        val oledWithContent = IntArray(width * height) { 0xFF000000.toInt() }
+        for (y in 0 until 20) {
+            for (x in 0 until width) oledWithContent[y * width + x] = 0xFF202124.toInt()
+        }
+        for (bandStart in listOf(120, 240)) {
+            for (y in bandStart until bandStart + 18) {
+                for (x in 16 until width - 16) oledWithContent[y * width + x] = 0xFFCCCCCC.toInt()
+            }
+        }
+        for (y in 380 until 400) {
+            for (x in 0 until width) oledWithContent[y * width + x] = 0xFF202124.toInt()
+        }
+        assertFalse(ScreenshotBlackoutDetector.isLikelyProtectedBlackoutRows(width, height, oledWithContent))
     }
 
     @Test

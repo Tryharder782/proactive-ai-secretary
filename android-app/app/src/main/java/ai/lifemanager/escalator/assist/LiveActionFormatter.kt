@@ -4,9 +4,10 @@ import ai.lifemanager.escalator.live.ClockTimerRequestStatus
 import ai.lifemanager.escalator.live.LiveToolAction
 
 object LiveActionFormatter {
-    fun formatBadge(action: LiveToolAction): String = when (action) {
+    fun formatBadge(action: LiveToolAction): String? = when (action) {
         is LiveToolAction.TimerCancelled -> "Таймер остановлен на этом телефоне"
         is LiveToolAction.Rejected -> action.message
+        is LiveToolAction.ReadOnlyCancelled -> null
         is LiveToolAction.TaskCreated -> when {
             action.directive?.timerSeconds != null -> "Таймер сохранён на телефоне: ${action.title}"
             action.timerSeconds != null -> when (action.clockStatus) {

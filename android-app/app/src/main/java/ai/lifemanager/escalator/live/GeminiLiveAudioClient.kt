@@ -117,7 +117,10 @@ class GeminiLiveAudioClient(
                         when (event) {
                             is LiveEvent.TurnState -> {
                                 when (event.state) {
-                                    "speech_start" -> { signal.attempt.beginTurn(); milestone(signal.attempt, "speech_start", event.source, signal.createdNs) }
+                                    "speech_start" -> {
+                                        signal.attempt.beginTurn()
+                                        milestone(signal.attempt, "speech_start", event.source, signal.createdNs)
+                                    }
                                     "input_ended" -> {
                                         if (event.source == "provider") signal.attempt.beginTurn()
                                         milestone(signal.attempt, "input_ended", event.source, signal.createdNs)
@@ -283,8 +286,14 @@ class GeminiLiveAudioClient(
                 offer(Signal.Open(next))
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val interrupted = runCatching { (LiveProtocol.decode(text) as? LiveEvent.Transcript)?.interrupted == true }.getOrDefault(false)
-                if (interrupted && current(next)) {
+                val decoded = runCatching { LiveProtocol.decode(text) }.getOrNull()
+                val shouldInterrupt = when (decoded) {
+                    is LiveEvent.Transcript -> decoded.interrupted
+                    is LiveEvent.TurnState -> decoded.state == "speech_start" &&
+                        next.audio()?.device?.isPlaybackIdle() == false
+                    else -> false
+                }
+                if (shouldInterrupt && current(next)) {
                     next.outputEpoch.incrementAndGet()
                     next.audio()?.device?.interruptPlayback()
                 }
