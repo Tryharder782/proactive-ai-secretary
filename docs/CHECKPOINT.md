@@ -7,10 +7,12 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Deployed GCP API `2705435a18f5e1f9646191ce25301dd27a4bdf5d` (`rollback-P30-2705435`) + installed responsive APK `f41c3d128e412f9d18cc70e8de914f1646968635` (`384×853 dp` / POCO `test-device` adapted) on `device-serial`, awaiting owner phone UX/UI & reminder verification.**
+**Deployed GCP API `275e7093d3988d0d49047dae9a33a03f450d72f9` (`rollback-P35-275e709`) + installed compatible responsive APK `f41c3d128e412f9d18cc70e8de914f1646968635` (`384×853 dp` / POCO `test-device` adapted) on `device-serial`, awaiting owner phone verification of `P-35` pause-split reminders plus `P-30` UX/UI.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
+- Verified in `275e709` live GCP rollout (2026-11-14, no model generation):
+  - **External API**: `/healthz` 200, `/api/v1/system/status` = `275e7093d3988d0d49047dae9a33a03f450d72f9` (`google_genai_version=2.34.0`), `/internal/diagnostics/recent` 401 unauth / 401 device token / 200 internal token, `/api/v1/persona` = `Алекс`, `/api/v1/schedule/anchors` = `9` anchors, `/api/v1/schedule/plan` & `/briefing` 200 OK; rollback preserved at `rollback-P35-275e709` (prior `rollback-P30-2705435` retained).
 - Verified in `2705435` live GCP rollout (2026-11-13, no model generation):
   - **External API**: `/healthz` 200, `/api/v1/system/status` = `2705435a18f5e1f9646191ce25301dd27a4bdf5d` (`google_genai_version=2.34.0`), `/internal/diagnostics/recent` 401 unauth / 401 device token / 200 internal token, `/api/v1/persona` = `Алекс`, `/api/v1/schedule/anchors` = `9` anchors, `/api/v1/schedule/plan` & `/briefing` 200 OK; rollback preserved at `rollback-P30-2705435`.
 - Verified in `52f5537` live GCP + phone batch (`device-serial`, owner confirmed + diagnostics inspected):
@@ -23,8 +25,8 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 
 | Item | Current verified value |
 |---|---|
-| Application-code commit / deployed API | `2705435a18f5e1f9646191ce25301dd27a4bdf5d` |
-| Latest docs/checkpoint update | right after `f41c3d1` `P-30` responsive UI phone APK install (`device-serial`) |
+| Application-code commit / deployed API | `275e7093d3988d0d49047dae9a33a03f450d72f9` |
+| Latest docs/checkpoint update | right after `P-35` (`275e709`) GCP rollout (`f41c3d1` APK remains installed on `device-serial`) |
 | Installed APK source revision | `f41c3d128e412f9d18cc70e8de914f1646968635` (`SOURCE_DIRTY=false`) |
 | APK SHA-256 | `0DABA380DBC820A38A6A3826EC14D37E6DB67A709C16F6EDD3701C17BBE535C7` |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
@@ -35,7 +37,7 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 
 Phone data (`firstInstallTime=2026-11-08 01:29:39`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
 
-Last local application checks (`P-30`): Ruff clean + **574 backend tests passed** (0 failed, 0 skipped), including real local PostgreSQL.
+Last local application checks (`P-35`): Ruff clean (`All checks passed!`) + **582 backend tests passed** (0 failed, 0 skipped), including real local PostgreSQL.
 Latest Android verification (`P-30` responsive): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`, **153 JVM unit tests passed**, 0 failed, 0 skipped), and `f41c3d1` cleanly stamped debug APK (`app-debug.apk`) verified with `apksigner` and installed on `device-serial`. Live owner phone UX/UI & reminder test pending.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
@@ -163,4 +165,4 @@ never in Git or a public workspace archive. No new provider/account/install is n
 Read `docs/sdk-reference/google-genai-interactions.md` before SDK edits; installed 2.34.0 and verified
 provider behavior take precedence over an agent's older model/API knowledge. Relevant recent decisions:
 ADR-055/056 (capture/playback), ADR-057 (mic foreground), ADR-058 (Flash/weather), ADR-059 (ASR consent),
-ADR-060 (language/vocabulary). All application changes are committed; no implementation is stranded in chat.
+ADR-060 (language/vocabulary), ADR-062 (weather/blackout/state), ADR-063 (P-35 Live VAD & split-task deduplication). All application changes are committed; no implementation is stranded in chat.
