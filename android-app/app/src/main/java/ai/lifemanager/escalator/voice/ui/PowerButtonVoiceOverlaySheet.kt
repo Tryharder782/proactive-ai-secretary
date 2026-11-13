@@ -5,6 +5,7 @@ package ai.lifemanager.escalator.voice.ui
 import ai.lifemanager.escalator.assist.AssistantComposerCard
 import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.live.VoiceTurnStage
+import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.AssistantTheme
@@ -80,16 +81,19 @@ fun PowerButtonVoiceOverlaySheet(
     }
 
     AssistantTheme {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.62f))
                 .imePadding(),
             contentAlignment = Alignment.BottomCenter
         ) {
+            val metrics = AdaptiveMetrics.fromBox(maxWidth, maxHeight)
+
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = metrics.maxContentWidth)
                     .navigationBarsPadding(),
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 color = AssistantPalette.Canvas,
@@ -98,9 +102,9 @@ fun PowerButtonVoiceOverlaySheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 580.dp)
+                        .heightIn(max = metrics.sheetMaxHeight)
                         .verticalScroll(scrollState)
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(horizontal = metrics.horizontalPadding, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
@@ -114,13 +118,15 @@ fun PowerButtonVoiceOverlaySheet(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TurnStagePill(
                             stage = effectiveStage,
-                            fallbackLabel = connectionMessage ?: "Голосовой режим"
+                            fallbackLabel = connectionMessage ?: "Голосовой режим",
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        Spacer(modifier = Modifier.weight(1f))
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = AssistantPalette.SurfaceElevated,
@@ -143,7 +149,9 @@ fun PowerButtonVoiceOverlaySheet(
                                 Text(
                                     text = "Закрыть оверлей",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = AssistantPalette.TextSecondary
+                                    color = AssistantPalette.TextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -168,7 +176,7 @@ fun PowerButtonVoiceOverlaySheet(
 
                             VoiceStatusOrb(
                                 stage = effectiveStage,
-                                size = 66.dp,
+                                size = metrics.overlayOrbSize,
                                 onClick = {
                                     when {
                                         onFinishTurn != null -> onFinishTurn()
@@ -242,41 +250,56 @@ fun PowerButtonVoiceOverlaySheet(
                             }
 
                             if (onFinishTurn != null || onResumeTurn != null || (onRetry != null && !isVoiceActive)) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     if (onFinishTurn != null) {
                                         Button(
                                             onClick = onFinishTurn,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = AssistantPalette.AccentBlue,
                                                 contentColor = AssistantPalette.Canvas
                                             ),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("Сказал — ответить сейчас")
+                                            Text(
+                                                text = "Сказал — ответить сейчас",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     } else if (onResumeTurn != null) {
                                         OutlinedButton(
                                             onClick = onResumeTurn,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                             border = BorderStroke(1.dp, AssistantPalette.AccentBlue.copy(alpha = 0.6f)),
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentBlue),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("Говорить дальше")
+                                            Text(
+                                                text = "Говорить дальше",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                     if (onRetry != null && !isVoiceActive) {
                                         Button(
                                             onClick = onRetry,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = AssistantPalette.SurfaceInteractive,
                                                 contentColor = AssistantPalette.TextPrimary
                                             ),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text("Подключиться снова")
+                                            Text(
+                                                text = "Подключиться снова",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                 }
@@ -285,11 +308,12 @@ fun PowerButtonVoiceOverlaySheet(
                             onOpenStudySprint?.let { openSprint ->
                                 OutlinedButton(
                                     onClick = openSprint,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                     border = BorderStroke(1.dp, AssistantPalette.AccentIris.copy(alpha = 0.55f)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentIris),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("Открыть учебный спринт")
+                                    Text("Открыть учебный спринт", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -313,9 +337,11 @@ fun PowerButtonVoiceOverlaySheet(
                                     )
                                 }
                                 Text(
-                                    text = "Скриншот экрана готов",
+                                    text = "Скриншот экрана",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = AssistantPalette.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (onAttachCapturedScreenshot != null) {
@@ -324,7 +350,7 @@ fun PowerButtonVoiceOverlaySheet(
                                         enabled = !textBusy,
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                     ) {
-                                        Text("Прикрепить скриншот")
+                                        Text("Прикрепить", maxLines = 1, softWrap = false)
                                     }
                                 }
                             }

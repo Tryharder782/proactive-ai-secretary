@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -281,7 +282,9 @@ fun TurnStagePill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (stage == VoiceTurnStage.IDLE) AssistantPalette.TextSecondary else AssistantPalette.TextPrimary
+                color = if (stage == VoiceTurnStage.IDLE) AssistantPalette.TextSecondary else AssistantPalette.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

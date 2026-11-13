@@ -3,6 +3,7 @@
 package ai.lifemanager.escalator.escalation.ui
 
 import ai.lifemanager.escalator.live.VoiceTurnStage
+import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.AssistantTheme
@@ -12,12 +13,15 @@ import ai.lifemanager.escalator.ui.theme.TurnStagePill
 import ai.lifemanager.escalator.ui.theme.VoiceStatusOrb
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 // =============================================================================
@@ -62,155 +66,191 @@ fun FullScreenEscalationLockScreen(
             modifier = Modifier.fillMaxSize(),
             color = AssistantPalette.Canvas
         ) {
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 22.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .navigationBarsPadding(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isHardLock) AssistantPalette.Danger.copy(alpha = 0.12f) else AssistantPalette.SurfaceElevated,
-                    border = BorderStroke(1.dp, accentBorder)
+                val metrics = AdaptiveMetrics.fromBox(maxWidth, maxHeight)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = metrics.maxContentWidth)
+                        .padding(
+                            horizontal = metrics.horizontalPadding,
+                            vertical = metrics.verticalPadding
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(metrics.sectionGap),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isHardLock) AssistantPalette.Danger.copy(alpha = 0.12f) else AssistantPalette.SurfaceElevated,
+                        border = BorderStroke(1.dp, accentBorder)
                     ) {
-                        Icon(
-                            imageVector = headerIcon,
-                            contentDescription = null,
-                            tint = if (isHardLock) AssistantPalette.Danger else AssistantPalette.AccentBlue,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = headerLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isHardLock) AssistantPalette.Danger else AssistantPalette.TextPrimary
-                        )
-                    }
-                }
-
-                ObsidianCard(
-                    borderColor = if (voiceTurnStage.isModelProcessing || actionBusy) {
-                        AssistantPalette.AccentIris.copy(alpha = 0.55f)
-                    } else {
-                        accentBorder
-                    }
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        FleetingThinkingBar(
-                            active = voiceTurnStage.isModelProcessing || actionBusy || !actionsEnabled,
-                            flareKey = aiMessage
-                        )
-
-                        VoiceStatusOrb(
-                            stage = voiceTurnStage,
-                            size = 76.dp,
-                            enabled = actionsEnabled && !actionBusy,
-                            onClick = onToggleLiveVoiceBargain
-                        )
-
-                        TurnStagePill(
-                            stage = voiceTurnStage,
-                            fallbackLabel = if (isHardLock) "Объясните причину переноса" else "Нажмите на микрофон для диалога"
-                        )
-
-                        Text(
-                            text = subagentQuestion ?: aiMessage,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = AssistantPalette.TextPrimary,
-                            textAlign = TextAlign.Center
-                        )
-
-                        if (connectionMessage.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Icon(
+                                imageVector = headerIcon,
+                                contentDescription = null,
+                                tint = if (isHardLock) AssistantPalette.Danger else AssistantPalette.AccentBlue,
+                                modifier = Modifier.size(15.dp)
+                            )
                             Text(
-                                text = connectionMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (voiceError) AssistantPalette.Danger else AssistantPalette.TextSecondary,
-                                textAlign = TextAlign.Center
+                                text = headerLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isHardLock) AssistantPalette.Danger else AssistantPalette.TextPrimary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
-                }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isStudyExam && isHardLock) {
-                        Button(
-                            onClick = onStartFullSprint,
-                            enabled = actionsEnabled && !actionBusy,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AssistantPalette.AccentBlue,
-                                contentColor = AssistantPalette.Canvas
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ObsidianCard(
+                            borderColor = if (voiceTurnStage.isModelProcessing || actionBusy) {
+                                AssistantPalette.AccentIris.copy(alpha = 0.55f)
+                            } else {
+                                accentBorder
+                            }
                         ) {
-                            Text("Начать полный спринт (45 мин • Парето 20/80)")
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                FleetingThinkingBar(
+                                    active = voiceTurnStage.isModelProcessing || actionBusy || !actionsEnabled,
+                                    flareKey = aiMessage
+                                )
+
+                                VoiceStatusOrb(
+                                    stage = voiceTurnStage,
+                                    size = metrics.overlayOrbSize,
+                                    enabled = actionsEnabled && !actionBusy,
+                                    onClick = onToggleLiveVoiceBargain
+                                )
+
+                                TurnStagePill(
+                                    stage = voiceTurnStage,
+                                    fallbackLabel = if (isHardLock) "Объясните причину переноса" else "Нажмите на микрофон для диалога"
+                                )
+
+                                Text(
+                                    text = subagentQuestion ?: aiMessage,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = AssistantPalette.TextPrimary,
+                                    textAlign = TextAlign.Center
+                                )
+
+                                if (connectionMessage.isNotBlank()) {
+                                    Text(
+                                        text = connectionMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (voiceError) AssistantPalette.Danger else AssistantPalette.TextSecondary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isStudyExam && isHardLock) {
+                            Button(
+                                onClick = onStartFullSprint,
+                                enabled = actionsEnabled && !actionBusy,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AssistantPalette.AccentBlue,
+                                    contentColor = AssistantPalette.Canvas
+                                ),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+                            ) {
+                                Text(
+                                    text = "Начать полный спринт (45 мин • Парето 20/80)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = onStartFallbackBlitz,
+                                enabled = actionsEnabled && !actionBusy,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            ) {
+                                Text(
+                                    text = "Fallback-блиц (15 мин микро-спринт)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else if (onMarkCompleted != null) {
+                            Button(
+                                onClick = onMarkCompleted,
+                                enabled = actionsEnabled && !actionBusy,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AssistantPalette.Success,
+                                    contentColor = AssistantPalette.Canvas
+                                ),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+                            ) {
+                                Text("Выполнено", maxLines = 1, softWrap = false)
+                            }
                         }
 
                         OutlinedButton(
-                            onClick = onStartFallbackBlitz,
+                            onClick = onToggleLiveVoiceBargain,
                             enabled = actionsEnabled && !actionBusy,
-                            border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Text("Fallback-блиц (15 мин микро-спринт)")
-                        }
-                    } else if (onMarkCompleted != null) {
-                        Button(
-                            onClick = onMarkCompleted,
-                            enabled = actionsEnabled && !actionBusy,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AssistantPalette.Success,
-                                contentColor = AssistantPalette.Canvas
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isHardLock) AssistantPalette.Danger.copy(alpha = 0.65f) else AssistantPalette.BorderStrong
                             ),
-                            modifier = Modifier.fillMaxWidth().height(52.dp)
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (isVoiceRequested) AssistantPalette.TextPrimary else AssistantPalette.TextSecondary
+                            ),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
-                            Text("Выполнено")
+                            Text(
+                                text = if (isVoiceRequested) {
+                                    "Остановить голосовой диалог"
+                                } else {
+                                    "Договориться о переносе (Голос)"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    }
 
-                    OutlinedButton(
-                        onClick = onToggleLiveVoiceBargain,
-                        enabled = actionsEnabled && !actionBusy,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isHardLock) AssistantPalette.Danger.copy(alpha = 0.65f) else AssistantPalette.BorderStrong
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = if (isVoiceRequested) AssistantPalette.TextPrimary else AssistantPalette.TextSecondary
-                        ),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) {
-                        Text(
-                            if (isVoiceRequested) {
-                                "Остановить голосовой диалог"
-                            } else {
-                                "Договориться о переносе (Голос)"
+                        if (!isHardLock && onDismissSoftReminder != null) {
+                            TextButton(
+                                onClick = onDismissSoftReminder,
+                                enabled = !actionBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Скрыть и напомнить позже", color = AssistantPalette.TextMuted, maxLines = 1)
                             }
-                        )
-                    }
-
-                    if (!isHardLock && onDismissSoftReminder != null) {
-                        TextButton(
-                            onClick = onDismissSoftReminder,
-                            enabled = !actionBusy,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Скрыть и напомнить позже", color = AssistantPalette.TextMuted)
                         }
                     }
                 }

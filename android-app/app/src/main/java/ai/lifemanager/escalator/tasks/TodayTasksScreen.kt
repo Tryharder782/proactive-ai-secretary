@@ -4,6 +4,7 @@ import ai.lifemanager.escalator.net.dto.EscalationLevel
 import ai.lifemanager.escalator.net.dto.ScheduleBriefingResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
+import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.AssistantTheme
@@ -14,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -77,53 +81,69 @@ fun TodayTasksScreen(
             containerColor = AssistantPalette.Canvas,
             snackbarHost = { SnackbarHost(snackbar) }
         ) { innerPadding ->
-            LazyColumn(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentAlignment = Alignment.TopCenter
             ) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                val metrics = AdaptiveMetrics.fromBox(maxWidth, maxHeight)
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = metrics.maxContentWidth),
+                    contentPadding = PaddingValues(
+                        horizontal = metrics.horizontalPadding,
+                        vertical = metrics.verticalPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(metrics.sectionGap)
+                ) {
+                    item {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            HeaderIconCircle(
-                                icon = AppIcons.Back,
-                                description = "Назад",
-                                onClick = onBack
-                            )
-                            Column {
-                                Text(
-                                    text = "План и задачи",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = AssistantPalette.TextPrimary
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            ) {
+                                HeaderIconCircle(
+                                    icon = AppIcons.Back,
+                                    description = "Назад",
+                                    onClick = onBack
                                 )
-                                state?.let {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${it.tasks.size} активн. · строгость ${it.currentResistanceLevel}/5",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AssistantPalette.TextMuted
+                                        text = "План и задачи",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = AssistantPalette.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
+                                    state?.let {
+                                        Text(
+                                            text = "${it.tasks.size} активн. · строгость ${it.currentResistanceLevel}/5",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AssistantPalette.TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
+                            HeaderIconCircle(
+                                icon = AppIcons.Refresh,
+                                description = "Обновить",
+                                enabled = !busy,
+                                onClick = onRefresh
+                            )
                         }
-                        HeaderIconCircle(
-                            icon = AppIcons.Refresh,
-                            description = "Обновить",
-                            enabled = !busy,
-                            onClick = onRefresh
-                        )
                     }
-                }
 
                 item {
                     FleetingThinkingBar(active = busy, flareKey = state?.tasks?.size ?: briefing?.spokenBriefing)
@@ -269,6 +289,7 @@ fun TodayTasksScreen(
                         )
                     }
                 }
+            }
             }
         }
     }

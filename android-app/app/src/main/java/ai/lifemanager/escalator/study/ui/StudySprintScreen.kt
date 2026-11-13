@@ -1,6 +1,7 @@
 package ai.lifemanager.escalator.study.ui
 
 import ai.lifemanager.escalator.study.StudySprintState
+import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.AssistantTheme
 import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
@@ -13,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -45,16 +47,27 @@ fun StudySprintScreen(
 
     AssistantTheme {
         Surface(color = AssistantPalette.Canvas, modifier = Modifier.fillMaxSize()) {
-            Column(
-                Modifier
+            BoxWithConstraints(
+                modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .imePadding(),
+                contentAlignment = Alignment.TopCenter
             ) {
+                val metrics = AdaptiveMetrics.fromBox(maxWidth, maxHeight)
+
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .widthIn(max = metrics.maxContentWidth)
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            horizontal = metrics.horizontalPadding,
+                            vertical = metrics.verticalPadding
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(metrics.sectionGap)
+                ) {
                 FleetingThinkingBar(active = state.busy, flareKey = state.lastAnswer ?: state.report)
 
                 Text(
@@ -212,6 +225,7 @@ fun StudySprintScreen(
                 }
                 state.error?.let { Text(it, color = AssistantPalette.Danger, style = MaterialTheme.typography.bodySmall) }
                 state.notice?.let { Text(it, color = AssistantPalette.TextSecondary, style = MaterialTheme.typography.bodySmall) }
+                }
             }
         }
     }

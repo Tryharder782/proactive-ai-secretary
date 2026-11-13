@@ -1,6 +1,7 @@
 package ai.lifemanager.escalator.materials
 
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
+import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.AssistantTheme
@@ -10,15 +11,19 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -67,25 +72,75 @@ fun StudyMaterialsScreen(
             containerColor = AssistantPalette.Canvas,
             snackbarHost = { SnackbarHost(snackbar) }
         ) { innerPadding ->
-            LazyColumn(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(innerPadding),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentAlignment = Alignment.TopCenter
             ) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                val metrics = AdaptiveMetrics.fromBox(maxWidth, maxHeight)
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = metrics.maxContentWidth),
+                    contentPadding = PaddingValues(
+                        horizontal = metrics.horizontalPadding,
+                        vertical = metrics.verticalPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(metrics.sectionGap)
+                ) {
+                    item {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = AssistantPalette.Surface,
+                                    border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .semantics { contentDescription = "Назад" }
+                                        .clickable(role = Role.Button, onClick = onBack)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = AppIcons.Back,
+                                            contentDescription = null,
+                                            tint = AssistantPalette.TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Учебные конспекты",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = AssistantPalette.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Контекст для быстрого спринта",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AssistantPalette.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
                             Surface(
                                 shape = CircleShape,
                                 color = AssistantPalette.Surface,
@@ -93,53 +148,20 @@ fun StudyMaterialsScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .semantics { contentDescription = "Назад" }
-                                    .clickable(role = Role.Button, onClick = onBack)
+                                    .semantics { contentDescription = "Обновить" }
+                                    .clickable(enabled = !busy, role = Role.Button, onClick = onRefresh)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = AppIcons.Back,
+                                        imageVector = AppIcons.Refresh,
                                         contentDescription = null,
                                         tint = AssistantPalette.TextPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
-                            Column {
-                                Text(
-                                    text = "Учебные конспекты",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = AssistantPalette.TextPrimary
-                                )
-                                Text(
-                                    text = "Контекст для быстрого спринта",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AssistantPalette.TextMuted
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = AssistantPalette.Surface,
-                            border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .semantics { contentDescription = "Обновить" }
-                                .clickable(enabled = !busy, role = Role.Button, onClick = onRefresh)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = AppIcons.Refresh,
-                                    contentDescription = null,
-                                    tint = AssistantPalette.TextPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                         }
                     }
-                }
 
                 item {
                     ObsidianCard {
@@ -229,6 +251,7 @@ fun StudyMaterialsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -18,9 +18,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -76,7 +79,11 @@ fun AssistantComposerCard(
                 containerColor = AssistantPalette.Surface
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FleetingThinkingBar(active = false, flareKey = reply ?: toolBadge)
@@ -136,19 +143,20 @@ fun AssistantComposerCard(
                         }
                     }
                     if (studyTaskId != null && onOpenStudySprint != null || (hasActiveSession && onResetSession != null && !busy)) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (studyTaskId != null && onOpenStudySprint != null) {
                                 OutlinedButton(
                                     onClick = { onOpenStudySprint(studyTaskId) },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     border = BorderStroke(1.dp, AssistantPalette.AccentBlue.copy(alpha = 0.55f)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentBlue),
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("Открыть учебный спринт")
+                                    Text(
+                                        text = "Открыть учебный спринт",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                             if (hasActiveSession && onResetSession != null && !busy) {
@@ -164,6 +172,8 @@ fun AssistantComposerCard(
                                         text = "Новый диалог",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = AssistantPalette.TextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                     )
                                 }
@@ -288,9 +298,11 @@ fun AssistantComposerCard(
                     ) {
                         if (text.isEmpty()) {
                             Text(
-                                text = "Спросить, поставить задачу или таймер…",
+                                text = "Спросить или поставить задачу…",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = AssistantPalette.TextMuted
+                                color = AssistantPalette.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         BasicTextField(
