@@ -84,6 +84,7 @@ class AndroidAlarmDirective(BaseModel):
     tts_audio_base64: Optional[str] = None
     auto_open_live_mic: bool = True
     timer_seconds: Optional[int] = Field(default=None, ge=1, le=14400)
+    category: Optional[str] = None
 
 
 class TimerCancellation(BaseModel):

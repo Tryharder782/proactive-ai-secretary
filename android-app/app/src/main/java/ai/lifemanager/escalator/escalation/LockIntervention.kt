@@ -14,22 +14,34 @@ data class LockIntervention(
     val ttsAudioPath: String? = null,
     val autoOpenMic: Boolean = true,
     val playbackKey: String? = null,
-    val requiresStoredAlarm: Boolean = generation != null
+    val requiresStoredAlarm: Boolean = generation != null,
+    val taskCategory: String = DEFAULT_TASK_CATEGORY
 ) {
+    val isHardLock: Boolean
+        get() = escalationLevel.equals("fullscreen_lock", ignoreCase = true)
+
+    val isStudyExam: Boolean
+        get() = taskCategory.equals(DEFAULT_TASK_CATEGORY, ignoreCase = true)
+
     fun syncWith(stored: StoredAlarm): LockIntervention {
         if (stored.generation != generation) return this
         val activeStage = stored.stages().firstOrNull { it.index == stored.completedStage }
-        if (activeStage == null || activeStage.index <= stage) return this
+        val resolvedCategory = stored.directive.category?.takeIf { it.isNotBlank() } ?: taskCategory
+        if (activeStage == null || activeStage.index <= stage) {
+            return if (resolvedCategory != taskCategory) copy(taskCategory = resolvedCategory) else this
+        }
         val upgradedKey = if (stored.audioFileName != null) "${stored.generation}:${activeStage.index}" else null
         return copy(
             stage = activeStage.index,
             escalationLevel = levelName(activeStage.level),
             ttsKickScript = stageScript(stored, activeStage),
-            playbackKey = upgradedKey ?: playbackKey
+            playbackKey = upgradedKey ?: playbackKey,
+            taskCategory = resolvedCategory
         )
     }
 
     companion object {
+        const val DEFAULT_TASK_CATEGORY = "study_exam"
         const val DEFAULT_KICK_SCRIPT =
             "Слышь, тест сам себя не сдаст. Потратим 45 минут сейчас или опять в 4 утра страдать будешь?"
 
@@ -54,6 +66,8 @@ data class LockIntervention(
             val ttsAudioPath = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TTS_AUDIO_PATH)
             val autoOpenMic = intent.getBooleanExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, true)
             val playbackKey = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_PLAYBACK_KEY)
+            val taskCategory = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TASK_CATEGORY)
+                ?.takeIf { it.isNotBlank() } ?: DEFAULT_TASK_CATEGORY
             return LockIntervention(
                 taskId = taskId,
                 generation = generation,
@@ -63,7 +77,8 @@ data class LockIntervention(
                 ttsAudioPath = ttsAudioPath,
                 autoOpenMic = autoOpenMic,
                 playbackKey = playbackKey,
-                requiresStoredAlarm = generation != null || data != null
+                requiresStoredAlarm = generation != null || data != null,
+                taskCategory = taskCategory
             )
         }
 

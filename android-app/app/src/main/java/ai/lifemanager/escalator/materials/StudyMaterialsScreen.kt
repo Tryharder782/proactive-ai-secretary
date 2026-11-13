@@ -1,29 +1,47 @@
 package ai.lifemanager.escalator.materials
 
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
+import ai.lifemanager.escalator.ui.theme.AppIcons
+import ai.lifemanager.escalator.ui.theme.AssistantPalette
+import ai.lifemanager.escalator.ui.theme.AssistantTheme
+import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
+import ai.lifemanager.escalator.ui.theme.ObsidianCard
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -43,69 +61,131 @@ fun StudyMaterialsScreen(
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
-    val normalizedChars = content.trim().length
-    val estimatedTokens = if (normalizedChars == 0) 0 else maxOf(1, (normalizedChars + 3) / 4)
 
-    MaterialTheme(colorScheme = darkColorScheme()) {
-        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+    AssistantTheme {
+        Scaffold(
+            containerColor = AssistantPalette.Canvas,
+            snackbarHost = { SnackbarHost(snackbar) }
+        ) { innerPadding ->
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Учебные конспекты", style = MaterialTheme.typography.headlineMedium)
-                        Text(
-                            "Загрузите конспект или билеты по предмету для 95% кеширования префикса в спринтах с ИИ-тьютором.",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedButton(onClick = onBack, enabled = !busy) {
-                                Text("Назад")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = AssistantPalette.Surface,
+                                border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .semantics { contentDescription = "Назад" }
+                                    .clickable(role = Role.Button, onClick = onBack)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.Back,
+                                        contentDescription = null,
+                                        tint = AssistantPalette.TextPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
-                            OutlinedButton(onClick = onRefresh, enabled = !busy) {
-                                Text("Обновить конспекты")
+                            Column {
+                                Text(
+                                    text = "Учебные конспекты",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = AssistantPalette.TextPrimary
+                                )
+                                Text(
+                                    text = "Контекст для быстрого спринта",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AssistantPalette.TextMuted
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = AssistantPalette.Surface,
+                            border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .semantics { contentDescription = "Обновить" }
+                                .clickable(enabled = !busy, role = Role.Button, onClick = onRefresh)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AppIcons.Refresh,
+                                    contentDescription = null,
+                                    tint = AssistantPalette.TextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
                 }
+
                 item {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ObsidianCard {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FleetingThinkingBar(active = busy, flareKey = items.size)
+                            val fieldColors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = AssistantPalette.AccentBlue,
+                                unfocusedBorderColor = AssistantPalette.BorderSubtle,
+                                focusedTextColor = AssistantPalette.TextPrimary,
+                                unfocusedTextColor = AssistantPalette.TextPrimary
+                            )
                             OutlinedTextField(
                                 value = subjectTag,
-                                onValueChange = { onSubjectTagChange(it.take(100)) },
-                                label = { Text("Предмет (тег)") },
+                                onValueChange = onSubjectTagChange,
+                                label = { Text("Предмет (например: Сети)") },
                                 singleLine = true,
-                                enabled = !busy,
+                                colors = fieldColors,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
                                 value = title,
-                                onValueChange = { onTitleChange(it.take(255)) },
-                                label = { Text("Название конспекта") },
+                                onValueChange = onTitleChange,
+                                label = { Text("Тема конспекта") },
                                 singleLine = true,
-                                enabled = !busy,
+                                colors = fieldColors,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             OutlinedTextField(
                                 value = content,
-                                onValueChange = { onContentChange(it.take(SharedStudyMaterialDraft.MAX_CHARS)) },
-                                label = { Text("Текст материала") },
+                                onValueChange = onContentChange,
+                                label = { Text("Текст конспекта или лекции") },
                                 minLines = 5,
-                                maxLines = 12,
-                                enabled = !busy,
+                                maxLines = 10,
+                                colors = fieldColors,
                                 modifier = Modifier.fillMaxWidth()
-                            )
-                            Text(
-                                "Объём: $normalizedChars / ${SharedStudyMaterialDraft.MAX_CHARS} симв. (~$estimatedTokens токенов)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Button(
                                 onClick = onSave,
-                                enabled = !busy && subjectTag.isNotBlank() && title.isNotBlank() && content.isNotBlank(),
+                                enabled = !busy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AssistantPalette.AccentBlue,
+                                    contentColor = AssistantPalette.Canvas
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text("Сохранить конспект")
@@ -113,29 +193,37 @@ fun StudyMaterialsScreen(
                         }
                     }
                 }
+
                 if (items.isEmpty()) {
                     item {
                         Text(
-                            "Сохранённых конспектов пока нет.",
+                            text = "Сохранённых конспектов пока нет.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = AssistantPalette.TextMuted
                         )
                     }
                 } else {
                     items(items, key = { it.id }) { item ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(item.subjectTag, style = MaterialTheme.typography.titleMedium)
-                                Text(item.title, style = MaterialTheme.typography.bodyLarge)
+                        ObsidianCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 Text(
-                                    "~${item.tokenEstimate} токенов (${item.charCount} симв.) · " +
-                                        if (item.cacheEligible) "95% кеш активен" else "Прямая вставка (<1024 токенов)",
+                                    text = item.subjectTag,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = AssistantPalette.AccentBlue
+                                )
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = AssistantPalette.TextPrimary
+                                )
+                                Text(
+                                    text = "~${item.tokenEstimate} токенов · " +
+                                        if (item.cacheEligible) "95% кеш активен" else "Прямая вставка",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (item.cacheEligible) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
+                                    color = if (item.cacheEligible) AssistantPalette.Success else AssistantPalette.TextMuted
                                 )
                             }
                         }

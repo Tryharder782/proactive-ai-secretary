@@ -447,3 +447,9 @@ async def test_cancellation_cleans_up_pumps_session_and_live_job(
     assert state.genai_client.closed
     assert phone.input_cancelled and session.receive_cancelled
     assert finished.is_set()
+
+
+async def test_live_emits_tool_running_turn_state_when_provider_calls_tool(setup_live: tuple) -> None:
+    _, phone, _, _ = setup_live
+    await run_bridge(setup_live, [[tool_message("create_task", "call-1", ARGS["create_task"])], []])
+    assert {"type": "turn_state", "state": "tool_running", "source": "provider"} in phone.json

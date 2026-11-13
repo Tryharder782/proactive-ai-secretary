@@ -11,7 +11,8 @@ data class AndroidAlarmDirective(
     @SerialName("tts_kick_script") val ttsKickScript: String,
     @SerialName("tts_audio_base64") val ttsAudioBase64: String? = null,
     @SerialName("auto_open_live_mic") val autoOpenLiveMic: Boolean = true,
-    @SerialName("timer_seconds") val timerSeconds: Int? = null
+    @SerialName("timer_seconds") val timerSeconds: Int? = null,
+    @SerialName("category") val category: String? = null
 ) {
     init {
         require(taskId.isNotBlank())

@@ -13,8 +13,11 @@ data class DeviceEffectReceipt(
     companion object {
         fun from(callId: String, action: LiveToolAction): DeviceEffectReceipt {
             val reminder = when (action) {
-                is LiveToolAction.TimerCancelled -> "cancelled"
+                is LiveToolAction.TimerCancelled,
+                is LiveToolAction.TaskCompleted,
+                is LiveToolAction.TaskCancelled -> "cancelled"
                 is LiveToolAction.TaskCreated -> if (action.generation != null) "armed" else "not_requested"
+                is LiveToolAction.TaskUpdated -> if (action.generation != null) "armed" else "not_requested"
                 is LiveToolAction.AlarmSynced -> if (action.generation != null) "armed" else "failed"
                 is LiveToolAction.Rescheduled -> "armed"
                 is LiveToolAction.Rejected -> "failed"

@@ -102,7 +102,7 @@
 | P-33 | Smart AI secretary scheduler, conflict checks & history-based duration estimates | done | P-32 |
 | P-34 | Recurring schedules, weekly anchors & proactive Nudge briefings | done | P-33 |
 | **Phase 8 — UX/UI overhaul (after planning & profile)** ||||
-| P-30 | UI/UX overhaul: clean minimal assistant home, overlay, and settings | todo | P-14, P-34 |
+| P-30 | UI/UX overhaul: clean minimal assistant home, overlay, and settings | done | P-14, P-34 |
 
 ---
 
@@ -1473,15 +1473,17 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Add proactive Nudge notifications/voice briefings ("what to do right now + what comes next") with soft follow-ups for normal tasks and `fullscreen_lock` reserved for critical commitments
 - **Verification (2026-11-13):** `ruff check .` clean, **572 backend tests passed** (0 failed, 0 skipped, real local PostgreSQL migrations `001`–`014`), and `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon` passed (`BUILD SUCCESSFUL`).
 
-### P-30 — UI/UX overhaul: clean minimal assistant home, overlay, and settings · todo
+### P-30 — UI/UX overhaul: clean minimal assistant home, overlay, and settings · done
 - **Depends on:** P-14, P-34
-- **Owner feedback (2026-11-13):** Current overlay and home layouts look cluttered and overly verbose; tackle after P-31..P-34 functionality is ready.
-- [ ] Redesign home screen, quick-assist/power-button overlay, settings, and personal profile/schedule view into a concise, calm hierarchy
-- [ ] Remove redundant labels, excess chrome, and multi-line debug noise from primary user flows
-- [ ] Preserve all required accessibility labels, safety badges, lock guards, and core test expectations
+- **Owner feedback (2026-11-13):** Current overlay and home layouts look cluttered and overly verbose; tackle after P-31..P-34 functionality is ready, plus fix soft reminder Back-locking / Pareto buttons on non-exam reminders and cancel local `AlarmManager` alarms on task completion/cancellation.
+- [x] Redesign home screen, quick-assist/power-button overlay, settings, and personal profile/schedule view into a concise, calm hierarchy (`AssistantTheme` / `AssistantPalette`, `AppIcons`, `GeminiMotion` fleeting animations, iOS × Google Gemini dark obsidian minimalism)
+- [x] Remove redundant labels, excess chrome, and multi-line debug noise from primary user flows; expose explicit Live `VoiceTurnStage` (`input_ended` -> `THINKING`, `tool_running` -> `TOOL_RUNNING`) and text-turn loading states
+- [x] Preserve all required accessibility labels, safety badges, lock guards, and core test expectations while separating `soft_push` / `voice_nag` reminders + non-exam tasks from exam `fullscreen_lock` / Pomodoro sprint UI and cancelling local `AlarmManager` deadlines via `cancelForTask`
+- **Verification (2026-11-13):** `ruff check .` clean, **574 backend tests passed** (0 failed, 0 skipped, real local PostgreSQL), Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` passed (`BUILD SUCCESSFUL`, **153 JVM unit tests passed**, 0 failed, 0 skipped). Live GCP redeploy and physical phone (`device-serial`) APK check pending rollout.
 
 ## Session log
 
+| 2026-11-13 | Antigravity | P-30 dark minimalist UX/UI overhaul, Live thinking/tool-running feedback & alarm/lock lifecycle fixes | 574 backend pytest + ruff + Android `:app:assembleDebug`/`:app:compileDebugAndroidTestKotlin`/153 JVM tests green; added `AssistantColors`/`AppIcons`/`GeminiMotion`, `VoiceTurnStage` + backend `tool_running` turn state, `category` propagation to `AndroidAlarmDirective`/`LockIntervention` (hiding exam sprint/"Парето 20/80" buttons and unlocking Back on `soft_push`/`voice_nag`), and `EscalationAlarmScheduler.cancelForTask` on task complete/cancel/update (live GCP/phone still at `52f5537` until deployed) |
 | 2026-11-13 | Antigravity | P-34 recurring schedules, owner university + gym weekly anchors & proactive Nudge briefings | 572 pytest + ruff + Android debug/unit green; added `014_recurring_schedules.sql`, `recurrence.py`, `briefing.py`, `/api/v1/schedule/briefing` & `/anchors`, non-locking soft follow-ups & Today briefing card |
 | 2026-11-13 | Antigravity | P-33 smart scheduler, shift-vs-bargain mode & conflict protection | Added `backend/app/services/scheduler.py` (`evaluate_schedule_plan`, sleep/quiet overlap detection, interval conflict checks, 15-min free slot recommendations, and history/routine duration estimation across `actual_duration_min` -> `typical_durations_min` -> category defaults), split `RescheduleTaskArgs` into `mode="shift"` (reschedules cleanly, logs `task_shifted`, preserves `snooze_count`, `excuse_history`, `resistance_level`) vs `bargain`, added `allow_sleep_window` and `plan_schedule` across schemas/tools/shared dispatcher/`GET /api/v1/schedule/plan`/`BaseProactiveMcpAppFunctionService`, and wired approaching `study_routine` (`<= 48h`) delegation candidates. Verified `ruff check .` clean, 568 PostgreSQL-backed pytest tests passed, and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded (`BUILD SUCCESSFUL`). |
 | 2026-11-13 | Antigravity | P-32 full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations | Added idempotent migration `013_task_lifecycle_and_recurrence.sql` (`task_status` value `'cancelled'`, `completed_at`, `cancelled_at`, `actual_duration_min`, `completion_note`, `cancellation_reason`, `recurrence_rule`), shared non-timer title/UUID resolution and atomic completion/edit/cancellation persistence into `tasks_state_machine` + `episodic_logs`, `complete_task`/`update_task`/`cancel_task` Orchestrator declarations + dispatcher + `POST /api/v1/tasks/{id}/complete`, `PATCH /api/v1/tasks/{id}`, `POST /api/v1/tasks/{id}/cancel`, plus `BaseProactiveMcpAppFunctionService`, `BackendOrchestratorRestClient`, and minimal Today UI `Выполнено` / `Отменить` actions. Verified `ruff check .` clean, 581 PostgreSQL-backed pytest tests passed, and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded. |

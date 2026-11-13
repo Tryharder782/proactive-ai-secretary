@@ -37,6 +37,7 @@ object EscalationAlarmScheduler {
     const val EXTRA_TTS_AUDIO_PATH = "extra_tts_audio_path"
     const val EXTRA_AUTO_OPEN_MIC = "extra_auto_open_mic"
     const val EXTRA_PLAYBACK_KEY = "extra_playback_key"
+    const val EXTRA_TASK_CATEGORY = "extra_task_category"
 
     private val storageMutex = Mutex()
     @Volatile private var coordinator: AlarmCoordinator? = null
@@ -91,6 +92,20 @@ object EscalationAlarmScheduler {
         storageMutex.withLock {
             beforeCommit()
             coordinator(context).cancel(taskId, generation, beforeCommit).also { collectAudio(context) }
+        }
+    }
+
+    suspend fun cancelForTask(context: Context, taskId: String, beforeCommit: () -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            beforeCommit()
+            val manager = coordinator(context)
+            val current = manager.current(taskId)
+            if (current != null) {
+                manager.cancel(taskId, current.generation, beforeCommit).also { collectAudio(context) }
+            } else {
+                EscalationNotifications.dismissByTaskId(context, taskId)
+                false
+            }
         }
     }
 

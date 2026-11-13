@@ -1,31 +1,50 @@
 package ai.lifemanager.escalator.onboarding
 
 import ai.lifemanager.escalator.R
+import ai.lifemanager.escalator.ui.theme.AppIcons
+import ai.lifemanager.escalator.ui.theme.AssistantPalette
+import ai.lifemanager.escalator.ui.theme.AssistantTheme
+import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
+import ai.lifemanager.escalator.ui.theme.ObsidianCard
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -46,79 +65,218 @@ fun SetupScreen(
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
-    MaterialTheme(colorScheme = darkColorScheme()) {
-        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+    val grantedCount = items.count { it.status == SetupItem.Status.GRANTED }
+    val refreshLabel = stringResource(R.string.setup_refresh)
+
+    AssistantTheme {
+        Scaffold(
+            containerColor = AssistantPalette.Canvas,
+            snackbarHost = { SnackbarHost(snackbar) }
+        ) { innerPadding ->
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.labelLarge)
-                        Text(stringResource(R.string.setup_title), style = MaterialTheme.typography.headlineMedium)
-                        Text(stringResource(R.string.setup_intro), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(R.string.setup_progress,
-                            items.count { it.status == SetupItem.Status.GRANTED }, items.size))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (onOpenAssistantHome != null) {
-                                Button(onClick = onOpenAssistantHome, enabled = !busy) {
-                                    Text("Перейти к ассистенту")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            onOpenAssistantHome?.let { goHome ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = AssistantPalette.Surface,
+                                    border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .semantics { contentDescription = "К ассистенту" }
+                                        .clickable(role = Role.Button, onClick = goHome)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = AppIcons.Back,
+                                            contentDescription = null,
+                                            tint = AssistantPalette.TextPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
-                            OutlinedButton(onClick = onRefresh, enabled = !busy) {
-                                Text(stringResource(R.string.setup_refresh))
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.setup_title),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = AssistantPalette.TextPrimary
+                                )
+                                Text(
+                                    text = "Готово: $grantedCount из ${items.size}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AssistantPalette.TextMuted
+                                )
                             }
                         }
-                        if (onOpenTodayTasks != null || onOpenMaterials != null) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (onOpenTodayTasks != null) {
-                                    OutlinedButton(onClick = onOpenTodayTasks, enabled = !busy) {
-                                        Text("Задачи на сегодня")
-                                    }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = AssistantPalette.Surface,
+                            border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .semantics { contentDescription = refreshLabel }
+                                .clickable(enabled = !busy, role = Role.Button, onClick = onRefresh)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AppIcons.Refresh,
+                                    contentDescription = null,
+                                    tint = AssistantPalette.TextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    FleetingThinkingBar(active = busy, flareKey = buildDescription)
+                }
+
+                if (onOpenAssistantHome != null || onOpenTodayTasks != null || onOpenMaterials != null) {
+                    item {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            onOpenAssistantHome?.let {
+                                OutlinedButton(
+                                    onClick = it,
+                                    border = BorderStroke(1.dp, AssistantPalette.AccentBlue.copy(alpha = 0.5f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("К ассистенту")
                                 }
-                                if (onOpenMaterials != null) {
-                                    OutlinedButton(onClick = onOpenMaterials, enabled = !busy) {
-                                        Text("Учебные конспекты")
-                                    }
+                            }
+                            onOpenTodayTasks?.let {
+                                OutlinedButton(onClick = it, modifier = Modifier.weight(1f)) {
+                                    Text("Задачи")
+                                }
+                            }
+                            onOpenMaterials?.let {
+                                OutlinedButton(onClick = it, modifier = Modifier.weight(1f)) {
+                                    Text("Конспекты")
                                 }
                             }
                         }
                     }
                 }
+
                 items(items, key = { it.capability }) { item ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(stringResource(item.capability.titleRes), style = MaterialTheme.typography.titleLarge)
-                            Text(stringResource(item.capability.descriptionRes))
-                            val statusRes = when (item.status) {
-                                SetupItem.Status.GRANTED -> R.string.setup_granted
-                                SetupItem.Status.NEEDS_ACTION -> R.string.setup_needs_action
-                                SetupItem.Status.UNAVAILABLE -> R.string.setup_unavailable
-                            }
-                            Text(stringResource(statusRes), color = if (item.status == SetupItem.Status.GRANTED) {
-                                MaterialTheme.colorScheme.primary
-                            } else MaterialTheme.colorScheme.onSurfaceVariant)
-                            Button(
-                                onClick = { onAction(item.capability) },
-                                enabled = !busy && item.status != SetupItem.Status.UNAVAILABLE,
-                                modifier = Modifier.fillMaxWidth()
+                    val granted = item.status == SetupItem.Status.GRANTED
+                    ObsidianCard(
+                        borderColor = if (granted) AssistantPalette.BorderSubtle else AssistantPalette.Warning.copy(alpha = 0.35f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(if (item.status == SetupItem.Status.GRANTED) {
-                                    stringResource(R.string.setup_change, stringResource(item.capability.titleRes))
-                                } else stringResource(item.capability.actionRes))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (granted) AppIcons.Check else AppIcons.Settings,
+                                        contentDescription = null,
+                                        tint = if (granted) AssistantPalette.Success else AssistantPalette.Warning,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(item.capability.titleRes),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = AssistantPalette.TextPrimary
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(item.capability.descriptionRes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AssistantPalette.TextSecondary
+                                )
+                            }
+
+                            if (!granted) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = AssistantPalette.AccentBlue.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, AssistantPalette.AccentBlue.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable(enabled = !busy, role = Role.Button) {
+                                            onAction(item.capability)
+                                        }
+                                ) {
+                                    Text(
+                                        text = stringResource(item.capability.actionRes),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = AssistantPalette.AccentBlue,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.setup_granted),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AssistantPalette.Success
+                                )
                             }
                         }
                     }
                 }
+
                 if (buildDescription != null) {
                     item {
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Диагностика версии", style = MaterialTheme.typography.titleLarge)
-                                Text(buildDescription, style = MaterialTheme.typography.bodySmall)
-                                if (onCheckServer != null) {
-                                    OutlinedButton(onClick = onCheckServer, enabled = !busy) {
+                        ObsidianCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Диагностика версии",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = AssistantPalette.TextPrimary
+                                )
+                                Text(
+                                    text = buildDescription,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AssistantPalette.TextSecondary
+                                )
+                                onCheckServer?.let { check ->
+                                    Button(
+                                        onClick = check,
+                                        enabled = !busy,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = AssistantPalette.SurfaceInteractive,
+                                            contentColor = AssistantPalette.TextPrimary
+                                        )
+                                    ) {
                                         Text("Проверить сервер")
                                     }
                                 }
@@ -131,8 +289,9 @@ fun SetupScreen(
         rationale?.let { capability ->
             AlertDialog(
                 onDismissRequest = onDismissRationale,
-                title = { Text(stringResource(capability.titleRes)) },
-                text = { Text(stringResource(capability.descriptionRes)) },
+                containerColor = AssistantPalette.SurfaceElevated,
+                title = { Text(stringResource(capability.titleRes), color = AssistantPalette.TextPrimary) },
+                text = { Text(stringResource(capability.descriptionRes), color = AssistantPalette.TextSecondary) },
                 confirmButton = { TextButton(onClick = onConfirmRationale) { Text(stringResource(R.string.setup_request_again)) } },
                 dismissButton = { TextButton(onClick = onDismissRationale) { Text(stringResource(R.string.setup_later)) } }
             )

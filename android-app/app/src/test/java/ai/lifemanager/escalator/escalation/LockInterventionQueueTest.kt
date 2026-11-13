@@ -179,4 +179,37 @@ class LockInterventionQueueTest {
             EscalationPlayback.finishGeneration(genB)
         }
     }
+
+    @Test
+    fun interventionDistinguishesSoftReminderFromHardExamLockAndPreservesCategory() {
+        val softLife = LockIntervention(
+            taskId = "task-soft",
+            escalationLevel = "soft_push",
+            taskCategory = "life"
+        )
+        assertFalse(softLife.isHardLock)
+        assertFalse(softLife.isStudyExam)
+
+        val defaultTest = LockIntervention(taskId = "task-default")
+        assertTrue(defaultTest.isHardLock)
+        assertTrue(defaultTest.isStudyExam)
+
+        val gen = UUID.randomUUID().toString()
+        val alarm = StoredAlarm(
+            directive = AndroidAlarmDirective(
+                taskId = "task-soft",
+                triggerAtEpochMs = 1_000L,
+                escalationLevel = EscalationLevel.SOFT_PUSH,
+                ttsKickScript = "Пора размяться",
+                autoOpenLiveMic = false,
+                category = "life"
+            ),
+            generation = gen,
+            completedStage = 1
+        )
+        val synced = softLife.copy(generation = gen).syncWith(alarm)
+        assertEquals("voice_nag", synced.escalationLevel)
+        assertFalse(synced.isHardLock)
+        assertFalse(synced.isStudyExam)
+    }
 }

@@ -41,6 +41,7 @@ internal object EscalationNotifications {
             .putExtra(EscalationAlarmScheduler.EXTRA_TTS_KICK_SCRIPT, script(alarm, stage))
             .putExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, alarm.directive.autoOpenLiveMic)
             .putExtra(EscalationAlarmScheduler.EXTRA_PLAYBACK_KEY, if (audioExists) playbackKey else null)
+            .putExtra(EscalationAlarmScheduler.EXTRA_TASK_CATEGORY, alarm.directive.category)
         val options = if (Build.VERSION.SDK_INT >= 36) ActivityOptions.makeBasic()
             .setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS).toBundle()
             else if (Build.VERSION.SDK_INT >= 35) ActivityOptions.makeBasic()
@@ -81,6 +82,10 @@ internal object EscalationNotifications {
     fun dismiss(context: Context, alarm: StoredAlarm) {
         context.getSystemService(NotificationManager::class.java)?.cancel(alarm.taskId, ALERT_ID)
         EscalationPlayback.finishGeneration(alarm.generation)
+    }
+
+    fun dismissByTaskId(context: Context, taskId: String) {
+        context.getSystemService(NotificationManager::class.java)?.cancel(taskId, ALERT_ID)
     }
 
     fun showBriefingNudge(context: Context, spokenBriefing: String) {

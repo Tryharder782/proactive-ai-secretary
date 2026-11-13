@@ -7,7 +7,7 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Matched revision `52f5537f264c81212a5ddb164017328435dcb51b` (Phase 7: `P-31`–`P-34`) is deployed on GCP and installed on `device-serial`, with external endpoints and live phone schedule/task batch verified. Next up: `P-30` (UX/UI overhaul).**
+**Local `main` includes verified `P-30` (UI/UX dark minimalist overhaul, Live thinking/tool-running indicators, soft-nudge Back/Pareto separation & local alarm cancellation on complete/cancel). Deployed GCP API and installed APK on `device-serial` are still at `52f5537f264c81212a5ddb164017328435dcb51b` (`rollback-Phase7-52f5537`) pending `P-30` rollout and owner phone verification.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
@@ -22,7 +22,7 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 | Item | Current verified value |
 |---|---|
 | Application-code commit / deployed API | `52f5537f264c81212a5ddb164017328435dcb51b` |
-| Latest docs/checkpoint update | right after `52f5537` Phase 7 live GCP + phone verification |
+| Latest docs/checkpoint update | local `P-30` verified & committed; GCP API / phone `device-serial` still at `52f5537` until rollout |
 | Installed APK source revision | `52f5537f264c81212a5ddb164017328435dcb51b` (`SOURCE_DIRTY=false`) |
 | APK SHA-256 | `333E87BF957A18A39DDD57E93B809B89005DFE79D3B7A9B97C07BE18412D1FA1` |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
@@ -33,8 +33,8 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 
 Phone data (`firstInstallTime=2026-11-08 01:29:39`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
 
-Last local application checks (`P-34`): Ruff clean + **572 backend tests passed** (0 failed, 0 skipped), including real local PostgreSQL migrations `001`–`014`.
-Latest Android verification: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded after `P-34` briefing & notification updates (`BUILD SUCCESSFUL in 59s`). Earlier `:app:compileDebugAndroidTestKotlin` / 150-test verification applies to `d88a56d`.
+Last local application checks (`P-30`): Ruff clean + **574 backend tests passed** (0 failed, 0 skipped), including real local PostgreSQL.
+Latest Android verification (`P-30`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`, **153 JVM unit tests passed**, 0 failed, 0 skipped). Live GCP redeploy and phone `device-serial` APK update for `P-30` remain pending.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.

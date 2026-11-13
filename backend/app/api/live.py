@@ -431,6 +431,7 @@ async def live_voice_negotiation_ws(
                             await executor.cancel(response.tool_call_cancellation.ids or [])
                         calls = response.tool_call.function_calls if response.tool_call else []
                         if calls:
+                            await websocket.send_json({"type": "turn_state", "state": "tool_running", "source": "provider"})
                             executor.enqueue(calls, recognition.snapshot(), recognition.complete_phrase())
                         if content is not None and content.turn_complete:
                             recognition.complete_turn()

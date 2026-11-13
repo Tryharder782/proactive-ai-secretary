@@ -279,3 +279,24 @@ async def test_create_task_timer_shifts_now_schedule_and_computes_timer_seconds(
     saved_args = ctx.repo.create_task_record.await_args.args[1]
     assert saved_args.duration_min == 3
     assert datetime.fromisoformat(saved_args.scheduled_at_iso) > datetime.fromisoformat(now_iso)
+
+
+async def test_create_task_propagates_category_to_payload_and_alarm_directive(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    future_iso = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    result = await dispatch(
+        "create_task",
+        {
+            "title": "Растяжка",
+            "category": "life",
+            "scheduled_at_iso": future_iso,
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not result.is_error
+    assert result.payload["category"] == "life"
+    assert result.alarm_directive is not None
+    assert result.alarm_directive.category == "life"

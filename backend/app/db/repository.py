@@ -1148,6 +1148,7 @@ class MemoryRepository:
                 "status": updated["status"],
                 "task_id": row["task_id_text"],
                 "title": updated["title"],
+                "category": updated["category"],
                 "scheduled_at_iso": updated["scheduled_at"].astimezone(owner_timezone).isoformat(),
                 "duration_min": new_duration,
                 "escalation_level": updated["escalation_level"],

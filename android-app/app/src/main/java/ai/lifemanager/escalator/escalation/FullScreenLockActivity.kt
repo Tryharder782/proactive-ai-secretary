@@ -3,12 +3,15 @@
 package ai.lifemanager.escalator.escalation
 
 import ai.lifemanager.escalator.R
+import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.ui.FullScreenEscalationLockScreen
 import ai.lifemanager.escalator.live.LiveConnection
 import ai.lifemanager.escalator.live.LiveConnectionState
 import ai.lifemanager.escalator.live.LiveConversation
 import ai.lifemanager.escalator.live.LiveToolAction
 import ai.lifemanager.escalator.net.BackendJson
+import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
+import ai.lifemanager.escalator.net.BackendResult
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.study.StudySprintState
 import ai.lifemanager.escalator.study.StudySprintViewModel
@@ -85,6 +88,7 @@ class FullScreenLockActivity : ComponentActivity() {
     private val voiceState = mutableStateOf(LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен"))
     private val voiceNotice = mutableStateOf<String?>(null)
     private val voiceToolFailed = mutableStateOf(false)
+    private val actionBusyState = mutableStateOf(false)
     private var voiceWasRunningAtPause = false
     private var resumeVoiceOnNewIntent = false
     private var needsResumePlayback = false
@@ -93,18 +97,25 @@ class FullScreenLockActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ClientDiagnosticsReporter.installCrashHandler()
 
-        // Force screen wakeup and display over Keyguard / active games
-        setShowWhenLocked(true)
-        setTurnScreenOn(true)
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
-        )
-        getSystemService(KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
+        val restoredQueue = savedInstanceState?.getString(STATE_INTERVENTION_QUEUE)?.let { value ->
+            runCatching { BackendJson.format.decodeFromString<LockInterventionQueue.Snapshot>(value) }.getOrNull()
+        }
+        queue = LockInterventionQueue(restoredQueue)
+        val initialCandidate = LockIntervention.fromIntent(intent)
+        val initialHardLock = restoredQueue?.active?.isHardLock ?: initialCandidate?.isHardLock ?: true
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        updateWindowLockBehavior(initialHardLock)
 
-        // Block hardware Back gesture — user CANNOT dismiss without starting sprint or negotiating via voice
+        // Block hardware Back gesture ONLY when hard lock or active study sprint requires server-confirmed resolution.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                val active = activeInterventionState.value ?: initialCandidate
+                val studyActive = ::studyModel.isInitialized && studyModel.sprint.state.value.session != null
+                val hardLock = active?.isHardLock ?: true
+                if (!studyActive && !hardLock) {
+                    releaseLockAndFinish(cancelActiveAlarm = false)
+                    return
+                }
                 aiTranscriptState.value = "Смахнуть не выйдет. Либо запускаем спринт, либо объясняй голосом, почему сливаешься."
                 if (::studyModel.isInitialized) studyModel.sprint.showError(
                     if (studyModel.sprint.state.value.session == null) aiTranscriptState.value
@@ -113,12 +124,6 @@ class FullScreenLockActivity : ComponentActivity() {
                 triggerAggressiveVibration()
             }
         })
-
-        val restoredQueue = savedInstanceState?.getString(STATE_INTERVENTION_QUEUE)?.let { value ->
-            runCatching { BackendJson.format.decodeFromString<LockInterventionQueue.Snapshot>(value) }.getOrNull()
-        }
-        queue = LockInterventionQueue(restoredQueue)
-        val initialCandidate = LockIntervention.fromIntent(intent)
         val expectedTaskId = restoredQueue?.active?.taskId ?: initialCandidate?.taskId
         val restoredStudy = savedInstanceState?.getString(STATE_STUDY_SPRINT)?.let { value ->
             runCatching { BackendJson.format.decodeFromString<StudySprintState>(value) }.getOrNull()
@@ -217,7 +222,14 @@ class FullScreenLockActivity : ComponentActivity() {
                     ).joinToString("\n"),
                     isVoiceRequested = voiceState.value.isRunning,
                     voiceError = voiceState.value.phase == LiveConnectionState.Phase.ERROR || voiceToolFailed.value,
-                    actionsEnabled = !study.busy
+                    actionsEnabled = !study.busy,
+                    taskCategory = active.taskCategory,
+                    voiceTurnStage = voiceState.value.stage,
+                    actionBusy = actionBusyState.value,
+                    onMarkCompleted = ::completeCurrentTaskFromIntervention,
+                    onDismissSoftReminder = if (!active.isHardLock) {
+                        { releaseLockAndFinish(cancelActiveAlarm = false) }
+                    } else null
                 )
             }
         }
@@ -401,7 +413,10 @@ class FullScreenLockActivity : ComponentActivity() {
         voiceToolFailed.value = false
         activeInterventionState.value = intervention
         aiTranscriptState.value = intervention.ttsKickScript
-        triggerAggressiveVibration()
+        updateWindowLockBehavior(intervention.isHardLock)
+        if (intervention.isHardLock) {
+            triggerAggressiveVibration()
+        }
         if (startPlaybackIfResumed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             needsResumePlayback = false
             scheduleResumePlaybackIfIdle()
@@ -430,13 +445,15 @@ class FullScreenLockActivity : ComponentActivity() {
     }
 
     private fun playTtsKickAndStartLiveStream(intervention: LockIntervention) {
-        // Boost alarm volume to at least 70% so user can't mute the kick while gaming
-        val audioManager = getSystemService(AudioManager::class.java)
-        audioManager?.let { am ->
-            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-            val curVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
-            if (curVol < (maxVol * 0.7).toInt()) {
-                am.setStreamVolume(AudioManager.STREAM_ALARM, (maxVol * 0.7).toInt(), 0)
+        if (intervention.isHardLock) {
+            // Boost alarm volume to at least 70% only for hard fullscreen interventions
+            val audioManager = getSystemService(AudioManager::class.java)
+            audioManager?.let { am ->
+                val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                val curVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
+                if (curVol < (maxVol * 0.7).toInt()) {
+                    am.setStreamVolume(AudioManager.STREAM_ALARM, (maxVol * 0.7).toInt(), 0)
+                }
             }
         }
 
@@ -553,6 +570,23 @@ class FullScreenLockActivity : ComponentActivity() {
                         action.directive != null -> "Напоминание сохранено: ${action.title}"
                         else -> "Задача создана: ${action.title}"
                     }
+                    is LiveToolAction.TaskCompleted -> {
+                        if (!active.isHardLock && action.taskId == active.taskId) {
+                            voiceNotice.value = "Выполнено: ${action.title}"
+                            releaseLockAndFinish(cancelActiveAlarm = true)
+                        } else {
+                            voiceNotice.value = "Выполнено: ${action.title}"
+                        }
+                    }
+                    is LiveToolAction.TaskCancelled -> {
+                        if (!active.isHardLock && action.taskId == active.taskId) {
+                            voiceNotice.value = "Отменено: ${action.title}"
+                            releaseLockAndFinish(cancelActiveAlarm = true)
+                        } else {
+                            voiceNotice.value = "Отменено: ${action.title}"
+                        }
+                    }
+                    is LiveToolAction.TaskUpdated -> voiceNotice.value = "Обновлено: ${action.title}"
                     is LiveToolAction.Other -> voiceNotice.value = "Команда подтверждена сервером"
                 }
             },
@@ -617,6 +651,46 @@ class FullScreenLockActivity : ComponentActivity() {
         outState.putString(STATE_VOICE_NOTICE, voiceNotice.value)
         outState.putBoolean(STATE_VOICE_TOOL_FAILED, voiceToolFailed.value)
         super.onSaveInstanceState(outState)
+    }
+
+    private fun updateWindowLockBehavior(hardLock: Boolean) {
+        setShowWhenLocked(hardLock)
+        setTurnScreenOn(hardLock)
+        if (hardLock) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON)
+            getSystemService(KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON)
+        }
+    }
+
+    private fun completeCurrentTaskFromIntervention() {
+        val active = activeInterventionState.value ?: return
+        if (actionBusyState.value) return
+        if (active.isHardLock && active.isStudyExam) return
+        actionBusyState.value = true
+        voiceNotice.value = null
+        voiceToolFailed.value = false
+        activityScope.launch {
+            try {
+                val client = BackendOrchestratorRestClient(
+                    baseUrl = AppConfig.backendBaseUrl,
+                    deviceToken = AppConfig.deviceApiToken
+                )
+                when (val res = client.completeTask(active.taskId)) {
+                    is BackendResult.Success -> {
+                        voiceNotice.value = "Выполнено"
+                        releaseLockAndFinish(cancelActiveAlarm = true)
+                    }
+                    is BackendResult.Failure -> {
+                        voiceToolFailed.value = true
+                        voiceNotice.value = res.message
+                    }
+                }
+            } finally {
+                actionBusyState.value = false
+            }
+        }
     }
 
     private fun triggerAggressiveVibration() {

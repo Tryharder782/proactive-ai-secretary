@@ -4,28 +4,53 @@ import ai.lifemanager.escalator.net.dto.EscalationLevel
 import ai.lifemanager.escalator.net.dto.ScheduleBriefingResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
+import ai.lifemanager.escalator.ui.theme.AppIcons
+import ai.lifemanager.escalator.ui.theme.AssistantPalette
+import ai.lifemanager.escalator.ui.theme.AssistantTheme
+import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
+import ai.lifemanager.escalator.ui.theme.ObsidianCard
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -47,172 +72,201 @@ fun TodayTasksScreen(
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
 
-    MaterialTheme(colorScheme = darkColorScheme()) {
-        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+    AssistantTheme {
+        Scaffold(
+            containerColor = AssistantPalette.Canvas,
+            snackbarHost = { SnackbarHost(snackbar) }
+        ) { innerPadding ->
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Задачи на сегодня", style = MaterialTheme.typography.headlineMedium)
-                        Text(
-                            if (state != null) {
-                                "Часовой пояс: ${state.timezone} · Сопротивление: ${state.currentResistanceLevel}/5"
-                            } else {
-                                "Активные задачи на ближайшие 36 часов, история переносов и уровень эскалации."
-                            },
-                            style = MaterialTheme.typography.bodyLarge
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            HeaderIconCircle(
+                                icon = AppIcons.Back,
+                                description = "Назад",
+                                onClick = onBack
+                            )
+                            Column {
+                                Text(
+                                    text = "План и задачи",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = AssistantPalette.TextPrimary
+                                )
+                                state?.let {
+                                    Text(
+                                        text = "${it.tasks.size} активн. · строгость ${it.currentResistanceLevel}/5",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AssistantPalette.TextMuted
+                                    )
+                                }
+                            }
+                        }
+                        HeaderIconCircle(
+                            icon = AppIcons.Refresh,
+                            description = "Обновить",
+                            enabled = !busy,
+                            onClick = onRefresh
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedButton(onClick = onBack, enabled = !busy) {
-                                Text("Назад")
-                            }
-                            OutlinedButton(onClick = onRefresh, enabled = !busy) {
-                                Text("Обновить задачи")
+                    }
+                }
+
+                item {
+                    FleetingThinkingBar(active = busy, flareKey = state?.tasks?.size ?: briefing?.spokenBriefing)
+                }
+
+                briefing?.let { summary ->
+                    item {
+                        ObsidianCard(
+                            borderColor = AssistantPalette.AccentBlue.copy(alpha = 0.35f),
+                            containerColor = AssistantPalette.Surface
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Sparkle,
+                                        contentDescription = null,
+                                        tint = AssistantPalette.AccentBlue,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Сводка дня",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = AssistantPalette.AccentBlue
+                                    )
+                                }
+                                Text(
+                                    text = summary.spokenBriefing,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = AssistantPalette.TextPrimary
+                                )
+                                summary.currentTask?.let { cur ->
+                                    Text(
+                                        text = "Сейчас: ${cur.title} (${formatLocalTime(cur.scheduledAtLocalIso)})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AssistantPalette.TextSecondary
+                                    )
+                                }
+                                summary.nextTask?.let { nxt ->
+                                    Text(
+                                        text = "Дальше: ${nxt.title} (${formatLocalTime(nxt.scheduledAtLocalIso)})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AssistantPalette.TextSecondary
+                                    )
+                                }
+                                summary.freeWindowUntilNextMin?.let { freeMin ->
+                                    val quietSuffix = if (summary.inQuietHours) " · тихий режим" else ""
+                                    Text(
+                                        text = "Свободное окно: $freeMin мин$quietSuffix",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AssistantPalette.Success
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                if (briefing != null) {
+
+                if (activeDraftMarkdown != null && activeDraftTaskTitle != null) {
                     item {
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Сводка: что сейчас и дальше", style = MaterialTheme.typography.titleMedium)
-                                Text(briefing.spokenBriefing, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-                }
-                if (activeDraftMarkdown != null) {
-                    item {
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ObsidianCard(borderColor = AssistantPalette.AccentIris.copy(alpha = 0.5f)) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 Text(
-                                    "Черновик: ${activeDraftTaskTitle.orEmpty()}",
-                                    style = MaterialTheme.typography.titleLarge
+                                    text = "Черновик: $activeDraftTaskTitle",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = AssistantPalette.TextPrimary
                                 )
-                                Text(
-                                    activeDraftMarkdown,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Button(onClick = onMarkHomeworkReviewed, enabled = !busy) {
-                                        Text("Отметить проверенным")
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    Text(
+                                        text = activeDraftMarkdown,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = AssistantPalette.TextSecondary
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = onMarkHomeworkReviewed,
+                                        enabled = !busy,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = AssistantPalette.AccentBlue,
+                                            contentColor = AssistantPalette.Canvas
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Принять и закрыть")
                                     }
                                     OutlinedButton(onClick = onCloseHomeworkDraft, enabled = !busy) {
-                                        Text("Закрыть черновик")
+                                        Text("Скрыть")
                                     }
                                 }
                             }
                         }
                     }
                 }
-                val tasks = state?.tasks.orEmpty()
-                if (tasks.isEmpty()) {
-                    item {
+
+                when {
+                    state == null -> item {
                         Text(
-                            if (busy) "Загрузка задач..." else "Активных задач на ближайшие 36 часов нет.",
+                            text = if (busy) "Загружаю задачи…" else "Не удалось получить список задач.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = AssistantPalette.TextMuted
                         )
                     }
-                } else {
-                    items(tasks, key = { it.id }) { task ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(task.title, style = MaterialTheme.typography.titleLarge)
+                    state.tasks.isEmpty() -> item {
+                        ObsidianCard {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 Text(
-                                    "${categoryLabel(task.category)} · ${statusLabel(task.status)} · ${task.durationMin} мин",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "На ближайшие 36 часов задач нет",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = AssistantPalette.TextPrimary
                                 )
                                 Text(
-                                    "Время: ${task.scheduledAtLocalIso}" +
-                                        (task.deadlineLocalIso?.let { " · Дедлайн: $it" } ?: ""),
-                                    style = MaterialTheme.typography.bodyMedium
+                                    text = "Скажите или напишите ассистенту, что нужно запланировать.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AssistantPalette.TextSecondary
                                 )
-                                Text(
-                                    "Эскалация: ${escalationLabel(task.escalationLevel)} · Переносов: ${task.snoozeCount}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
-                                )
-                                task.fallbackAction?.takeIf { it.isNotBlank() }?.let { fallback ->
-                                    Text(
-                                        "Минимум (15 мин): $fallback",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                                if (task.homeworkReady) {
-                                    Text(
-                                        "Черновик ИИ готов к проверке",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Button(
-                                        onClick = { onOpenHomeworkDraft(task) },
-                                        enabled = !busy,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text("Открыть черновик")
-                                    }
-                                } else if (task.delegatableToAi || task.category == "study_routine") {
-                                    Text(
-                                        "Черновик готовится фоновым ИИ-воркером",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (task.excuseHistory.isNotEmpty()) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            "История переносов:",
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
-                                        task.excuseHistory.forEach { entry ->
-                                            Text(
-                                                "• «${entry.excuse}» → ${entry.newScheduledAt}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                                task.recurrenceRule?.takeIf { it.isNotBlank() }?.let { rule ->
-                                    Text(
-                                        "Повтор: $rule",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (task.status !in setOf("completed", "cancelled", "failed_abandoned")) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { onCompleteTask(task) },
-                                            enabled = !busy,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text("Выполнено")
-                                        }
-                                        OutlinedButton(
-                                            onClick = { onCancelTask(task) },
-                                            enabled = !busy,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text("Отменить")
-                                        }
-                                    }
-                                }
                             }
                         }
+                    }
+                    else -> items(state.tasks, key = { it.id }) { task ->
+                        TaskRowCard(
+                            task = task,
+                            busy = busy,
+                            onOpenDraft = { onOpenHomeworkDraft(task) },
+                            onComplete = { onCompleteTask(task) },
+                            onCancel = { onCancelTask(task) }
+                        )
                     }
                 }
             }
@@ -220,11 +274,182 @@ fun TodayTasksScreen(
     }
 }
 
+@Composable
+private fun TaskRowCard(
+    task: TodayTaskItem,
+    busy: Boolean,
+    onOpenDraft: () -> Unit,
+    onComplete: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val accentColor = when (task.escalationLevel) {
+        EscalationLevel.FULLSCREEN_LOCK -> AssistantPalette.Danger
+        EscalationLevel.VOICE_NAG -> AssistantPalette.Warning
+        EscalationLevel.SOFT_PUSH -> AssistantPalette.AccentBlue
+    }
+    val canMutate = task.status !in setOf("completed", "cancelled", "failed_abandoned")
+
+    ObsidianCard(
+        borderColor = if (task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
+            AssistantPalette.Danger.copy(alpha = 0.35f)
+        } else {
+            AssistantPalette.BorderSubtle
+        }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .size(width = 3.dp, height = 42.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accentColor)
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = AssistantPalette.TextPrimary
+                )
+                Text(
+                    text = listOfNotNull(
+                        formatLocalTime(task.scheduledAtLocalIso),
+                        "${task.durationMin} мин",
+                        categoryLabel(task.category),
+                        task.recurrenceRule?.takeIf { it.isNotBlank() }?.let { "↻ $it" }
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AssistantPalette.TextSecondary
+                )
+                Text(
+                    text = "${escalationLabel(task.escalationLevel)} · ${statusLabel(task.status)}" +
+                        if (task.snoozeCount > 0) " · переносов ${task.snoozeCount}" else "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AssistantPalette.TextMuted
+                )
+
+                if (task.homeworkReady) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = AssistantPalette.AccentIris.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, AssistantPalette.AccentIris.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(enabled = !busy, role = Role.Button, onClick = onOpenDraft)
+                    ) {
+                        Text(
+                            text = "Открыть черновик",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AssistantPalette.AccentIris,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
+            if (canMutate) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionCircleButton(
+                        icon = AppIcons.Check,
+                        description = "Выполнено",
+                        tint = AssistantPalette.Success,
+                        enabled = !busy,
+                        onClick = onComplete
+                    )
+                    ActionCircleButton(
+                        icon = AppIcons.Close,
+                        description = "Отменить",
+                        tint = AssistantPalette.TextMuted,
+                        enabled = !busy,
+                        onClick = onCancel
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderIconCircle(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = AssistantPalette.Surface,
+        border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .semantics { contentDescription = description }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = AssistantPalette.TextPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActionCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    tint: Color,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = AssistantPalette.SurfaceElevated,
+        border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .semantics { contentDescription = description }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+private fun formatLocalTime(iso: String): String {
+    if (iso.length >= 16 && 'T' in iso) {
+        val datePart = iso.substring(5, 10)
+        val timePart = iso.substring(11, 16)
+        return "$datePart $timePart"
+    }
+    return iso
+}
+
 private fun categoryLabel(category: String): String = when (category) {
-    "study_routine" -> "Рутина (ИИ)"
-    "study_exam" -> "Экзамен (тьютор)"
+    "study_routine" -> "Рутина"
+    "study_exam" -> "Экзамен"
     "project" -> "Проект"
-    "life" -> "Быт"
+    "life" -> "Личное"
     else -> category
 }
 
@@ -232,14 +457,14 @@ private fun statusLabel(status: String): String = when (status) {
     "pending" -> "Ожидает"
     "in_progress" -> "В работе"
     "snoozed" -> "Перенесено"
-    "delegated" -> "Делегировано ИИ"
+    "delegated" -> "В работе ИИ"
     "completed" -> "Выполнено"
     "failed_abandoned" -> "Сорвано"
     else -> status
 }
 
 private fun escalationLabel(level: EscalationLevel): String = when (level) {
-    EscalationLevel.SOFT_PUSH -> "Мягкое напоминание"
-    EscalationLevel.VOICE_NAG -> "Голосовой пинок"
-    EscalationLevel.FULLSCREEN_LOCK -> "Блокировка экрана"
+    EscalationLevel.SOFT_PUSH -> "Мягко"
+    EscalationLevel.VOICE_NAG -> "Пинок"
+    EscalationLevel.FULLSCREEN_LOCK -> "Критично"
 }

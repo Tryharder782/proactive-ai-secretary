@@ -40,17 +40,48 @@ class LiveToolHandler private constructor(
                     } else ClockTimerRequestStatus.NOT_REQUESTED
                     action.copy(generation = updated?.generation, clockStatus = clockStatus)
                 }
+                is LiveToolAction.TaskCompleted -> {
+                    EscalationAlarmScheduler.cancelForTask(context, action.taskId, checkActive)
+                    expected.remove(action.taskId)
+                    action
+                }
+                is LiveToolAction.TaskCancelled -> {
+                    EscalationAlarmScheduler.cancelForTask(context, action.taskId, checkActive)
+                    expected.remove(action.taskId)
+                    action
+                }
+                is LiveToolAction.TaskUpdated -> {
+                    val updated = action.directive?.let { raw ->
+                        val existingCategory = EscalationAlarmScheduler.current(context, raw.taskId)?.directive?.category
+                        val normalized = if (raw.category == null && existingCategory != null) {
+                            raw.copy(category = existingCategory)
+                        } else raw
+                        replace(normalized)
+                    }
+                    action.copy(generation = updated?.generation)
+                }
                 is LiveToolAction.Rescheduled -> {
                     val confirmation = action.confirmation
-                    val directive = AndroidAlarmDirective(confirmation.taskId, confirmation.triggerAtEpochMs,
-                        confirmation.nextEscalationLevel, kickScript, autoOpenLiveMic = true)
+                    val existingCategory = EscalationAlarmScheduler.current(context, confirmation.taskId)?.directive?.category
+                    val directive = AndroidAlarmDirective(
+                        confirmation.taskId,
+                        confirmation.triggerAtEpochMs,
+                        confirmation.nextEscalationLevel,
+                        kickScript,
+                        autoOpenLiveMic = true,
+                        category = existingCategory
+                    )
                     // Persist a text-capable reminder before unlocking, even if a subsequent TTS sync never arrives.
                     replace(directive)
                     action
                 }
                 is LiveToolAction.AlarmSynced -> {
-                    val updated = replace(action.directive)
-                    action.copy(generation = updated.generation)
+                    val existingCategory = EscalationAlarmScheduler.current(context, action.directive.taskId)?.directive?.category
+                    val directive = if (action.directive.category == null && existingCategory != null) {
+                        action.directive.copy(category = existingCategory)
+                    } else action.directive
+                    val updated = replace(directive)
+                    action.copy(directive = directive, generation = updated.generation)
                 }
                 is LiveToolAction.StudyStarted -> {
                     expected[action.session.taskId]?.let { generation ->

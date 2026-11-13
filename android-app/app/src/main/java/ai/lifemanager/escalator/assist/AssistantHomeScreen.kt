@@ -1,32 +1,48 @@
 package ai.lifemanager.escalator.assist
 
 import ai.lifemanager.escalator.live.LiveConnectionState
+import ai.lifemanager.escalator.live.VoiceTurnStage
 import ai.lifemanager.escalator.onboarding.SetupItem
+import ai.lifemanager.escalator.ui.theme.AppIcons
+import ai.lifemanager.escalator.ui.theme.AssistantPalette
+import ai.lifemanager.escalator.ui.theme.AssistantTheme
+import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
+import ai.lifemanager.escalator.ui.theme.ObsidianCard
+import ai.lifemanager.escalator.ui.theme.TurnStagePill
+import ai.lifemanager.escalator.ui.theme.VoiceStatusOrb
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -64,157 +80,359 @@ fun AssistantHomeScreen(
     onOpenTodayTasks: () -> Unit,
     onOpenMaterials: () -> Unit,
     onOpenSetup: () -> Unit,
-    onSnackbarConsumed: () -> Unit = {}
+    onSnackbarConsumed: () -> Unit
 ) {
-    val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(snackbarMessage) {
-        snackbarMessage?.let {
-            snackbar.showSnackbar(it)
-            onSnackbarConsumed()
-        }
-    }
-    val missingCount = setupItems.count { it.status == SetupItem.Status.NEEDS_ACTION }
+    val missingCount = setupItems.count { it.status != SetupItem.Status.GRANTED }
+    val scroll = rememberScrollState()
+    val voiceStage = voiceState.stage
 
-    MaterialTheme(colorScheme = darkColorScheme()) {
-        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-            LazyColumn(
+    AssistantTheme {
+        Surface(
+            color = AssistantPalette.Canvas,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding),
-                contentPadding = PaddingValues(20.dp),
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Ассистент-секретарь", style = MaterialTheme.typography.headlineMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            OutlinedButton(onClick = onOpenTodayTasks, modifier = Modifier.weight(1f)) {
-                                Text("Задачи")
-                            }
-                            OutlinedButton(onClick = onOpenMaterials, modifier = Modifier.weight(1f)) {
-                                Text("Конспекты")
-                            }
-                            OutlinedButton(onClick = onOpenSetup, modifier = Modifier.weight(1f)) {
-                                Text(if (missingCount > 0) "Доступы ($missingCount)" else "Настройки")
-                            }
+                            Text(
+                                text = "Секретарь",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = AssistantPalette.TextPrimary
+                            )
+                            Icon(
+                                imageVector = AppIcons.Sparkle,
+                                contentDescription = null,
+                                tint = AssistantPalette.AccentBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
+                        Text(
+                            text = "Личный план и фокус",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AssistantPalette.TextMuted
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NavCircleIcon(
+                            icon = AppIcons.Tasks,
+                            label = "Задачи",
+                            onClick = onOpenTodayTasks
+                        )
+                        NavCircleIcon(
+                            icon = AppIcons.Notes,
+                            label = "Конспекты",
+                            onClick = onOpenMaterials
+                        )
+                        NavCircleIcon(
+                            icon = AppIcons.Settings,
+                            label = "Настройки",
+                            showAttentionDot = !coreSetupComplete,
+                            onClick = onOpenSetup
+                        )
                     }
                 }
 
                 if (!coreSetupComplete) {
-                    item {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth()
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = AssistantPalette.Warning.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, AssistantPalette.Warning.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(role = Role.Button, onClick = onOpenSetup)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Базовые разрешения не завершены ($missingCount)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = AssistantPalette.Warning
+                                )
+                                Text(
+                                    text = "Нужны для напоминаний поверх экрана и микрофона",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AssistantPalette.TextSecondary
+                                )
+                            }
+                            Text(
+                                text = "Открыть",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AssistantPalette.Warning
+                            )
+                        }
+                    }
+                }
+
+                ObsidianCard(
+                    borderColor = when {
+                        voiceStage == VoiceTurnStage.ERROR -> AssistantPalette.Danger.copy(alpha = 0.55f)
+                        voiceStage.isModelProcessing -> AssistantPalette.AccentIris.copy(alpha = 0.55f)
+                        voiceState.isRunning -> AssistantPalette.BorderStrong
+                        else -> AssistantPalette.BorderSubtle
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        FleetingThinkingBar(
+                            active = voiceStage.isModelProcessing,
+                            flareKey = voiceToolBadge ?: voiceTranscript.takeIf { it.isNotBlank() }
+                        )
+
+                        TurnStagePill(
+                            stage = voiceStage,
+                            fallbackLabel = if (voiceState.phase == LiveConnectionState.Phase.ERROR) {
+                                voiceState.message
+                            } else {
+                                "Нажмите на сферу и говорите"
+                            }
+                        )
+
+                        VoiceStatusOrb(
+                            stage = voiceStage,
+                            size = 86.dp,
+                            onClick = { if (voiceState.isRunning) onStopVoice() else onStartVoice() }
+                        )
+
+                        if (voiceState.isRunning || voiceState.phase == LiveConnectionState.Phase.ERROR) {
+                            Text(
+                                text = voiceTranscript.ifBlank { voiceState.message },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (voiceState.phase == LiveConnectionState.Phase.ERROR) {
+                                    AssistantPalette.Danger
+                                } else {
+                                    AssistantPalette.TextPrimary
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        voiceRecognizedPhrase?.let { phrase ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = AssistantPalette.SurfaceElevated,
+                                border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Некоторые основные разрешения ещё не выданы.",
+                                    text = "Распознано: $phrase",
                                     style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f)
+                                    color = AssistantPalette.TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 )
-                                TextButton(onClick = onOpenSetup) {
-                                    Text("Настроить")
+                            }
+                        }
+
+                        voiceToolBadge?.let { badge ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (voiceToolFailed) {
+                                    AssistantPalette.Danger.copy(alpha = 0.12f)
+                                } else {
+                                    AssistantPalette.Success.copy(alpha = 0.10f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (voiceToolFailed) {
+                                        AssistantPalette.Danger.copy(alpha = 0.45f)
+                                    } else {
+                                        AssistantPalette.Success.copy(alpha = 0.35f)
+                                    }
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (voiceToolFailed) AppIcons.Close else AppIcons.Check,
+                                        contentDescription = null,
+                                        tint = if (voiceToolFailed) AssistantPalette.Danger else AssistantPalette.Success,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = badge,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (voiceToolFailed) AssistantPalette.Danger else AssistantPalette.Success
+                                    )
                                 }
                             }
                         }
-                    }
-                }
 
-                item {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Текст и скриншоты", style = MaterialTheme.typography.titleLarge)
-                            AssistantComposerCard(
-                                text = textInput,
-                                onTextChange = onTextInputChange,
-                                attachedImage = attachedImage,
-                                previewBitmap = previewBitmap,
-                                attachmentStatus = attachmentStatus,
-                                busy = textBusy,
-                                reply = textReply,
-                                toolBadge = textToolBadge,
-                                isToolError = textToolError,
-                                hasActiveSession = hasActiveTextSession,
-                                studyTaskId = activeStudyTaskId,
-                                onAttachAction = onAttachImage,
-                                onClearAttachment = onClearImage,
-                                onSubmit = onSubmitText,
-                                onCancel = onCancelText,
-                                onResetSession = onResetTextSession,
-                                onOpenStudySprint = onOpenStudySprint
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Голосовой разговор (Live)", style = MaterialTheme.typography.titleLarge)
-                            Text(
-                                voiceState.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (!voiceRecognizedPhrase.isNullOrBlank()) {
-                                Text("Распознано: $voiceRecognizedPhrase", style = MaterialTheme.typography.bodySmall)
+                        if (onFinishVoiceTurn != null || onResumeVoiceTurn != null || voiceStudyTaskId != null) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (onFinishVoiceTurn != null) {
+                                    Button(
+                                        onClick = onFinishVoiceTurn,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = AssistantPalette.AccentBlue,
+                                            contentColor = AssistantPalette.Canvas
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Сказал — ответить")
+                                    }
+                                } else if (onResumeVoiceTurn != null) {
+                                    OutlinedButton(
+                                        onClick = onResumeTurnSafe(onResumeVoiceTurn),
+                                        border = BorderStroke(1.dp, AssistantPalette.AccentBlue.copy(alpha = 0.6f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentBlue),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Говорить дальше")
+                                    }
+                                }
                             }
-                            if (voiceTranscript.isNotBlank() && voiceState.isRunning) {
-                                Text(voiceTranscript, style = MaterialTheme.typography.bodyMedium)
-                            }
-                            if (!voiceToolBadge.isNullOrBlank()) {
-                                Text(
-                                    voiceToolBadge,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (voiceToolFailed) Color(0xFFFCA5A5) else Color(0xFF4ADE80)
-                                )
-                            }
-                            if (voiceStudyTaskId != null) {
-                                Button(
-                                    onClick = { onOpenStudySprint(voiceStudyTaskId) },
+                            voiceStudyTaskId?.let { taskId ->
+                                OutlinedButton(
+                                    onClick = { onOpenStudySprint(taskId) },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    border = BorderStroke(1.dp, AssistantPalette.AccentIris.copy(alpha = 0.55f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentIris),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text("Открыть учебный спринт")
                                 }
                             }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
+                        }
+                    }
+                }
+
+                AssistantComposerCard(
+                    text = textInput,
+                    onTextChange = onTextInputChange,
+                    attachedImage = attachedImage,
+                    previewBitmap = previewBitmap,
+                    attachmentStatus = attachmentStatus,
+                    busy = textBusy,
+                    reply = textReply,
+                    toolBadge = textToolBadge,
+                    isToolError = textToolError,
+                    hasActiveSession = hasActiveTextSession,
+                    studyTaskId = activeStudyTaskId,
+                    primaryAttachLabel = "Фото / скриншот",
+                    onFieldFocused = { if (voiceState.isRunning) onStopVoice() },
+                    onAttachAction = onAttachImage,
+                    onClearAttachment = onClearImage,
+                    onSubmit = onSubmitText,
+                    onCancel = onCancelText,
+                    onResetSession = onResetTextSession,
+                    onOpenStudySprint = onOpenStudySprint
+                )
+
+                snackbarMessage?.let { info ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = AssistantPalette.SurfaceElevated,
+                        border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = info,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AssistantPalette.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = AssistantPalette.SurfaceInteractive,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .semantics { contentDescription = "Скрыть" }
+                                    .clickable(role = Role.Button, onClick = onSnackbarConsumed)
                             ) {
-                                if (voiceState.isRunning) {
-                                    OutlinedButton(onClick = onStopVoice, modifier = Modifier.weight(1f)) {
-                                        Text("Остановить")
-                                    }
-                                    onFinishVoiceTurn?.let { finishTurn ->
-                                        Button(onClick = finishTurn, modifier = Modifier.weight(1f)) {
-                                            Text("Ответить сейчас")
-                                        }
-                                    }
-                                    onResumeVoiceTurn?.let { resumeTurn ->
-                                        Button(onClick = resumeTurn, modifier = Modifier.weight(1f)) {
-                                            Text("Говорить дальше")
-                                        }
-                                    }
-                                } else {
-                                    Button(onClick = onStartVoice, modifier = Modifier.fillMaxWidth()) {
-                                        Text("Говорить с ассистентом")
-                                    }
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.Close,
+                                        contentDescription = null,
+                                        tint = AssistantPalette.TextSecondary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+private fun onResumeTurnSafe(block: () -> Unit): () -> Unit = block
+
+@Composable
+private fun NavCircleIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    showAttentionDot: Boolean = false,
+    onClick: () -> Unit
+) {
+    Box(modifier = Modifier.size(42.dp)) {
+        Surface(
+            shape = CircleShape,
+            color = AssistantPalette.Surface,
+            border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .semantics { contentDescription = label }
+                .clickable(role = Role.Button, onClick = onClick)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = AssistantPalette.TextPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        if (showAttentionDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(AssistantPalette.Warning)
+            )
         }
     }
 }

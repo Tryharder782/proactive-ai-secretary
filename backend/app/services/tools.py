@@ -264,6 +264,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             "task_id": task_id,
             "delegated": parsed.delegatable_to_ai,
             "kind": parsed.kind,
+            "category": parsed.category.value,
             "title": parsed.title,
             "scheduled_at": parsed.scheduled_at_iso,
             "duration_min": parsed.duration_min,
@@ -280,6 +281,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 tts_kick_script=("Таймер завершён: " if parsed.kind == "timer" else "Пора: ") + parsed.title,
                 auto_open_live_mic=parsed.kind != "timer",
                 timer_seconds=parsed.timer_seconds,
+                category=parsed.category.value,
             )
             if parsed.kind == "timer":
                 ctx.created_timers[task_id] = outcome.alarm_directive
@@ -408,6 +410,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 tts_kick_script="Пора: " + result["title"],
                 auto_open_live_mic=True,
                 timer_seconds=None,
+                category=result.get("category"),
             )
 
     elif name == "cancel_task":

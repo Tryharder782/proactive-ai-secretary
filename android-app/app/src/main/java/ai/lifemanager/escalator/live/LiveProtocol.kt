@@ -14,7 +14,7 @@ object LiveProtocol {
                 require(it.protocol == 1 && it.setupMs in 0..120000)
             }
             "turn_state" -> BackendJson.format.decodeFromJsonElement<LiveEvent.TurnState>(json).also {
-                require(it.state in setOf("speech_start", "input_ended", "complete") && it.source in setOf("manual", "provider"))
+                require(it.state in setOf("speech_start", "input_ended", "tool_running", "complete") && it.source in setOf("manual", "provider"))
             }
             "transcript" -> BackendJson.format.decodeFromJsonElement<LiveEvent.Transcript>(json).also {
                 require(it.source in setOf("user", "assistant"))

@@ -4,34 +4,35 @@ package ai.lifemanager.escalator.voice.ui
 
 import ai.lifemanager.escalator.assist.AssistantComposerCard
 import ai.lifemanager.escalator.assist.AttachedImagePayload
+import ai.lifemanager.escalator.live.VoiceTurnStage
+import ai.lifemanager.escalator.ui.theme.AppIcons
+import ai.lifemanager.escalator.ui.theme.AssistantPalette
+import ai.lifemanager.escalator.ui.theme.AssistantTheme
+import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
+import ai.lifemanager.escalator.ui.theme.ObsidianCard
+import ai.lifemanager.escalator.ui.theme.TurnStagePill
+import ai.lifemanager.escalator.ui.theme.VoiceStatusOrb
 import android.graphics.Bitmap
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 @Composable
 fun PowerButtonVoiceOverlaySheet(
@@ -64,191 +65,295 @@ fun PowerButtonVoiceOverlaySheet(
     onCancelText: () -> Unit = {},
     onResetTextSession: () -> Unit = {},
     scrollResetKey: Any = 0L,
-    isVoiceActive: Boolean = false
+    isVoiceActive: Boolean = false,
+    voiceTurnStage: VoiceTurnStage = if (isVoiceActive) VoiceTurnStage.LISTENING else VoiceTurnStage.IDLE
 ) {
     val scrollState = rememberScrollState()
     LaunchedEffect(scrollResetKey) {
         scrollState.scrollTo(0)
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.95f,
-        targetValue = 1.18f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "micPulse"
-    )
+    val effectiveStage = if (!isVoiceActive && voiceTurnStage == VoiceTurnStage.IDLE && onRetry != null) {
+        VoiceTurnStage.ERROR
+    } else {
+        voiceTurnStage
+    }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
-            .imePadding(),
-        contentAlignment = Alignment.BottomCenter
-    ) {
-        Surface(
+    AssistantTheme {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = Color(0xFF121318),
-            tonalElevation = 12.dp
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.62f))
+                .imePadding(),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
-                    .padding(20.dp)
-                    .verticalScroll(scrollState),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = AssistantPalette.Canvas,
+                border = BorderStroke(1.dp, AssistantPalette.BorderSubtle)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 580.dp)
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
-                            .then(if (isVoiceActive) Modifier.scale(pulseScale) else Modifier)
-                            .background(
-                                if (isVoiceActive) Color(0xFFFF3B30) else Color(0xFF64748B),
-                                CircleShape
-                            )
+                            .align(Alignment.CenterHorizontally)
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(AssistantPalette.BorderStrong)
                     )
-                    Text(
-                        text = "АССИСТЕНТ",
-                        color = Color(0xFF8E929F),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
 
-                Spacer(modifier = Modifier.height(6.dp))
-                connectionMessage?.let { Text(it, color = Color(0xFFCBD5E1), fontSize = 13.sp) }
-
-                if (!recognizedPhrase.isNullOrBlank() && transcript != "Вы: $recognizedPhrase") {
-                    Text(
-                        "Распознано: $recognizedPhrase",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 13.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
-
-                Text(
-                    text = transcript,
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium
-                )
-
-                if (lastToolBadge != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        color = Color(0xFF1E2D24),
-                        shape = RoundedCornerShape(8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = lastToolBadge,
-                            color = if (toolFailed) Color(0xFFFCA5A5) else Color(0xFF4ADE80),
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        TurnStagePill(
+                            stage = effectiveStage,
+                            fallbackLabel = connectionMessage ?: "Голосовой режим"
                         )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                onOpenStudySprint?.let { openStudy ->
-                    Button(onClick = openStudy, modifier = Modifier.fillMaxWidth()) {
-                        Text("Открыть учебный спринт")
-                    }
-                }
-
-                onFinishTurn?.let { finishTurn ->
-                    Button(onClick = finishTurn, modifier = Modifier.fillMaxWidth()) {
-                        Text("Сказал — ответить сейчас")
-                    }
-                }
-
-                onRetry?.let { retry ->
-                    OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) {
-                        Text("Подключиться снова", color = Color.White)
-                    }
-                }
-
-                onResumeTurn?.let { resume ->
-                    Button(onClick = resume, modifier = Modifier.fillMaxWidth()) { Text("Говорить дальше") }
-                }
-
-                if (attachedScreenshot == null && availableScreenshot != null && availableScreenshotPreview != null) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        color = Color(0xFF1B1E28),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = AssistantPalette.SurfaceElevated,
+                            border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(role = Role.Button, onClick = onDismiss)
                         ) {
-                            Image(
-                                bitmap = availableScreenshotPreview.asImageBitmap(),
-                                contentDescription = "Доступный снимок экрана",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Доступен скриншот экрана", color = Color.White, fontSize = 13.sp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = null,
+                                    tint = AssistantPalette.TextSecondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
                                 Text(
-                                    "${availableScreenshot.width}x${availableScreenshot.height}",
-                                    color = Color(0xFF8E929F),
-                                    fontSize = 11.sp
+                                    text = "Закрыть оверлей",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = AssistantPalette.TextSecondary
                                 )
                             }
-                            if (onAttachCapturedScreenshot != null) {
-                                TextButton(onClick = onAttachCapturedScreenshot, enabled = !textBusy) {
-                                    Text("Прикрепить")
+                        }
+                    }
+
+                    ObsidianCard(
+                        borderColor = if (effectiveStage.isModelProcessing) {
+                            AssistantPalette.AccentIris.copy(alpha = 0.55f)
+                        } else {
+                            AssistantPalette.BorderSubtle
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            FleetingThinkingBar(
+                                active = effectiveStage.isModelProcessing,
+                                flareKey = lastToolBadge ?: transcript
+                            )
+
+                            VoiceStatusOrb(
+                                stage = effectiveStage,
+                                size = 66.dp,
+                                onClick = {
+                                    when {
+                                        onFinishTurn != null -> onFinishTurn()
+                                        onResumeTurn != null -> onResumeTurn()
+                                        onRetry != null -> onRetry()
+                                    }
+                                }
+                            )
+
+                            Text(
+                                text = transcript,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = AssistantPalette.TextPrimary,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (!connectionMessage.isNullOrBlank() && connectionMessage != transcript) {
+                                Text(
+                                    text = connectionMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AssistantPalette.TextMuted,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            recognizedPhrase?.let { phrase ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = AssistantPalette.SurfaceElevated,
+                                    border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Распознано: $phrase",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AssistantPalette.TextSecondary,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
+                            lastToolBadge?.let { badge ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (toolFailed) {
+                                        AssistantPalette.Danger.copy(alpha = 0.12f)
+                                    } else {
+                                        AssistantPalette.Success.copy(alpha = 0.10f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (toolFailed) {
+                                            AssistantPalette.Danger.copy(alpha = 0.45f)
+                                        } else {
+                                            AssistantPalette.Success.copy(alpha = 0.35f)
+                                        }
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = badge,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (toolFailed) AssistantPalette.Danger else AssistantPalette.Success,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
+                            if (onFinishTurn != null || onResumeTurn != null || (onRetry != null && !isVoiceActive)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (onFinishTurn != null) {
+                                        Button(
+                                            onClick = onFinishTurn,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = AssistantPalette.AccentBlue,
+                                                contentColor = AssistantPalette.Canvas
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Сказал — ответить сейчас")
+                                        }
+                                    } else if (onResumeTurn != null) {
+                                        OutlinedButton(
+                                            onClick = onResumeTurn,
+                                            border = BorderStroke(1.dp, AssistantPalette.AccentBlue.copy(alpha = 0.6f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentBlue),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Говорить дальше")
+                                        }
+                                    }
+                                    if (onRetry != null && !isVoiceActive) {
+                                        Button(
+                                            onClick = onRetry,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = AssistantPalette.SurfaceInteractive,
+                                                contentColor = AssistantPalette.TextPrimary
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Подключиться снова")
+                                        }
+                                    }
+                                }
+                            }
+
+                            onOpenStudySprint?.let { openSprint ->
+                                OutlinedButton(
+                                    onClick = openSprint,
+                                    border = BorderStroke(1.dp, AssistantPalette.AccentIris.copy(alpha = 0.55f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentIris),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Открыть учебный спринт")
                                 }
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                    if (availableScreenshot != null && attachedScreenshot == null) {
+                        ObsidianCard(containerColor = AssistantPalette.SurfaceElevated) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(10.dp)
+                            ) {
+                                availableScreenshotPreview?.let { bitmap ->
+                                    Image(
+                                        bitmap = bitmap.asImageBitmap(),
+                                        contentDescription = "Скриншот открытого экрана",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                }
+                                Text(
+                                    text = "Скриншот экрана готов",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AssistantPalette.TextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (onAttachCapturedScreenshot != null) {
+                                    OutlinedButton(
+                                        onClick = onAttachCapturedScreenshot,
+                                        enabled = !textBusy,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Прикрепить скриншот")
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-                AssistantComposerCard(
-                    text = textInput,
-                    onTextChange = onTextInputChange,
-                    attachedImage = attachedScreenshot,
-                    previewBitmap = attachedScreenshotPreview,
-                    attachmentStatus = screenshotStatusMessage,
-                    busy = textBusy,
-                    reply = textReply,
-                    toolBadge = textToolBadge,
-                    isToolError = textToolFailed,
-                    hasActiveSession = hasActiveTextSession,
-                    onFieldFocused = onTextFieldFocused,
-                    onAttachAction = null,
-                    primaryAttachLabel = "Прикрепить скриншот",
-                    onClearAttachment = onClearAttachedScreenshot,
-                    onSubmit = onSubmitText,
-                    onCancel = onCancelText,
-                    onResetSession = onResetTextSession
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text("Закрыть оверлей")
+                    AssistantComposerCard(
+                        text = textInput,
+                        onTextChange = onTextInputChange,
+                        attachedImage = attachedScreenshot,
+                        previewBitmap = attachedScreenshotPreview,
+                        attachmentStatus = screenshotStatusMessage,
+                        busy = textBusy,
+                        reply = textReply,
+                        toolBadge = textToolBadge,
+                        isToolError = textToolFailed,
+                        hasActiveSession = hasActiveTextSession,
+                        primaryAttachLabel = "Прикрепить скриншот экрана",
+                        onFieldFocused = onTextFieldFocused,
+                        onAttachAction = if (availableScreenshot != null && attachedScreenshot == null) {
+                            onAttachCapturedScreenshot
+                        } else {
+                            null
+                        },
+                        onClearAttachment = onClearAttachedScreenshot,
+                        onSubmit = onSubmitText,
+                        onCancel = onCancelText,
+                        onResetSession = onResetTextSession
+                    )
                 }
             }
         }

@@ -140,4 +140,44 @@ class LiveProtocolTest {
             assertTrue(LiveToolAction.parse(event(bad, "create_task"), null) is LiveToolAction.Rejected)
         }
     }
+
+    @Test
+    fun completeCancelUpdateAndToolRunningStageDecodeCorrectly() {
+        val toolTurn = LiveProtocol.decode("""{"type":"turn_state","state":"tool_running","source":"provider"}""") as LiveEvent.TurnState
+        assertEquals("tool_running", toolTurn.state)
+
+        assertEquals(
+            VoiceTurnStage.THINKING,
+            VoiceTurnStage.fromState(LiveConnectionState.Phase.CONNECTED, "Обрабатываю запрос…", inputPaused = true, captureStarted = true)
+        )
+        assertEquals(
+            VoiceTurnStage.TOOL_RUNNING,
+            VoiceTurnStage.fromState(LiveConnectionState.Phase.CONNECTED, "Выполняю команду…", inputPaused = false, captureStarted = true)
+        )
+
+        val completed = LiveToolAction.parse(
+            event("""{"status":"completed","task_id":"$task","title":"Растяжка"}""", "complete_task"),
+            null
+        ) as LiveToolAction.TaskCompleted
+        assertEquals("Растяжка", completed.title)
+        assertEquals("cancelled", DeviceEffectReceipt.from("c1", completed).reminderStatus)
+
+        val cancelled = LiveToolAction.parse(
+            event("""{"status":"cancelled","task_id":"$task","title":"Растяжка"}""", "cancel_task"),
+            null
+        ) as LiveToolAction.TaskCancelled
+        assertEquals("cancelled", DeviceEffectReceipt.from("c2", cancelled).reminderStatus)
+
+        val createdLife = LiveToolAction.parse(
+            event("""{"status":"created","task_id":"$task","delegated":false,"category":"life","title":"Растяжка","scheduled_at":"2030-01-01T12:00:00+09:00","escalation_level":"soft_push"}""", "create_task"),
+            null
+        ) as LiveToolAction.TaskCreated
+        assertEquals("life", createdLife.directive!!.category)
+
+        val updated = LiveToolAction.parse(
+            event("""{"status":"pending","task_id":"$task","title":"Растяжка 2","category":"life"}""", "update_task"),
+            null
+        ) as LiveToolAction.TaskUpdated
+        assertEquals("Растяжка 2", updated.title)
+    }
 }

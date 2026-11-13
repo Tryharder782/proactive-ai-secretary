@@ -19,6 +19,13 @@ object LiveActionFormatter {
             action.directive != null -> "Задача и будильник сохранены: ${action.title}"
             else -> "Задача создана: ${action.title}"
         }
+        is LiveToolAction.TaskCompleted -> "Выполнено: ${action.title}"
+        is LiveToolAction.TaskCancelled -> "Отменено: ${action.title}"
+        is LiveToolAction.TaskUpdated -> if (action.generation != null) {
+            "Задача и напоминание обновлены: ${action.title}"
+        } else {
+            "Задача обновлена: ${action.title}"
+        }
         is LiveToolAction.Rescheduled -> "Перенос подтверждён: ${action.confirmation.fallbackAction}"
         is LiveToolAction.AlarmSynced -> "Будильник сохранён на телефоне"
         is LiveToolAction.StudyStarted -> action.session.openingQuestion

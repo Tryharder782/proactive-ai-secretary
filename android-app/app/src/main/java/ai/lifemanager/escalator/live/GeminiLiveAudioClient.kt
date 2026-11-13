@@ -112,7 +112,15 @@ class GeminiLiveAudioClient(
                         }
                         currentCoroutineContext().ensureActive()
                         if (!current(signal.attempt)) continue
-                        if (event is LiveEvent.ToolResult) milestone(signal.attempt, "tool_result_received", "client", signal.createdNs)
+                        if (event is LiveEvent.ToolResult) {
+                            milestone(signal.attempt, "tool_result_received", "client", signal.createdNs)
+                            publish(
+                                signal.attempt,
+                                LiveConnectionState.Phase.CONNECTED,
+                                "Результат получен · Готовлю ответ…",
+                                stage = VoiceTurnStage.THINKING
+                            )
+                        }
                         callbacks.onEvent(event)
                         when (event) {
                             is LiveEvent.TurnState -> {
@@ -120,15 +128,51 @@ class GeminiLiveAudioClient(
                                     "speech_start" -> {
                                         signal.attempt.beginTurn()
                                         milestone(signal.attempt, "speech_start", event.source, signal.createdNs)
+                                        if (signal.attempt.ready.get() && signal.attempt.captureStarted.get() && !signal.attempt.inputPaused.get()) {
+                                            publish(
+                                                signal.attempt,
+                                                LiveConnectionState.Phase.CONNECTED,
+                                                "Микрофон включён — слушаю",
+                                                stage = VoiceTurnStage.LISTENING
+                                            )
+                                        }
                                     }
                                     "input_ended" -> {
                                         if (event.source == "provider") signal.attempt.beginTurn()
                                         milestone(signal.attempt, "input_ended", event.source, signal.createdNs)
-                                        publish(signal.attempt, LiveConnectionState.Phase.CONNECTED, "Обрабатываю запрос…")
+                                        publish(
+                                            signal.attempt,
+                                            LiveConnectionState.Phase.CONNECTED,
+                                            "Обрабатываю запрос…",
+                                            stage = VoiceTurnStage.THINKING
+                                        )
                                     }
-                                    "complete" -> { signal.attempt.turnComplete.set(true); milestone(signal.attempt, "model_turn_complete", event.source); publish(signal.attempt, LiveConnectionState.Phase.CONNECTED,
-                                        if (signal.attempt.audio()?.device?.isPlaybackIdle() == false) "Озвучиваю ответ…"
-                                        else if (signal.attempt.inputPaused.get()) "Ответ завершён. Можно говорить дальше." else "Микрофон включён — можно говорить") }
+                                    "tool_running" -> {
+                                        publish(
+                                            signal.attempt,
+                                            LiveConnectionState.Phase.CONNECTED,
+                                            "Выполняю команду…",
+                                            stage = VoiceTurnStage.TOOL_RUNNING
+                                        )
+                                    }
+                                    "complete" -> {
+                                        signal.attempt.turnComplete.set(true)
+                                        milestone(signal.attempt, "model_turn_complete", event.source)
+                                        val isSpeaking = signal.attempt.audio()?.device?.isPlaybackIdle() == false
+                                        val nextStage = when {
+                                            isSpeaking -> VoiceTurnStage.SPEAKING
+                                            signal.attempt.inputPaused.get() -> VoiceTurnStage.PAUSED
+                                            else -> VoiceTurnStage.LISTENING
+                                        }
+                                        publish(
+                                            signal.attempt,
+                                            LiveConnectionState.Phase.CONNECTED,
+                                            if (isSpeaking) "Озвучиваю ответ…"
+                                            else if (signal.attempt.inputPaused.get()) "Ответ завершён. Можно говорить дальше."
+                                            else "Микрофон включён — можно говорить",
+                                            stage = nextStage
+                                        )
+                                    }
                                 }
                             }
                             is LiveEvent.Transcript -> if (event.source == "user" && event.text.isNotBlank()) {
@@ -328,10 +372,24 @@ class GeminiLiveAudioClient(
         }
     }
 
-    private suspend fun publish(owner: Attempt, phase: LiveConnectionState.Phase, message: String, allowClosedAttempt: Boolean = false) {
+    private suspend fun publish(
+        owner: Attempt,
+        phase: LiveConnectionState.Phase,
+        message: String,
+        allowClosedAttempt: Boolean = false,
+        stage: VoiceTurnStage? = null
+    ) {
         val update = synchronized(lock) {
             if (!isCurrent(owner, allowClosedAttempt)) return
-            LiveConnectionState(phase, message, owner.inputPaused.get(), owner.captureStarted.get() && !owner.isClosed()).also { connectionState.value = it; connected.value = phase == LiveConnectionState.Phase.CONNECTED }
+            val paused = owner.inputPaused.get()
+            val capturing = owner.captureStarted.get() && !owner.isClosed()
+            LiveConnectionState(
+                phase = phase,
+                message = message,
+                inputPaused = paused,
+                captureStarted = capturing,
+                stage = stage ?: VoiceTurnStage.fromState(phase, message, paused, capturing)
+            ).also { connectionState.value = it; connected.value = phase == LiveConnectionState.Phase.CONNECTED }
         }
         currentCoroutineContext().ensureActive()
         callbacks.onState(update)

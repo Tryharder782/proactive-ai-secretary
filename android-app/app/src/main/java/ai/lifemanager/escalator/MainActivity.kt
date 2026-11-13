@@ -616,6 +616,7 @@ class MainActivity : ComponentActivity() {
             try {
                 when (val res = restClient().markHomeworkReviewed(taskId)) {
                     is BackendResult.Success -> {
+                        runCatching { EscalationAlarmScheduler.cancelForTask(applicationContext, taskId) }
                         removeTodayTask(taskId)
                         message.value = "Черновик проверен, задача завершена."
                     }
@@ -641,6 +642,7 @@ class MainActivity : ComponentActivity() {
             try {
                 when (val res = restClient().completeTask(task.id)) {
                     is BackendResult.Success -> {
+                        runCatching { EscalationAlarmScheduler.cancelForTask(applicationContext, task.id) }
                         removeTodayTask(task.id)
                         message.value = "Выполнено: ${task.title}"
                     }
@@ -660,6 +662,7 @@ class MainActivity : ComponentActivity() {
             try {
                 when (val res = restClient().cancelTask(task.id)) {
                     is BackendResult.Success -> {
+                        runCatching { EscalationAlarmScheduler.cancelForTask(applicationContext, task.id) }
                         removeTodayTask(task.id)
                         message.value = "Отменено: ${task.title}"
                     }

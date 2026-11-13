@@ -148,7 +148,8 @@ class ProactivePowerButtonSession(
                         screenshotStatusMessageState.value = null
                     },
                     scrollResetKey = openGenerationState.longValue,
-                    isVoiceActive = connectionState.value.isRunning
+                    isVoiceActive = connectionState.value.isRunning,
+                    voiceTurnStage = connectionState.value.stage
                 )
             }
             contentView = this

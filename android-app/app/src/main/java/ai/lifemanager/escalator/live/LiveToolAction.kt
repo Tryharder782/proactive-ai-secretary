@@ -21,6 +21,14 @@ sealed interface LiveToolAction {
         val generation: String? = null,
         val clockStatus: ClockTimerRequestStatus = ClockTimerRequestStatus.NOT_REQUESTED
     ) : LiveToolAction
+    data class TaskCompleted(val taskId: String, val title: String, val nextOccurrenceId: String? = null) : LiveToolAction
+    data class TaskCancelled(val taskId: String, val title: String) : LiveToolAction
+    data class TaskUpdated(
+        val taskId: String,
+        val title: String,
+        val directive: AndroidAlarmDirective? = null,
+        val generation: String? = null
+    ) : LiveToolAction
     data class Rescheduled(val confirmation: RescheduleConfirmation) : LiveToolAction
     data class AlarmSynced(val directive: AndroidAlarmDirective, val generation: String? = null) : LiveToolAction
     data class TimerCancelled(val cancellation: TimerCancellation) : LiveToolAction
@@ -58,6 +66,7 @@ sealed interface LiveToolAction {
                         val title = (event.result["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: "Задача"
                         val scheduledAt = (event.result["scheduled_at"] as? JsonPrimitive)?.takeIf { it.isString }?.content
                         val levelRaw = (event.result["escalation_level"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "soft_push"
+                        val category = (event.result["category"] as? JsonPrimitive)?.takeIf { it.isString }?.content
                         val timerSeconds = (event.result["timer_seconds"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()?.takeIf { it > 0 }
                         val suppliedDirective = event.result["alarm_directive"]?.let {
                             BackendJson.format.decodeFromJsonElement<AndroidAlarmDirective>(it)
@@ -68,7 +77,9 @@ sealed interface LiveToolAction {
                         if (kind == "timer") {
                             require(timerSeconds != null && suppliedDirective?.timerSeconds == timerSeconds)
                         } else require(suppliedDirective?.timerSeconds == null)
-                        val directive = suppliedDirective ?: if (!delegated && scheduledAt != null) {
+                        val directive = suppliedDirective?.let {
+                            if (it.category != null || category == null) it else it.copy(category = category)
+                        } ?: if (!delegated && scheduledAt != null) {
                             val triggerAtEpochMs = OffsetDateTime.parse(scheduledAt).toInstant().toEpochMilli()
                             require(triggerAtEpochMs > 0)
                             val level = BackendJson.format.decodeFromString<EscalationLevel>("\"$levelRaw\"")
@@ -77,10 +88,43 @@ sealed interface LiveToolAction {
                                 triggerAtEpochMs = triggerAtEpochMs,
                                 escalationLevel = level,
                                 ttsKickScript = "Время пришло: $title",
-                                autoOpenLiveMic = true
+                                autoOpenLiveMic = true,
+                                category = category
                             )
                         } else null
                         TaskCreated(taskId = taskId, title = title, directive = directive, timerSeconds = timerSeconds)
+                    }
+                    "complete_task" -> {
+                        strings(event.result, "status", "task_id")
+                        require(event.result["status"]?.jsonPrimitive?.content == "completed")
+                        val taskId = event.result.getValue("task_id").jsonPrimitive.content
+                        require(taskId.isNotBlank())
+                        val title = (event.result["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: "Задача"
+                        val nextId = (event.result["next_occurrence_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        TaskCompleted(taskId = taskId, title = title, nextOccurrenceId = nextId)
+                    }
+                    "cancel_task" -> {
+                        strings(event.result, "status", "task_id")
+                        require(event.result["status"]?.jsonPrimitive?.content == "cancelled")
+                        val taskId = event.result.getValue("task_id").jsonPrimitive.content
+                        require(taskId.isNotBlank())
+                        val title = (event.result["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: "Задача"
+                        TaskCancelled(taskId = taskId, title = title)
+                    }
+                    "update_task" -> {
+                        strings(event.result, "task_id")
+                        val taskId = event.result.getValue("task_id").jsonPrimitive.content
+                        require(taskId.isNotBlank())
+                        val title = (event.result["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: "Задача"
+                        val suppliedDirective = event.result["alarm_directive"]?.let {
+                            BackendJson.format.decodeFromJsonElement<AndroidAlarmDirective>(it)
+                        }
+                        require(suppliedDirective == null || suppliedDirective.taskId == taskId)
+                        val category = (event.result["category"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        val directive = suppliedDirective?.let {
+                            if (it.category != null || category == null) it else it.copy(category = category)
+                        }
+                        TaskUpdated(taskId = taskId, title = title, directive = directive)
                     }
                     "reschedule_task" -> {
                         strings(event.result, "status", "task_id", "new_scheduled_at", "next_escalation_level", "fallback_action")

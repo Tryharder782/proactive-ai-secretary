@@ -65,6 +65,8 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert directive_list["type"] == "array"
     timer_field = actual["components"]["schemas"]["AndroidAlarmDirective"]["properties"].pop("timer_seconds")
     assert timer_field["anyOf"][0] == {"type": "integer", "maximum": 14400, "minimum": 1}
+    category_field = actual["components"]["schemas"]["AndroidAlarmDirective"]["properties"].pop("category")
+    assert category_field["anyOf"][0] == {"type": "string"}
     health = actual["paths"].pop("/healthz")["get"]
     assert "security" not in health
     artifact = actual["paths"].pop("/api/v1/tasks/{task_id}/artifact")["get"]

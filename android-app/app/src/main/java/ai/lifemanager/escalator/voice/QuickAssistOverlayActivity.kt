@@ -5,6 +5,7 @@ import ai.lifemanager.escalator.R
 import ai.lifemanager.escalator.assist.AssistantComposerCard
 import ai.lifemanager.escalator.assist.AssistantTurnCoordinator
 import ai.lifemanager.escalator.assist.AssistantTurnOutcome
+import ai.lifemanager.escalator.ui.theme.AssistantTheme
 import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.assist.ImageAttachmentResult
 import ai.lifemanager.escalator.assist.ImageEncoder
@@ -105,7 +106,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         ClientDiagnosticsReporter.installCrashHandler()
         refreshSetupStatus(intent)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            AssistantTheme {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
