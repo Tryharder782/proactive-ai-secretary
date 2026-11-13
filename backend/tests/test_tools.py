@@ -25,6 +25,36 @@ def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
         create_task_record=AsyncMock(return_value=TASK_ID),
         finish_timer=AsyncMock(return_value={"status": "server_stopped", "task_id": TASK_ID, "end_reason": "cancelled"}),
         reschedule_task_record=AsyncMock(return_value={"snooze_count": 2}),
+        complete_task_record=AsyncMock(
+            return_value={
+                "status": "completed",
+                "task_id": TASK_ID,
+                "title": "Сети",
+                "actual_duration_min": 50,
+                "already_terminal": False,
+            }
+        ),
+        update_task_record=AsyncMock(
+            return_value={
+                "status": "pending",
+                "task_id": TASK_ID,
+                "title": "Сети: ОСПФ",
+                "scheduled_at_iso": "2026-11-05T15:00:00+09:00",
+                "escalation_level": "soft_push",
+                "delegatable_to_ai": False,
+                "recurrence_rule": "weekdays",
+                "changed_fields": ["recurrence_rule", "scheduled_at_iso", "title"],
+                "schedule_changed": True,
+            }
+        ),
+        cancel_task_record=AsyncMock(
+            return_value={
+                "status": "cancelled",
+                "task_id": TASK_ID,
+                "title": "Сети",
+                "already_terminal": False,
+            }
+        ),
         search_episodic_memory=AsyncMock(return_value=[{"event_type": "task_snoozed"}]),
         update_persona_profile=AsyncMock(return_value=persona),
         append_episodic_log=AsyncMock(),
@@ -43,6 +73,21 @@ ARGS = {
         "reason": "Устал",
         "next_escalation_level": "fullscreen_lock",
         "fallback_action": "15 минут учёбы",
+    },
+    "complete_task": {
+        "task_id": TASK_ID,
+        "actual_duration_min": 50,
+        "completion_note": "Решил обе задачи",
+    },
+    "update_task": {
+        "task_id": TASK_ID,
+        "title": "Сети: ОСПФ",
+        "scheduled_at_iso": "2026-11-05T15:00:00+09:00",
+        "recurrence_rule": "weekdays",
+    },
+    "cancel_task": {
+        "task_id": TASK_ID,
+        "reason": "Зал закрыт на санитарный день",
     },
     "delegate_homework_worker": {
         "task_id": TASK_ID,
@@ -120,7 +165,17 @@ async def test_each_declared_tool_returns_result_and_side_effects(
         ctx.repo.update_persona_profile.assert_awaited_once()
         ctx.repo.append_episodic_log.assert_awaited_once()
         assert result.payload["status"] == "updated"
-    if name not in {"sync_android_alarm_state", "create_task"}:
+    elif name == "complete_task":
+        ctx.repo.complete_task_record.assert_awaited_once()
+        assert result.payload["actual_duration_min"] == 50
+    elif name == "update_task":
+        ctx.repo.update_task_record.assert_awaited_once()
+        assert result.alarm_directive is not None
+        assert result.alarm_directive.task_id == TASK_ID
+    elif name == "cancel_task":
+        ctx.repo.cancel_task_record.assert_awaited_once()
+        assert result.payload["status"] == "cancelled"
+    if name not in {"sync_android_alarm_state", "create_task", "update_task"}:
         assert result.alarm_directive is None
     if name != "spawn_study_subagent":
         assert result.subagent_session is None

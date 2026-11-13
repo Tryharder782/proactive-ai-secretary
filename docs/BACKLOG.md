@@ -98,7 +98,7 @@
 | P-18 | Detailed token usage and USD cost history | todo | B-16, P-07 |
 | **Phase 7 — Personalized Profile & Secretary Planning** ||||
 | P-31 | demo owner's real `UserPersonaState`, editable profile API/tool & supportive prompts | done | B-09, P-02 |
-| P-32 | Full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations | todo | P-31 |
+| P-32 | Full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations | done | P-31 |
 | P-33 | Smart AI secretary scheduler, conflict checks & history-based duration estimates | todo | P-32 |
 | P-34 | Recurring schedules, weekly anchors & proactive Nudge briefings | todo | P-33 |
 | **Phase 8 — UX/UI overhaul (after planning & profile)** ||||
@@ -1454,11 +1454,12 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Update Orchestrator, Homework (`study_language` English drafts with Russian 2-min summary), Study Subagent, TTS kick (warm encouraging friend instead of sarcastic nagging), and Archivist prompts cleanly while preserving token/test bounds
 - **Verification (2026-11-13):** `ruff check .` clean, **574 backend tests passed** (0 failed, 0 skipped, including real local PostgreSQL migrations `001`–`012`, persona API/tool/homework language tests, and updated tool/contract tests), and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` passed. Not yet deployed to GCP or installed on the phone (`d88a56d` remains live).
 
-### P-32 — Full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations · todo
+### P-32 — Full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations · done
 - **Depends on:** P-31
-- [ ] Add SQL migration columns for `completed_at`, `actual_duration_min`, `completion_note`, `recurrence_rule`
-- [ ] Add `complete_task`, `update_task`, `cancel_task` tools, shared dispatcher, AppFunctions, HTTP endpoints, and a minimal completion action in Android Today UI
-- [ ] Persist actual task duration and outcomes into `tasks_state_machine` + `episodic_logs` for future estimation
+- [x] Add SQL migration columns for `completed_at`, `actual_duration_min`, `completion_note`, `recurrence_rule`
+- [x] Add `complete_task`, `update_task`, `cancel_task` tools, shared dispatcher, AppFunctions, HTTP endpoints, and a minimal completion action in Android Today UI
+- [x] Persist actual task duration and outcomes into `tasks_state_machine` + `episodic_logs` for future estimation
+- **Verification (2026-11-13):** `ruff check .` clean, **581 backend tests passed** (0 failed, 0 skipped, including migration `013_task_lifecycle_and_recurrence.sql`, PostgreSQL tool dispatch + REST ownership/validation tests, and Archivist `actual_duration_min` ingestion), and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` passed (`BUILD SUCCESSFUL`). Not yet deployed to GCP/phone (`d88a56d` remains live).
 
 ### P-33 — Smart AI secretary scheduler, conflict checks & history-based duration estimates · todo
 - **Depends on:** P-32
@@ -1479,6 +1480,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 ## Session log
 
+| 2026-11-13 | Antigravity | P-32 full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations | Added idempotent migration `013_task_lifecycle_and_recurrence.sql` (`task_status` value `'cancelled'`, `completed_at`, `cancelled_at`, `actual_duration_min`, `completion_note`, `cancellation_reason`, `recurrence_rule`), shared non-timer title/UUID resolution and atomic completion/edit/cancellation persistence into `tasks_state_machine` + `episodic_logs`, `complete_task`/`update_task`/`cancel_task` Orchestrator declarations + dispatcher + `POST /api/v1/tasks/{id}/complete`, `PATCH /api/v1/tasks/{id}`, `POST /api/v1/tasks/{id}/cancel`, plus `BaseProactiveMcpAppFunctionService`, `BackendOrchestratorRestClient`, and minimal Today UI `Выполнено` / `Отменить` actions. Verified `ruff check .` clean, 581 PostgreSQL-backed pytest tests passed, and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded. |
 | 2026-11-13 | Antigravity | P-31 personalized `UserPersonaState`, profile API/tool & supportive prompts | Extended `UserPersonaState` backward-compatibly (adding `preferred_name`, `location`, `study_language`, `core_values`, `daily_routine` with sorted `typical_durations_min` for byte-deterministic PostgreSQL JSONB round-trips, `nudge_preferences`, and forgetfulness-while-busy patterns), seeded demo owner's profile in migration `012_owner_persona_profile.sql`, added `GET/PUT /api/v1/persona`, Orchestrator tool `update_persona_profile` across shared dispatch and `BaseProactiveMcpAppFunctionService`, passed `study_language`/`summary_language` atomically in `claim_homework` SQL, and updated Orchestrator/Tutor/Homework/Archivist/TTS prompts to a warm supportive Russian tone with English academic drafts + 2-min Russian summaries (`<USER_LEARNING_PROFILE>` tag ordering preserved for tutor prefix caching). Verified `ruff check .` clean, 574 PostgreSQL-backed pytest tests passed, and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded (`d88a56d` remains on GCP/phone until Phase 7 planning rollout). |
 
 | 2026-11-13 | Owner / Antigravity | Deployed `d88a56d`, verified phone batch & closed `P-12` | Deployed clean `d88a56d6d656138994791529d5a605d5b7039098` to GCP (`proactive_ai_api` healthy, `/healthz` 200, unauth `/internal/diagnostics/recent` 401, live GCP MET Norway Kofu probe `status='ok'`), installed cleanly stamped `app-debug.apk` (`8F41052F...`, preserved `firstInstallTime=2026-11-08 01:29:39` and granted permissions) onto `device-serial`. Owner confirmed all 4 checks passed; diagnostics confirmed `answer_question` factual replies (`is_error=False`), Kofu explicit weather + missing-city clarification via MET Norway (`weather_statuses=["ok"]`), `assist_screenshot_protected_blackout` (`1440x3200`) in Incognito, clean reopen reset, and `speech_start` -> `response_interrupted` without `tool_rejected` errors (aside from one initial `Live voice session failed: APIError 1011`). Marked `P-12` `done`; `P-13`/`P-14` remain `doing` until HTTP text/screenshot submit and `MainActivity`/fallback entry routes are checked, with `P-30` UI/UX overhaul ready next. |

@@ -42,6 +42,7 @@ async def test_fresh_migration_repeat_and_pool_vector_roundtrip(database: tuple[
         "010_typed_timers.sql",
         "011_timer_completion.sql",
         "012_owner_persona_profile.sql",
+        "013_task_lifecycle_and_recurrence.sql",
     ]
     assert await apply_migrations(conn) == []
     user_id = await conn.fetchval("INSERT INTO user_persona_state DEFAULT VALUES RETURNING user_id")
@@ -97,6 +98,7 @@ async def test_legacy_baseline_repairs_rows_and_fix_sql_is_idempotent(database: 
         "010_typed_timers.sql",
         "011_timer_completion.sql",
         "012_owner_persona_profile.sql",
+        "013_task_lifecycle_and_recurrence.sql",
     ]
     for _ in range(2):
         await conn.execute((MIGRATIONS_DIR / "002_database_hygiene.sql").read_text(encoding="utf-8"))
@@ -147,7 +149,7 @@ async def test_concurrent_migration_runners_apply_each_file_once(database: tuple
     other = await asyncpg.connect(os.environ["TEST_DATABASE_URL"], database=name)
     try:
         changes = await asyncio.wait_for(asyncio.gather(apply_migrations(conn), apply_migrations(other)), timeout=10)
-        assert sorted(len(result) for result in changes) == [0, 12]
-        assert await conn.fetchval("SELECT count(*) FROM schema_migrations") == 12
+        assert sorted(len(result) for result in changes) == [0, 13]
+        assert await conn.fetchval("SELECT count(*) FROM schema_migrations") == 13
     finally:
         await other.close()

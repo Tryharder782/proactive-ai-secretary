@@ -11,6 +11,7 @@ import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
 import ai.lifemanager.escalator.net.dto.StudyRecoveryResponse
 import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
 import ai.lifemanager.escalator.net.dto.SubagentTurnResponse
+import ai.lifemanager.escalator.net.dto.TaskLifecycleResponse
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
 import ai.lifemanager.escalator.net.dto.SystemStatusResponse
 import ai.lifemanager.escalator.net.dto.TriggerSource
@@ -160,6 +161,32 @@ class BackendOrchestratorRestClient(
         val trimmed = taskId.trim()
         if (trimmed.isEmpty()) return invalidResponse()
         return post("/api/v1/tasks/$trimmed/artifact/review", "{}")
+    }
+
+    suspend fun completeTask(
+        taskId: String,
+        actualDurationMin: Int? = null,
+        completionNote: String? = null
+    ): BackendResult<TaskLifecycleResponse> {
+        val trimmed = taskId.trim()
+        if (trimmed.isEmpty()) return invalidResponse()
+        val payload = buildJsonObject {
+            actualDurationMin?.let { put("actual_duration_min", it) }
+            completionNote?.trim()?.takeIf { it.isNotEmpty() }?.let { put("completion_note", it) }
+        }.toString()
+        return post("/api/v1/tasks/$trimmed/complete", payload)
+    }
+
+    suspend fun cancelTask(
+        taskId: String,
+        reason: String? = null
+    ): BackendResult<TaskLifecycleResponse> {
+        val trimmed = taskId.trim()
+        if (trimmed.isEmpty()) return invalidResponse()
+        val payload = buildJsonObject {
+            reason?.trim()?.takeIf { it.isNotEmpty() }?.let { put("reason", it) }
+        }.toString()
+        return post("/api/v1/tasks/$trimmed/cancel", payload)
     }
 
     private suspend inline fun <reified T> get(

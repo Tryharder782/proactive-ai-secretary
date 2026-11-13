@@ -10,8 +10,10 @@ from app.schemas.function_parameters import to_function_parameters
 from app.schemas.tools import (
     ORCHESTRATOR_TOOL_DECLARATIONS,
     AnswerQuestionArgs,
-    CreateTaskArgs,
+    CancelTaskArgs,
     CancelTimerArgs,
+    CompleteTaskArgs,
+    CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
     EscalationLevelEnum,
     RescheduleTaskArgs,
@@ -20,6 +22,7 @@ from app.schemas.tools import (
     SyncAndroidAlarmStateArgs,
     TaskCategoryEnum,
     UpdatePersonaProfileArgs,
+    UpdateTaskArgs,
 )
 
 TOOL_MODELS = (
@@ -28,6 +31,9 @@ TOOL_MODELS = (
     CancelTimerArgs,
     CreateTaskArgs,
     RescheduleTaskArgs,
+    CompleteTaskArgs,
+    UpdateTaskArgs,
+    CancelTaskArgs,
     DelegateHomeworkWorkerArgs,
     SpawnStudySubagentArgs,
     SyncAndroidAlarmStateArgs,

@@ -202,6 +202,66 @@ abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
         return response.userMessage()
     }
 
+    /**
+     * Marks a non-timer task completed and optionally records actual minutes spent for estimation.
+     * @param taskId Task UUID.
+     * @param actualDurationMin Optional actual minutes spent (1-480).
+     * @param completionNote Optional brief completion summary or note.
+     * @return Russian confirmation or failure message.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun complete_task(
+        taskId: String,
+        actualDurationMin: Int? = null,
+        completionNote: String? = null
+    ): String {
+        try { require(UUID.fromString(taskId).toString() == taskId) }
+        catch (_: IllegalArgumentException) { invalid("Некорректный идентификатор задачи.") }
+        if (actualDurationMin != null && actualDurationMin !in 1..480) {
+            invalid("Фактическая длительность должна быть от 1 до 480 минут.")
+        }
+        return when (val res = backendRestClient.completeTask(taskId, actualDurationMin, completionNote)) {
+            is ai.lifemanager.escalator.net.BackendResult.Success -> "Задача «${res.value.title}» отмечена выполненной."
+            is ai.lifemanager.escalator.net.BackendResult.Failure -> res.message
+        }
+    }
+
+    /**
+     * Updates a non-timer task's title, time, duration, category, escalation, or recurrence rule.
+     * @param taskId Task UUID.
+     * @param changeSummary Natural-language changes to apply to the task.
+     * @return Russian confirmation or failure message.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun update_task(taskId: String, changeSummary: String): String {
+        try { require(UUID.fromString(taskId).toString() == taskId) }
+        catch (_: IllegalArgumentException) { invalid("Некорректный идентификатор задачи.") }
+        nonblank(changeSummary, "Изменения задачи")
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Обнови параметры задачи (task_id=$taskId): $changeSummary",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Cancels an active non-timer task cleanly; use cancel_timer for countdowns.
+     * @param taskId Task UUID.
+     * @param reason Optional cancellation reason.
+     * @return Russian confirmation or failure message.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun cancel_task(taskId: String, reason: String? = null): String {
+        try { require(UUID.fromString(taskId).toString() == taskId) }
+        catch (_: IllegalArgumentException) { invalid("Некорректный идентификатор задачи.") }
+        return when (val res = backendRestClient.cancelTask(taskId, reason)) {
+            is ai.lifemanager.escalator.net.BackendResult.Success -> "Задача «${res.value.title}» отменена."
+            is ai.lifemanager.escalator.net.BackendResult.Failure -> res.message
+        }
+    }
+
     private fun nonblank(value: String, field: String) {
         if (value.isBlank()) invalid("$field: значение не должно быть пустым.")
     }

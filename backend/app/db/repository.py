@@ -15,11 +15,16 @@ from app.api.contracts import (
 )
 from app.schemas.persona import UserPersonaState, resolve_timezone
 from app.schemas.tools import (
+    CancelTaskArgs,
+    CompleteTaskArgs,
     CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
     RescheduleTaskArgs,
     UpdatePersonaProfileArgs,
+    UpdateTaskArgs,
 )
+from app.services.task_schedule import normalize_task_time
+
 
 # =============================================================================
 # 3. DATABASE REPOSITORY LAYER (3-Layer Memory Operations)
@@ -603,7 +608,8 @@ class MemoryRepository:
                     t.excuse_history,
                     t.fallback_action,
                     t.delegatable_to_ai,
-                    (t.ai_worker_artifact_url IS NOT NULL) AS homework_ready
+                    (t.ai_worker_artifact_url IS NOT NULL) AS homework_ready,
+                    t.recurrence_rule
                 FROM tasks_state_machine t
                 WHERE t.user_id = $1
                   AND t.status IN ('pending', 'in_progress', 'snoozed', 'delegated')
@@ -642,6 +648,7 @@ class MemoryRepository:
                     "fallback_action": row["fallback_action"],
                     "delegatable_to_ai": bool(row["delegatable_to_ai"]),
                     "homework_ready": bool(row["homework_ready"]),
+                    "recurrence_rule": row["recurrence_rule"],
                 }
             )
         return {
@@ -836,6 +843,274 @@ class MemoryRepository:
                     )
 
                 return dict(row)
+
+    async def _resolve_non_timer_task(
+        self,
+        conn: asyncpg.Connection,
+        user_id: UUID,
+        task_id: str | None,
+        title: str | None,
+    ) -> tuple[asyncpg.Record | None, dict[str, Any] | None]:
+        """Resolve one owner non-timer task row under FOR UPDATE by UUID or exact title."""
+        columns = """
+            id, id::text AS task_id_text, title, category::text AS category, status::text AS status,
+            duration_min, snooze_count, scheduled_at, deadline, escalation_level::text AS escalation_level,
+            delegatable_to_ai, fallback_action, recurrence_rule, timer_seconds,
+            completed_at, cancelled_at, actual_duration_min
+        """
+        if task_id is not None:
+            identifier = UUID(task_id)
+            row = await conn.fetchrow(
+                f"SELECT {columns} FROM tasks_state_machine WHERE id=$1 AND user_id=$2 FOR UPDATE",
+                identifier,
+                user_id,
+            )
+            if not row:
+                return None, {"error": "task_not_found", "message": "Задача не найдена."}
+            if row["timer_seconds"] is not None:
+                return None, {"error": "use_cancel_timer", "message": "Для таймера используйте cancel_timer."}
+            if title is not None and " ".join(row["title"].split()).casefold() != title.casefold():
+                return None, {
+                    "error": "task_selector_mismatch",
+                    "candidates": [{"task_id": row["task_id_text"], "title": row["title"]}],
+                }
+            return row, None
+
+        assert title is not None
+        matches = await conn.fetch(
+            rf"""
+            SELECT {columns} FROM tasks_state_machine
+            WHERE user_id=$1 AND timer_seconds IS NULL
+              AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+              AND lower(regexp_replace(btrim(title), '\s+', ' ', 'g')) = lower($2)
+            ORDER BY scheduled_at ASC, id ASC LIMIT 2 FOR UPDATE
+            """,
+            user_id,
+            title,
+        )
+        if len(matches) != 1:
+            candidates = (
+                matches
+                if matches
+                else await conn.fetch(
+                    """
+                    SELECT id::text AS task_id, title FROM tasks_state_machine
+                    WHERE user_id=$1 AND timer_seconds IS NULL
+                      AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+                    ORDER BY scheduled_at ASC, id ASC LIMIT 10
+                    """,
+                    user_id,
+                )
+            )
+            return None, {
+                "error": "ambiguous_task" if matches else "task_not_found",
+                "candidates": [
+                    {"task_id": c["task_id_text"] if "task_id_text" in c else c["task_id"], "title": c["title"]}
+                    for c in candidates
+                ],
+            }
+        return matches[0], None
+
+    async def complete_task_record(self, user_id: UUID, args: CompleteTaskArgs) -> dict[str, Any]:
+        """Marks an owned non-timer task completed and records actual duration & episodic outcome."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row, err = await self._resolve_non_timer_task(conn, user_id, args.task_id, args.title)
+            if err:
+                return err
+            assert row is not None
+            if row["status"] == "completed":
+                return {
+                    "status": "completed",
+                    "task_id": row["task_id_text"],
+                    "title": row["title"],
+                    "completed_at_iso": row["completed_at"].isoformat() if row["completed_at"] else None,
+                    "actual_duration_min": row["actual_duration_min"],
+                    "recurrence_rule": row["recurrence_rule"],
+                    "already_terminal": True,
+                }
+            if row["status"] in {"cancelled", "failed_abandoned"}:
+                return {"error": "task_already_closed", "message": f"Задача уже закрыта ({row['status']})."}
+            actual_min = args.actual_duration_min
+            updated = await conn.fetchrow(
+                """
+                UPDATE tasks_state_machine
+                SET status = 'completed'::task_status,
+                    completed_at = NOW(),
+                    actual_duration_min = COALESCE($3, actual_duration_min),
+                    completion_note = COALESCE($4, completion_note),
+                    updated_at = NOW()
+                WHERE id = $1 AND user_id = $2
+                RETURNING completed_at, actual_duration_min, recurrence_rule
+                """,
+                row["id"],
+                user_id,
+                actual_min,
+                args.completion_note,
+            )
+            await conn.execute(
+                """
+                INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
+                VALUES ($1, $2, 'task_completed', $3, $4::jsonb)
+                """,
+                user_id,
+                row["id"],
+                args.completion_note or f"Выполнено: {row['title']}",
+                json.dumps(
+                    {
+                        "tool": "complete_task",
+                        "title": row["title"],
+                        "category": row["category"],
+                        "estimated_duration_min": row["duration_min"],
+                        "actual_duration_min": updated["actual_duration_min"],
+                        "snooze_count": row["snooze_count"],
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+            return {
+                "status": "completed",
+                "task_id": row["task_id_text"],
+                "title": row["title"],
+                "completed_at_iso": updated["completed_at"].isoformat(),
+                "actual_duration_min": updated["actual_duration_min"],
+                "recurrence_rule": updated["recurrence_rule"],
+                "already_terminal": False,
+            }
+
+    async def update_task_record(
+        self, user_id: UUID, args: UpdateTaskArgs, owner_timezone: ZoneInfo
+    ) -> dict[str, Any]:
+        """Updates mutable attributes of an active non-timer task without excuse penalties."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row, err = await self._resolve_non_timer_task(conn, user_id, args.task_id, args.match_title)
+            if err:
+                return err
+            assert row is not None
+            if row["status"] in {"completed", "cancelled", "failed_abandoned"}:
+                return {"error": "task_already_closed", "message": "Нельзя редактировать уже завершённую или отменённую задачу."}
+
+            new_scheduled_iso = (
+                normalize_task_time(args.scheduled_at_iso, owner_timezone)
+                if args.scheduled_at_iso is not None
+                else None
+            )
+            new_deadline_iso = (
+                normalize_task_time(args.deadline_iso, owner_timezone)
+                if args.deadline_iso is not None
+                else None
+            )
+            new_scheduled_dt = datetime.fromisoformat(new_scheduled_iso) if new_scheduled_iso else None
+            new_deadline_dt = datetime.fromisoformat(new_deadline_iso) if new_deadline_iso else None
+            new_title = args.title if args.title is not None else row["title"]
+            new_category = args.category.value if args.category is not None else row["category"]
+            new_duration = args.duration_min if args.duration_min is not None else row["duration_min"]
+            new_esc = args.escalation_level.value if args.escalation_level is not None else row["escalation_level"]
+            new_fallback = args.fallback_action if args.fallback_action is not None else row["fallback_action"]
+            new_recurrence = args.recurrence_rule if args.recurrence_rule is not None else row["recurrence_rule"]
+
+            updated = await conn.fetchrow(
+                """
+                UPDATE tasks_state_machine
+                SET title = $3,
+                    category = $4::task_category,
+                    scheduled_at = COALESCE($5, scheduled_at),
+                    deadline = COALESCE($6, deadline),
+                    duration_min = $7,
+                    escalation_level = $8::escalation_level,
+                    fallback_action = $9,
+                    recurrence_rule = $10,
+                    updated_at = NOW()
+                WHERE id = $1 AND user_id = $2
+                RETURNING title, category::text AS category, status::text AS status, scheduled_at,
+                    escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
+                """,
+                row["id"],
+                user_id,
+                new_title,
+                new_category,
+                new_scheduled_dt,
+                new_deadline_dt,
+                new_duration,
+                new_esc,
+                new_fallback,
+                new_recurrence,
+            )
+            changed = args.model_dump(exclude_none=True, exclude={"task_id", "match_title"})
+            await conn.execute(
+                """
+                INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
+                VALUES ($1, $2, 'task_updated', $3, $4::jsonb)
+                """,
+                user_id,
+                row["id"],
+                f"Обновлена задача: {updated['title']}",
+                json.dumps({"tool": "update_task", "changed": changed}, ensure_ascii=False),
+            )
+            return {
+                "status": updated["status"],
+                "task_id": row["task_id_text"],
+                "title": updated["title"],
+                "scheduled_at_iso": updated["scheduled_at"].astimezone(owner_timezone).isoformat(),
+                "escalation_level": updated["escalation_level"],
+                "delegatable_to_ai": bool(updated["delegatable_to_ai"]),
+                "recurrence_rule": updated["recurrence_rule"],
+                "changed_fields": sorted(changed.keys()),
+                "schedule_changed": new_scheduled_dt is not None or args.escalation_level is not None,
+            }
+
+    async def cancel_task_record(self, user_id: UUID, args: CancelTaskArgs) -> dict[str, Any]:
+        """Cancels an owned non-timer task cleanly and logs cancellation reason."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row, err = await self._resolve_non_timer_task(conn, user_id, args.task_id, args.title)
+            if err:
+                return err
+            assert row is not None
+            if row["status"] == "cancelled":
+                return {
+                    "status": "cancelled",
+                    "task_id": row["task_id_text"],
+                    "title": row["title"],
+                    "cancelled_at_iso": row["cancelled_at"].isoformat() if row["cancelled_at"] else None,
+                    "recurrence_rule": row["recurrence_rule"],
+                    "already_terminal": True,
+                }
+            if row["status"] in {"completed", "failed_abandoned"}:
+                return {"error": "task_already_closed", "message": f"Задача уже закрыта ({row['status']})."}
+            updated = await conn.fetchrow(
+                """
+                UPDATE tasks_state_machine
+                SET status = 'cancelled'::task_status,
+                    cancelled_at = NOW(),
+                    cancellation_reason = COALESCE($3, cancellation_reason),
+                    updated_at = NOW()
+                WHERE id = $1 AND user_id = $2
+                RETURNING cancelled_at, recurrence_rule
+                """,
+                row["id"],
+                user_id,
+                args.reason,
+            )
+            await conn.execute(
+                """
+                INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
+                VALUES ($1, $2, 'task_cancelled', $3, $4::jsonb)
+                """,
+                user_id,
+                row["id"],
+                args.reason or f"Отменено: {row['title']}",
+                json.dumps(
+                    {"tool": "cancel_task", "title": row["title"], "category": row["category"], "reason": args.reason},
+                    ensure_ascii=False,
+                ),
+            )
+            return {
+                "status": "cancelled",
+                "task_id": row["task_id_text"],
+                "title": row["title"],
+                "cancelled_at_iso": updated["cancelled_at"].isoformat(),
+                "recurrence_rule": updated["recurrence_rule"],
+                "already_terminal": False,
+            }
 
     async def upsert_study_material(
         self,

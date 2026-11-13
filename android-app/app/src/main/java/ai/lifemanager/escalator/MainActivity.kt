@@ -175,6 +175,8 @@ class MainActivity : ComponentActivity() {
                     onOpenHomeworkDraft = ::openHomeworkDraft,
                     onMarkHomeworkReviewed = ::markHomeworkReviewed,
                     onCloseHomeworkDraft = ::closeHomeworkDraft,
+                    onCompleteTask = ::completeTodayTask,
+                    onCancelTask = ::cancelTodayTask,
                     onBack = {
                         message.value = null
                         closeHomeworkDraft()
@@ -608,10 +610,7 @@ class MainActivity : ComponentActivity() {
             try {
                 when (val res = restClient().markHomeworkReviewed(taskId)) {
                     is BackendResult.Success -> {
-                        todayTasks.value = todayTasks.value?.let { current ->
-                            current.copy(tasks = current.tasks.filterNot { it.id == taskId })
-                        }
-                        closeHomeworkDraft()
+                        removeTodayTask(taskId)
                         message.value = "Черновик проверен, задача завершена."
                     }
                     is BackendResult.Failure -> message.value = res.message
@@ -626,6 +625,53 @@ class MainActivity : ComponentActivity() {
         activeDraftTaskId.value = null
         activeDraftTaskTitle.value = null
         activeDraftMarkdown.value = null
+    }
+
+    private fun completeTodayTask(task: TodayTaskItem) {
+        if (busy.value) return
+        busy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().completeTask(task.id)) {
+                    is BackendResult.Success -> {
+                        removeTodayTask(task.id)
+                        message.value = "Выполнено: ${task.title}"
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun cancelTodayTask(task: TodayTaskItem) {
+        if (busy.value) return
+        busy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().cancelTask(task.id)) {
+                    is BackendResult.Success -> {
+                        removeTodayTask(task.id)
+                        message.value = "Отменено: ${task.title}"
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun removeTodayTask(taskId: String) {
+        todayTasks.value = todayTasks.value?.let { current ->
+            current.copy(tasks = current.tasks.filterNot { it.id == taskId })
+        }
+        if (activeDraftTaskId.value == taskId) {
+            closeHomeworkDraft()
+        }
     }
 
     private fun saveMaterial() {

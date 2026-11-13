@@ -1,0 +1,211 @@
+"""PostgreSQL, tool dispatcher, and HTTP API tests for P-32 full task lifecycle."""
+
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import asyncpg
+import httpx
+import pytest
+from starlette.routing import Mount
+
+from app.api.auth import get_user_id
+from app.db.repository import MemoryRepository
+from app.main import create_app
+from app.runtime import AppState, get_db, get_runtime
+from app.schemas.tools import CreateTaskArgs, EscalationLevelEnum, TaskCategoryEnum
+from app.services.tools import ToolContext, dispatch
+from tests.test_interactions import state  # noqa: F401
+
+DatabaseRepo = tuple[MemoryRepository, asyncpg.Connection]
+
+
+async def _seed_task(
+    repo: MemoryRepository,
+    user_id,
+    title: str = "Project: интеграция платежей",
+    *,
+    category: TaskCategoryEnum = TaskCategoryEnum.PROJECT,
+    kind: str = "task",
+    timer_seconds: int | None = None,
+    duration_min: int = 45,
+) -> str:
+    scheduled = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+    args = CreateTaskArgs(
+        title=title,
+        kind=kind,
+        timer_seconds=timer_seconds,
+        category=TaskCategoryEnum.LIFE if kind == "timer" else category,
+        scheduled_at_iso=scheduled if kind == "task" else None,
+        duration_min=duration_min,
+        escalation_level=EscalationLevelEnum.SOFT_PUSH,
+    )
+    if kind == "timer":
+        args = args.model_copy(update={"scheduled_at_iso": scheduled, "duration_min": 5})
+    return await repo.create_task_record(user_id, args)
+
+
+@pytest.mark.integration
+async def test_complete_task_records_actual_duration_and_is_idempotent(
+    database_repo: DatabaseRepo,
+    state: AppState,  # noqa: F811
+) -> None:
+    repo, conn = database_repo
+    owner = uuid4()
+    persona, _ = await repo.get_persona_and_active_slice(owner)
+    task_id = await _seed_task(repo, owner, "Зал: день ног", category=TaskCategoryEnum.LIFE, duration_min=75)
+    ctx = ToolContext(owner, persona, repo, state)
+
+    outcome = await dispatch(
+        "complete_task",
+        {"title": "  зал:   день ног ", "actual_duration_min": 82, "completion_note": "Отличная тренировка"},
+        ctx,
+    )
+    assert not outcome.is_error
+    assert outcome.payload["task_id"] == task_id
+    assert outcome.payload["status"] == "completed"
+    assert outcome.payload["actual_duration_min"] == 82
+    assert outcome.payload["already_terminal"] is False
+
+    today = await repo.list_today_tasks(owner)
+    assert today["tasks"] == []
+
+    row = await conn.fetchrow(
+        "SELECT status::text, completed_at, actual_duration_min, completion_note FROM tasks_state_machine WHERE id=$1",
+        task_id,
+    )
+    assert row["status"] == "completed"
+    assert row["completed_at"] is not None
+    assert row["actual_duration_min"] == 82
+    assert row["completion_note"] == "Отличная тренировка"
+
+    log = await conn.fetchrow(
+        "SELECT event_type, system_action_taken FROM episodic_logs WHERE user_id=$1 AND task_id=$2",
+        owner,
+        task_id,
+    )
+    assert log["event_type"] == "task_completed"
+    assert '"actual_duration_min": 82' in log["system_action_taken"]
+    assert '"estimated_duration_min": 75' in log["system_action_taken"]
+
+    repeat = await dispatch("complete_task", {"task_id": task_id}, ctx)
+    assert not repeat.is_error
+    assert repeat.payload["already_terminal"] is True
+
+
+@pytest.mark.integration
+async def test_update_task_edits_fields_without_snooze_penalty_and_rejects_timers(
+    database_repo: DatabaseRepo,
+    state: AppState,  # noqa: F811
+) -> None:
+    repo, conn = database_repo
+    owner = uuid4()
+    persona, _ = await repo.get_persona_and_active_slice(owner)
+    task_id = await _seed_task(repo, owner, "Labor Economics Essay", category=TaskCategoryEnum.STUDY_ROUTINE)
+    timer_id = await _seed_task(repo, owner, "Чай", kind="timer", timer_seconds=180, duration_min=3)
+    ctx = ToolContext(owner, persona, repo, state)
+
+    new_time = (datetime.now(timezone.utc) + timedelta(hours=5)).astimezone(persona.timezone_info).isoformat()
+    outcome = await dispatch(
+        "update_task",
+        {
+            "match_title": "Labor Economics Essay",
+            "title": "Labor Economics: Draft Review",
+            "duration_min": 30,
+            "scheduled_at_iso": new_time,
+            "recurrence_rule": "weekdays",
+        },
+        ctx,
+    )
+    assert not outcome.is_error
+    assert outcome.payload["title"] == "Labor Economics: Draft Review"
+    assert outcome.payload["recurrence_rule"] == "weekdays"
+    assert outcome.alarm_directive is not None
+    assert outcome.alarm_directive.task_id == task_id
+
+    row = await conn.fetchrow(
+        "SELECT title, snooze_count, duration_min, recurrence_rule FROM tasks_state_machine WHERE id=$1",
+        task_id,
+    )
+    assert row["title"] == "Labor Economics: Draft Review"
+    assert row["snooze_count"] == 0
+    assert row["duration_min"] == 30
+    assert row["recurrence_rule"] == "weekdays"
+
+    today = await repo.list_today_tasks(owner)
+    updated_item = next(item for item in today["tasks"] if item["id"] == task_id)
+    assert updated_item["recurrence_rule"] == "weekdays"
+
+    timer_err = await dispatch("complete_task", {"task_id": timer_id}, ctx)
+    assert timer_err.is_error
+    assert timer_err.payload["error"] == "use_cancel_timer"
+
+
+@pytest.mark.integration
+async def test_cancel_task_marks_cancelled_and_handles_ambiguity(
+    database_repo: DatabaseRepo,
+    state: AppState,  # noqa: F811
+) -> None:
+    repo, conn = database_repo
+    owner = uuid4()
+    persona, _ = await repo.get_persona_and_active_slice(owner)
+    await _seed_task(repo, owner, "Созвон с клиентом")
+    await _seed_task(repo, owner, "Созвон с клиентом")
+    ctx = ToolContext(owner, persona, repo, state)
+
+    ambiguous = await dispatch("cancel_task", {"title": "Созвон с клиентом"}, ctx)
+    assert ambiguous.is_error
+    assert ambiguous.payload["error"] == "ambiguous_task"
+    assert len(ambiguous.payload["candidates"]) == 2
+
+    target_id = ambiguous.payload["candidates"][0]["task_id"]
+    cancelled = await dispatch("cancel_task", {"task_id": target_id, "reason": "Перенесли созвон"}, ctx)
+    assert not cancelled.is_error
+    assert cancelled.payload["status"] == "cancelled"
+    row = await conn.fetchrow(
+        "SELECT status::text, cancellation_reason FROM tasks_state_machine WHERE id=$1",
+        target_id,
+    )
+    assert row["status"] == "cancelled"
+    assert row["cancellation_reason"] == "Перенесли созвон"
+
+
+@pytest.mark.integration
+async def test_task_lifecycle_http_endpoints_enforce_ownership_and_validation(
+    database_repo: DatabaseRepo,
+    state: AppState,  # noqa: F811
+) -> None:
+    repo, _ = database_repo
+    owner = uuid4()
+    other_owner = uuid4()
+    await repo.get_persona_and_active_slice(owner)
+    await repo.get_persona_and_active_slice(other_owner)
+    task_id = await _seed_task(repo, owner, "Починить webhook")
+    other_task_id = await _seed_task(repo, other_owner, "Чужая задача")
+
+    app = create_app()
+    app.router.routes = [r for r in app.router.routes if not isinstance(r, Mount)]
+    app.dependency_overrides[get_runtime] = lambda: state
+    app.dependency_overrides[get_db] = lambda: repo.pool
+    app.dependency_overrides[get_user_id] = lambda: owner
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        foreign = await client.post(f"/api/v1/tasks/{other_task_id}/complete")
+        assert foreign.status_code == 404
+
+        patched = await client.patch(
+            f"/api/v1/tasks/{task_id}",
+            json={"duration_min": 60, "recurrence_rule": "daily"},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["recurrence_rule"] == "daily"
+
+        completed = await client.post(
+            f"/api/v1/tasks/{task_id}/complete",
+            json={"actual_duration_min": 55, "completion_note": "Готово"},
+        )
+        assert completed.status_code == 200
+        assert completed.json()["status"] == "completed"
+        assert completed.json()["actual_duration_min"] == 55
+
+        cancel_closed = await client.post(f"/api/v1/tasks/{task_id}/cancel", json={"reason": "Поздно"})
+        assert cancel_closed.status_code == 409

@@ -223,6 +223,84 @@ class UpdatePersonaProfileArgs(BaseModel):
         return self
 
 
+def _validate_optional_task_selector(task_id: Optional[str], title: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    clean_id = task_id.strip() if isinstance(task_id, str) and task_id.strip() else None
+    clean_title = " ".join(title.split()) if isinstance(title, str) and title.strip() else None
+    if clean_id is None and clean_title is None:
+        raise ValueError("Provide either task_id or task title")
+    return clean_id, clean_title
+
+
+class CompleteTaskArgs(BaseModel):
+    task_id: Optional[str] = Field(default=None, description="Task UUID, or omit for exact title lookup.")
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255, description="Exact title when task_id omitted.")
+    actual_duration_min: Optional[StrictInt] = Field(default=None, ge=1, le=480, description="Actual minutes spent.")
+    completion_note: Optional[str] = Field(default=None, max_length=500, description="Brief outcome or note.")
+
+    @model_validator(mode="after")
+    def validate_selector(self) -> Self:
+        clean_id, clean_title = _validate_optional_task_selector(self.task_id, self.title)
+        note = self.completion_note.strip() if isinstance(self.completion_note, str) and self.completion_note.strip() else None
+        self.task_id = clean_id
+        self.title = clean_title
+        self.completion_note = note
+        return self
+
+
+class UpdateTaskArgs(BaseModel):
+    task_id: Optional[str] = Field(default=None, description="Task UUID, or omit for match_title lookup.")
+    match_title: Optional[str] = Field(default=None, min_length=1, max_length=255, description="Current title if task_id omitted.")
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255, description="New title.")
+    category: Optional[TaskCategoryEnum] = Field(default=None)
+    scheduled_at_iso: Optional[str] = Field(default=None, description="New ISO datetime.")
+    deadline_iso: Optional[str] = Field(default=None, description="New ISO deadline.")
+    duration_min: Optional[StrictInt] = Field(default=None, ge=1, le=240)
+    escalation_level: Optional[EscalationLevelEnum] = Field(default=None)
+    fallback_action: Optional[str] = Field(default=None, max_length=300)
+    recurrence_rule: Optional[str] = Field(default=None, max_length=64, description="Recurrence: daily, weekdays, mon,wed,fri.")
+
+    @model_validator(mode="after")
+    def validate_patch(self) -> Self:
+        clean_id, clean_match = _validate_optional_task_selector(self.task_id, self.match_title)
+        self.task_id = clean_id
+        self.match_title = clean_match
+        if isinstance(self.title, str):
+            self.title = " ".join(self.title.split())
+            if not self.title:
+                raise ValueError("title must not be blank")
+        if isinstance(self.recurrence_rule, str):
+            self.recurrence_rule = self.recurrence_rule.strip().lower() or None
+        if not any(
+            getattr(self, field) is not None
+            for field in (
+                "title",
+                "category",
+                "scheduled_at_iso",
+                "deadline_iso",
+                "duration_min",
+                "escalation_level",
+                "fallback_action",
+                "recurrence_rule",
+            )
+        ):
+            raise ValueError("At least one field to update is required")
+        return self
+
+
+class CancelTaskArgs(BaseModel):
+    task_id: Optional[str] = Field(default=None, description="Task UUID, or omit for exact title lookup.")
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255, description="Exact title when task_id omitted.")
+    reason: Optional[str] = Field(default=None, max_length=300, description="Reason for cancelling.")
+
+    @model_validator(mode="after")
+    def validate_selector(self) -> Self:
+        clean_id, clean_title = _validate_optional_task_selector(self.task_id, self.title)
+        self.task_id = clean_id
+        self.title = clean_title
+        self.reason = self.reason.strip() if isinstance(self.reason, str) and self.reason.strip() else None
+        return self
+
+
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {"type": "function", "name": "answer_question",
      "description": "Answer any ordinary factual/general question through Flash, including fresh weather. No actions, exams or homework; preserve explicit location.",
@@ -261,6 +339,24 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     },
     {
         "type": "function",
+        "name": "complete_task",
+        "description": "Marks a non-timer task completed and logs actual_duration_min for future estimates.",
+        "parameters": to_function_parameters(CompleteTaskArgs),
+    },
+    {
+        "type": "function",
+        "name": "update_task",
+        "description": "Edits a non-timer task's title, time, duration, category, escalation, fallback or recurrence_rule without excuse penalties.",
+        "parameters": to_function_parameters(UpdateTaskArgs),
+    },
+    {
+        "type": "function",
+        "name": "cancel_task",
+        "description": "Cancels an active non-timer task cleanly (not for timers; use cancel_timer for countdowns).",
+        "parameters": to_function_parameters(CancelTaskArgs),
+    },
+    {
+        "type": "function",
         "name": "delegate_homework_worker",
         "description": (
             "Spawns an asynchronous background worker (gemini-3.8-flash) to complete or draft routine homework "
@@ -282,7 +378,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "name": "sync_android_alarm_state",
         "description": (
             "Pushes exact alarm payload to the Android 17 client (AlarmManager + FullScreenIntent) with a pre-baked "
-            "sarcastic/direct TTS kick script (gemini-3.8-flash-tts) and live microphone takeover flag."
+            "supportive/clear TTS kick script (gemini-3.8-flash-tts) and live microphone takeover flag."
         ),
         "parameters": to_function_parameters(SyncAndroidAlarmStateArgs)
     },

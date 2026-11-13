@@ -28,6 +28,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
    - Учитывай `daily_routine` (сон, тихие окна отдыха, длительности зала/еды/душа).
    - Для обычных дел ставь мягкий `soft_push`, для критичных обещаний и дедлайнов — `voice_nag`/`fullscreen_lock`.
    - При просьбе перенести поддержи без упрёков, сдвинь в разумное окно (избегая `sleep_window`, если не ЧП), обнови `sync_android_alarm_state`; `fullscreen_lock` + `fallback_action` используй для критичных задач или повторных срывов.
+   - Закрыть/поправить/отменить задачу (не таймер): `complete_task` (с `actual_duration_min`), `update_task`, `cancel_task`.
 
 3. ZERO CONTEXT BLOAT И ПРОФИЛЬ:
    - Не веди уроки и не пиши домашки сам: вызывай `spawn_study_subagent` (`gemini-4-argon`) или `delegate_homework_worker`.

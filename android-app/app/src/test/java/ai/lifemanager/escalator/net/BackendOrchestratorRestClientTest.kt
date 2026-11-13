@@ -447,6 +447,31 @@ class BackendOrchestratorRestClientTest {
         val postReq = server.takeRequest()
         assertEquals("POST", postReq.method)
         assertEquals("/prefix/api/v1/tasks/task-hw-1/artifact/review", postReq.path)
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"task_id":"task-1","title":"Зал","status":"completed","actual_duration_min":75,"already_terminal":false}"""
+            )
+        )
+        val completed = client.completeTask("task-1", actualDurationMin = 75, completionNote = "Отлично потренил") as BackendResult.Success
+        assertEquals("completed", completed.value.status)
+        assertEquals(75, completed.value.actualDurationMin)
+        val completeReq = server.takeRequest()
+        assertEquals("POST", completeReq.method)
+        assertEquals("/prefix/api/v1/tasks/task-1/complete", completeReq.path)
+        val completePayload = BackendJson.format.parseToJsonElement(completeReq.body.readUtf8()).jsonObject
+        assertEquals(75, completePayload["actual_duration_min"]?.jsonPrimitive?.content?.toInt())
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"task_id":"task-2","title":"Встреча","status":"cancelled","already_terminal":false}"""
+            )
+        )
+        val cancelled = client.cancelTask("task-2", reason = "Перенесли на пятницу") as BackendResult.Success
+        assertEquals("cancelled", cancelled.value.status)
+        val cancelReq = server.takeRequest()
+        assertEquals("POST", cancelReq.method)
+        assertEquals("/prefix/api/v1/tasks/task-2/cancel", cancelReq.path)
     }
 
     @Test

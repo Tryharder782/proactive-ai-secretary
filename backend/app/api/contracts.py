@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
@@ -188,7 +188,7 @@ class TodayTaskItem(BaseModel):
     id: str
     title: str
     category: Literal["study_routine", "study_exam", "project", "life"]
-    status: Literal["pending", "in_progress", "snoozed", "delegated", "completed", "failed_abandoned"]
+    status: Literal["pending", "in_progress", "snoozed", "delegated", "completed", "cancelled", "failed_abandoned"]
     scheduled_at_local_iso: str
     deadline_local_iso: Optional[str] = None
     duration_min: int
@@ -198,6 +198,7 @@ class TodayTaskItem(BaseModel):
     fallback_action: Optional[str] = None
     delegatable_to_ai: bool = False
     homework_ready: bool = False
+    recurrence_rule: Optional[str] = None
 
 
 class TodayTasksResponse(BaseModel):
@@ -244,6 +245,61 @@ class PersonaProfileResponse(BaseModel):
 class PersonaUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     persona: UserPersonaState
+
+
+class CompleteTaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    actual_duration_min: Optional[int] = Field(default=None, ge=1, le=480)
+    completion_note: Optional[str] = Field(default=None, max_length=500)
+
+
+class UpdateTaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    category: Optional[Literal["study_routine", "study_exam", "project", "life"]] = None
+    scheduled_at_iso: Optional[str] = None
+    deadline_iso: Optional[str] = None
+    duration_min: Optional[int] = Field(default=None, ge=1, le=240)
+    escalation_level: Optional[EscalationLevelEnum] = None
+    fallback_action: Optional[str] = Field(default=None, max_length=300)
+    recurrence_rule: Optional[str] = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def validate_nonempty(self) -> Self:
+        if not any(
+            getattr(self, field) is not None
+            for field in (
+                "title",
+                "category",
+                "scheduled_at_iso",
+                "deadline_iso",
+                "duration_min",
+                "escalation_level",
+                "fallback_action",
+                "recurrence_rule",
+            )
+        ):
+            raise ValueError("At least one field to update is required")
+        return self
+
+
+class CancelTaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Optional[str] = Field(default=None, max_length=300)
+
+
+class TaskLifecycleResponse(BaseModel):
+    task_id: str
+    title: str
+    status: Literal["pending", "in_progress", "snoozed", "delegated", "completed", "cancelled", "failed_abandoned"]
+    completed_at_iso: Optional[str] = None
+    cancelled_at_iso: Optional[str] = None
+    actual_duration_min: Optional[int] = None
+    scheduled_at_iso: Optional[str] = None
+    escalation_level: Optional[EscalationLevelEnum] = None
+    delegatable_to_ai: Optional[bool] = None
+    recurrence_rule: Optional[str] = None
+    already_terminal: bool = False
 
 
 

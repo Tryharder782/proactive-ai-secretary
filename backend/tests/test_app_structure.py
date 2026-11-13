@@ -141,6 +141,19 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "NudgePreferences",
     ):
         actual["components"]["schemas"].pop(schema_name)
+    complete_route = actual["paths"].pop("/api/v1/tasks/{task_id}/complete")["post"]
+    assert complete_route["security"] == [{"HTTPBearer": []}]
+    patch_route = actual["paths"].pop("/api/v1/tasks/{task_id}")["patch"]
+    assert patch_route["security"] == [{"HTTPBearer": []}]
+    cancel_route = actual["paths"].pop("/api/v1/tasks/{task_id}/cancel")["post"]
+    assert cancel_route["security"] == [{"HTTPBearer": []}]
+    for schema_name in (
+        "CompleteTaskRequest",
+        "UpdateTaskRequest",
+        "CancelTaskRequest",
+        "TaskLifecycleResponse",
+    ):
+        actual["components"]["schemas"].pop(schema_name)
     assert actual == baseline
 
 

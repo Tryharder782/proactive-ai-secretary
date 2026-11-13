@@ -38,6 +38,8 @@ fun TodayTasksScreen(
     onOpenHomeworkDraft: (TodayTaskItem) -> Unit = {},
     onMarkHomeworkReviewed: () -> Unit = {},
     onCloseHomeworkDraft: () -> Unit = {},
+    onCompleteTask: (TodayTaskItem) -> Unit = {},
+    onCancelTask: (TodayTaskItem) -> Unit = {},
     onBack: () -> Unit
 ) {
     val snackbar = remember { SnackbarHostState() }
@@ -166,6 +168,34 @@ fun TodayTasksScreen(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                        }
+                                    }
+                                }
+                                task.recurrenceRule?.takeIf { it.isNotBlank() }?.let { rule ->
+                                    Text(
+                                        "Повтор: $rule",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (task.status !in setOf("completed", "cancelled", "failed_abandoned")) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onCompleteTask(task) },
+                                            enabled = !busy,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Выполнено")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onCancelTask(task) },
+                                            enabled = !busy,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Отменить")
                                         }
                                     }
                                 }

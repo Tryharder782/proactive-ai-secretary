@@ -45,6 +45,7 @@ async def test_today_tasks_endpoint_requires_bearer_and_returns_typed_response(
                 "fallback_action": "15 минут блиц-вопросов по BGP",
                 "delegatable_to_ai": False,
                 "homework_ready": False,
+                "recurrence_rule": None,
             }
         ],
     }

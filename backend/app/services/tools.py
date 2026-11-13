@@ -18,14 +18,18 @@ from app.runtime import AppState
 from app.schemas.persona import UserPersonaState
 from app.schemas.tools import (
     AnswerQuestionArgs,
-    CreateTaskArgs,
+    CancelTaskArgs,
     CancelTimerArgs,
+    CompleteTaskArgs,
+    CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
+    EscalationLevelEnum,
     RescheduleTaskArgs,
     SearchMemoryArgs,
     SpawnStudySubagentArgs,
     SyncAndroidAlarmStateArgs,
     UpdatePersonaProfileArgs,
+    UpdateTaskArgs,
 )
 from app.services.embeddings import compute_embedding
 from app.services.study import spawn_isolated_study_subagent
@@ -102,6 +106,9 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         "update_persona_profile",
         "create_task",
         "cancel_timer",
+        "complete_task",
+        "update_task",
+        "cancel_task",
         "delegate_homework_worker",
         "reschedule_task",
         "sync_android_alarm_state",
@@ -227,6 +234,46 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             "next_escalation_level": parsed.next_escalation_level.value,
             "fallback_action": parsed.fallback_action,
         }
+
+    elif name == "complete_task":
+        parsed = CompleteTaskArgs.model_validate(args)
+        result = await ctx.repo.complete_task_record(ctx.user_id, parsed)
+        if "error" in result:
+            return ToolOutcome(
+                {**result, "message": result.get("message", "Уточните задачу для завершения.")},
+                is_error=True,
+            )
+        outcome.payload = result
+
+    elif name == "update_task":
+        parsed = UpdateTaskArgs.model_validate(args)
+        result = await ctx.repo.update_task_record(ctx.user_id, parsed, ctx.persona.timezone_info)
+        if "error" in result:
+            return ToolOutcome(
+                {**result, "message": result.get("message", "Уточните задачу для обновления.")},
+                is_error=True,
+            )
+        outcome.payload = result
+        if result.get("schedule_changed") and not result.get("delegatable_to_ai"):
+            scheduled_dt = datetime.fromisoformat(result["scheduled_at_iso"])
+            outcome.alarm_directive = AndroidAlarmDirective(
+                task_id=result["task_id"],
+                trigger_at_epoch_ms=int(scheduled_dt.timestamp() * 1000),
+                escalation_level=EscalationLevelEnum(result["escalation_level"]),
+                tts_kick_script="Пора: " + result["title"],
+                auto_open_live_mic=True,
+                timer_seconds=None,
+            )
+
+    elif name == "cancel_task":
+        parsed = CancelTaskArgs.model_validate(args)
+        result = await ctx.repo.cancel_task_record(ctx.user_id, parsed)
+        if "error" in result:
+            return ToolOutcome(
+                {**result, "message": result.get("message", "Уточните задачу для отмены.")},
+                is_error=True,
+            )
+        outcome.payload = result
 
     elif name == "sync_android_alarm_state":
         parsed = SyncAndroidAlarmStateArgs.model_validate(args)

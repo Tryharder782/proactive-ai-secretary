@@ -17,7 +17,8 @@ data class TodayTaskItem(
     @SerialName("excuse_history") val excuseHistory: List<TaskExcuseEntry> = emptyList(),
     @SerialName("fallback_action") val fallbackAction: String? = null,
     @SerialName("delegatable_to_ai") val delegatableToAi: Boolean = false,
-    @SerialName("homework_ready") val homeworkReady: Boolean = false
+    @SerialName("homework_ready") val homeworkReady: Boolean = false,
+    @SerialName("recurrence_rule") val recurrenceRule: String? = null
 ) {
     init {
         require(id.isNotBlank() && title.isNotBlank() && scheduledAtLocalIso.isNotBlank() && durationMin > 0)

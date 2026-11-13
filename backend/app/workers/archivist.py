@@ -102,7 +102,7 @@ async def _consolidate_day(
         )
         task_stats = await conn.fetch(
             """
-            SELECT title, category, status, snooze_count, excuse_history
+            SELECT title, category, status, duration_min, actual_duration_min, recurrence_rule, snooze_count, excuse_history
             FROM tasks_state_machine
             WHERE user_id = $1 AND updated_at >= $2 AND updated_at < $3
             """,
