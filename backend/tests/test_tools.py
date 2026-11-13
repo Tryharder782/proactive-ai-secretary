@@ -57,6 +57,9 @@ def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
         ),
         search_episodic_memory=AsyncMock(return_value=[{"event_type": "task_snoozed"}]),
         update_persona_profile=AsyncMock(return_value=persona),
+        get_schedule_planning_snapshot=AsyncMock(
+            return_value={"active_tasks": [], "completed_history": [], "delegation_candidates": []}
+        ),
         append_episodic_log=AsyncMock(),
     )
     return ToolContext(USER_ID, persona, repo, state)
@@ -88,6 +91,11 @@ ARGS = {
     "cancel_task": {
         "task_id": TASK_ID,
         "reason": "Зал закрыт на санитарный день",
+    },
+    "plan_schedule": {
+        "title": "Зал",
+        "category": "life",
+        "preferred_start_iso": "2026-11-05T18:30:00+09:00",
     },
     "delegate_homework_worker": {
         "task_id": TASK_ID,
@@ -175,6 +183,10 @@ async def test_each_declared_tool_returns_result_and_side_effects(
     elif name == "cancel_task":
         ctx.repo.cancel_task_record.assert_awaited_once()
         assert result.payload["status"] == "cancelled"
+    elif name == "plan_schedule":
+        ctx.repo.get_schedule_planning_snapshot.assert_awaited_once()
+        assert result.payload["estimated_duration_min"] == 75
+        assert result.payload["sleep_window"] == ctx.persona.daily_routine.sleep_window
     if name not in {"sync_android_alarm_state", "create_task", "update_task"}:
         assert result.alarm_directive is None
     if name != "spawn_study_subagent":

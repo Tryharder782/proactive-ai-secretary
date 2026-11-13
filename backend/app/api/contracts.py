@@ -302,4 +302,35 @@ class TaskLifecycleResponse(BaseModel):
     already_terminal: bool = False
 
 
+class ScheduleConflictItem(BaseModel):
+    task_id: str
+    title: str
+    scheduled_at_iso: str
+    duration_min: int
+
+
+class ScheduleSlotSuggestion(BaseModel):
+    start_iso: str
+    end_iso: str
+    note: str
+
+
+class DelegationCandidateItem(BaseModel):
+    task_id: str
+    title: str
+    due_iso: str
+
+
+class SchedulePlanResponse(BaseModel):
+    timezone: str
+    estimated_duration_min: int
+    duration_source: str
+    sleep_window: str
+    sleep_window_conflict: bool = False
+    quiet_window_overlap: bool = False
+    conflicts: List[ScheduleConflictItem] = Field(default_factory=list)
+    recommended_slots: List[ScheduleSlotSuggestion] = Field(default_factory=list)
+    proactive_delegation_candidates: List[DelegationCandidateItem] = Field(default_factory=list)
+
+
 

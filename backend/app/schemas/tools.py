@@ -57,6 +57,10 @@ class CreateTaskArgs(BaseModel):
         default=None,
         description="Minimum study action on postponement; omit for timers."
     )
+    allow_sleep_window: bool = Field(
+        default=False,
+        description="Allow 00:00-08:00 scheduling only when user explicitly overrides sleep protection."
+    )
 
     @model_validator(mode="after")
     def validate_intent(self) -> Self:
@@ -86,22 +90,42 @@ class RescheduleTaskArgs(BaseModel):
     )
     reason: str = Field(
         ...,
-        description="Extracted procrastination excuse or reason (e.g., 'устал после пар', 'голова не варит')."
+        description="Reason for rescheduling (calendar conflict / normal shift or procrastination excuse)."
     )
-    next_escalation_level: EscalationLevelEnum = Field(
-        ...,
-        description="Escalated alarm strictness for the next trigger (e.g., upgrade from 'voice_nag' to 'fullscreen_lock')."
+    mode: Literal["bargain", "shift"] = Field(
+        default="bargain",
+        description="'shift' moves a task cleanly without snooze/resistance inflation; 'bargain' logs procrastination."
     )
-    fallback_action: str = Field(
-        ...,
-        description="Non-negotiable minimum micro-sprint locked in by user's bargain (e.g., '15-минутный блиц по основным протоколам')."
+    next_escalation_level: Optional[EscalationLevelEnum] = Field(
+        default=None,
+        description="Required for bargain; optional escalation override for shift."
+    )
+    fallback_action: Optional[str] = Field(
+        default=None,
+        description="Minimum micro-sprint required for bargain; omit for ordinary shift."
     )
     resistance_delta: int = Field(
         default=1,
         ge=0,
         le=2,
-        description="How much to increment user's current_resistance_level (0 to +2) upon this snooze."
+        description="Resistance delta for bargain (forced to 0 on shift)."
     )
+    allow_sleep_window: bool = Field(
+        default=False,
+        description="Allow sleep_window only on explicit emergency."
+    )
+
+    @model_validator(mode="after")
+    def validate_mode_fields(self) -> Self:
+        if self.mode == "shift":
+            self.resistance_delta = 0
+            return self
+        if self.next_escalation_level is None:
+            raise ValueError("next_escalation_level is required when mode='bargain'")
+        if not isinstance(self.fallback_action, str) or not self.fallback_action.strip():
+            raise ValueError("fallback_action is required when mode='bargain'")
+        self.fallback_action = self.fallback_action.strip()
+        return self
 
 
 class DelegateHomeworkWorkerArgs(BaseModel):
@@ -258,6 +282,7 @@ class UpdateTaskArgs(BaseModel):
     escalation_level: Optional[EscalationLevelEnum] = Field(default=None)
     fallback_action: Optional[str] = Field(default=None, max_length=300)
     recurrence_rule: Optional[str] = Field(default=None, max_length=64, description="Recurrence: daily, weekdays, mon,wed,fri.")
+    allow_sleep_window: bool = Field(default=False, description="Allow sleep_window only on explicit emergency.")
 
     @model_validator(mode="after")
     def validate_patch(self) -> Self:
@@ -299,6 +324,13 @@ class CancelTaskArgs(BaseModel):
         self.title = clean_title
         self.reason = self.reason.strip() if isinstance(self.reason, str) and self.reason.strip() else None
         return self
+
+
+class PlanScheduleArgs(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=255, description="Planned task title for duration lookup.")
+    category: TaskCategoryEnum = Field(default=TaskCategoryEnum.PROJECT)
+    preferred_start_iso: Optional[str] = Field(default=None, description="Candidate ISO start time.")
+    duration_min: Optional[StrictInt] = Field(default=None, ge=5, le=240, description="Duration min; omit to estimate from history.")
 
 
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
@@ -354,6 +386,12 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "name": "cancel_task",
         "description": "Cancels an active non-timer task cleanly (not for timers; use cancel_timer for countdowns).",
         "parameters": to_function_parameters(CancelTaskArgs),
+    },
+    {
+        "type": "function",
+        "name": "plan_schedule",
+        "description": "Checks schedule conflicts, protects sleep_window, estimates duration from history, recommends free slots, and flags delegatable university deadlines.",
+        "parameters": to_function_parameters(PlanScheduleArgs),
     },
     {
         "type": "function",

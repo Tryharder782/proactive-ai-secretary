@@ -154,6 +154,16 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "TaskLifecycleResponse",
     ):
         actual["components"]["schemas"].pop(schema_name)
+    plan_route = actual["paths"].pop("/api/v1/schedule/plan")["get"]
+    assert plan_route["security"] == [{"HTTPBearer": []}]
+    for schema_name in (
+        "SchedulePlanResponse",
+        "ScheduleConflictItem",
+        "ScheduleSlotSuggestion",
+        "DelegationCandidateItem",
+        "TaskCategoryEnum",
+    ):
+        actual["components"]["schemas"].pop(schema_name)
     assert actual == baseline
 
 

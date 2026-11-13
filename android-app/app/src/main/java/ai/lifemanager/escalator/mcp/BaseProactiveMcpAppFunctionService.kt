@@ -114,7 +114,36 @@ abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
     }
 
     /**
-     * Reschedules an active task via freeform excuse, raising escalation level and locking in a fallback action.
+     * Checks schedule availability, protects sleep hours, estimates duration, and suggests free slots.
+     * @param title Planned task title for duration estimation.
+     * @param category One of study_exam, study_routine, life or project.
+     * @param preferredStartIso Optional ISO-8601 candidate time to check.
+     * @return Russian schedule recommendation or conflict summary.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun plan_schedule(
+        title: String,
+        category: String? = null,
+        preferredStartIso: String? = null
+    ): String {
+        nonblank(title, "Название задачи")
+        val resolvedCategory = category?.trim()?.ifEmpty { null } ?: "project"
+        if (resolvedCategory !in setOf("study_exam", "study_routine", "life", "project")) {
+            invalid("Неизвестная категория задачи.")
+        }
+        preferredStartIso?.let { timestamp(it) }
+        val timeHint = preferredStartIso?.let { " на $it" } ?: ""
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Подбери свободный слот и оцени длительность для '$title' ($resolvedCategory)$timeHint через plan_schedule.",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Reschedules an active task either as a clean calendar shift or procrastination negotiation.
      * @param freeformVoiceExcuse User request identifying the task and explaining the requested change.
      * @return Russian backend confirmation or failure message; an error does not confirm a reschedule.
      */

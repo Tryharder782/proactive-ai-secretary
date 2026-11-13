@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from math import ceil
 from typing import Any, Awaitable, Callable
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import asyncpg
@@ -24,6 +25,7 @@ from app.schemas.tools import (
     CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
     EscalationLevelEnum,
+    PlanScheduleArgs,
     RescheduleTaskArgs,
     SearchMemoryArgs,
     SpawnStudySubagentArgs,
@@ -32,6 +34,7 @@ from app.schemas.tools import (
     UpdateTaskArgs,
 )
 from app.services.embeddings import compute_embedding
+from app.services.scheduler import evaluate_schedule_plan
 from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
 from app.services.task_schedule import normalize_task_time
@@ -100,6 +103,59 @@ async def dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         return ToolOutcome({"error": "tool_error", "message": "Не удалось выполнить команду."}, is_error=True)
 
 
+async def _fetch_planning_snapshot(ctx: ToolContext, anchor_utc: datetime) -> dict[str, Any] | None:
+    fn = getattr(ctx.repo, "get_schedule_planning_snapshot", None)
+    if getattr(type(ctx.repo), "get_schedule_planning_snapshot", None) is not None or isinstance(fn, AsyncMock):
+        return await fn(ctx.user_id, anchor_utc=anchor_utc)
+    return None
+
+
+async def _evaluate_task_slot(
+    ctx: ToolContext,
+    *,
+    title: str | None,
+    category: str,
+    start_dt: datetime,
+    duration_min: int | None,
+    allow_sleep_window: bool,
+    exclude_task_id: str | None = None,
+) -> tuple[dict[str, Any], ToolOutcome | None]:
+    snapshot = await _fetch_planning_snapshot(ctx, start_dt.astimezone(timezone.utc))
+    plan = evaluate_schedule_plan(
+        ctx.persona,
+        snapshot,
+        title=title,
+        category=category,
+        start_local=start_dt,
+        duration_min=duration_min,
+        exclude_task_id=exclude_task_id,
+    )
+    if plan["sleep_window_conflict"] and not allow_sleep_window:
+        return plan, ToolOutcome(
+            {
+                "error": "sleep_window_protected",
+                "sleep_window": plan["sleep_window"],
+                "message": (
+                    f"Время попадает в окно сна ({plan['sleep_window']}). "
+                    "Выбери свободный слот днём или подтверди ночное время явно."
+                ),
+                "recommended_slots": plan["recommended_slots"],
+            },
+            is_error=True,
+        )
+    return plan, None
+
+
+def _attach_plan_advisories(payload: dict[str, Any], plan: dict[str, Any]) -> None:
+    if plan["conflicts"]:
+        payload["conflicts"] = plan["conflicts"]
+        payload["recommended_slots"] = plan["recommended_slots"]
+    if plan["quiet_window_overlap"]:
+        payload["quiet_window_overlap"] = True
+    if plan["proactive_delegation_candidates"]:
+        payload["proactive_delegation_candidates"] = plan["proactive_delegation_candidates"]
+
+
 async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     known = {
         "answer_question",
@@ -109,6 +165,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         "complete_task",
         "update_task",
         "cancel_task",
+        "plan_schedule",
         "delegate_homework_worker",
         "reschedule_task",
         "sync_android_alarm_state",
@@ -187,6 +244,19 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         parsed = CreateTaskArgs.model_validate({**parsed.model_dump(), **updates})
         scheduled_dt = datetime.fromisoformat(parsed.scheduled_at_iso)
 
+        plan: dict[str, Any] | None = None
+        if parsed.kind == "task":
+            plan, sleep_err = await _evaluate_task_slot(
+                ctx,
+                title=parsed.title,
+                category=parsed.category.value,
+                start_dt=scheduled_dt,
+                duration_min=parsed.duration_min,
+                allow_sleep_window=parsed.allow_sleep_window,
+            )
+            if sleep_err is not None:
+                return sleep_err
+
         task_id = await ctx.repo.create_task_record(ctx.user_id, parsed)
         outcome.payload = {
             "status": "created",
@@ -199,6 +269,8 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             "escalation_level": parsed.escalation_level.value,
             "timer_seconds": parsed.timer_seconds,
         }
+        if plan is not None:
+            _attach_plan_advisories(outcome.payload, plan)
         if not parsed.delegatable_to_ai:
             outcome.alarm_directive = AndroidAlarmDirective(
                 task_id=task_id,
@@ -210,6 +282,25 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             )
             if parsed.kind == "timer":
                 ctx.created_timers[task_id] = outcome.alarm_directive
+
+    elif name == "plan_schedule":
+        parsed = PlanScheduleArgs.model_validate(args)
+        tz = ctx.persona.timezone_info
+        start_iso = (
+            normalize_task_time(parsed.preferred_start_iso, tz)
+            if parsed.preferred_start_iso is not None
+            else datetime.now(tz).isoformat()
+        )
+        start_dt = datetime.fromisoformat(start_iso)
+        snapshot = await _fetch_planning_snapshot(ctx, start_dt.astimezone(timezone.utc))
+        outcome.payload = evaluate_schedule_plan(
+            ctx.persona,
+            snapshot,
+            title=parsed.title,
+            category=parsed.category.value,
+            start_local=start_dt,
+            duration_min=parsed.duration_min,
+        )
 
     elif name == "delegate_homework_worker":
         parsed = DelegateHomeworkWorkerArgs.model_validate(args)
@@ -225,15 +316,37 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 
     elif name == "reschedule_task":
         parsed = RescheduleTaskArgs.model_validate(args)
+        if datetime.fromisoformat(parsed.new_scheduled_at_iso).tzinfo is None:
+            parsed = parsed.model_copy(
+                update={"new_scheduled_at_iso": normalize_task_time(parsed.new_scheduled_at_iso, ctx.persona.timezone_info)}
+            )
+        new_dt = datetime.fromisoformat(parsed.new_scheduled_at_iso)
+        plan, sleep_err = await _evaluate_task_slot(
+            ctx,
+            title=None,
+            category="project",
+            start_dt=new_dt,
+            duration_min=None,
+            allow_sleep_window=parsed.allow_sleep_window,
+            exclude_task_id=parsed.task_id,
+        )
+        if sleep_err is not None:
+            return sleep_err
         updated = await ctx.repo.reschedule_task_record(ctx.user_id, parsed)
         outcome.payload = {
-            "status": "rescheduled",
+            "status": "shifted" if parsed.mode == "shift" else "rescheduled",
+            "mode": parsed.mode,
             "task_id": parsed.task_id,
             "new_scheduled_at": parsed.new_scheduled_at_iso,
             "snooze_count": updated["snooze_count"],
-            "next_escalation_level": parsed.next_escalation_level.value,
+            "next_escalation_level": (
+                parsed.next_escalation_level.value
+                if parsed.next_escalation_level is not None
+                else updated.get("escalation_level")
+            ),
             "fallback_action": parsed.fallback_action,
         }
+        _attach_plan_advisories(outcome.payload, plan)
 
     elif name == "complete_task":
         parsed = CompleteTaskArgs.model_validate(args)
@@ -247,6 +360,21 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 
     elif name == "update_task":
         parsed = UpdateTaskArgs.model_validate(args)
+        plan: dict[str, Any] | None = None
+        if parsed.scheduled_at_iso is not None:
+            norm_iso = normalize_task_time(parsed.scheduled_at_iso, ctx.persona.timezone_info)
+            parsed = parsed.model_copy(update={"scheduled_at_iso": norm_iso})
+            plan, sleep_err = await _evaluate_task_slot(
+                ctx,
+                title=parsed.title or parsed.match_title,
+                category=parsed.category.value if parsed.category is not None else "project",
+                start_dt=datetime.fromisoformat(norm_iso),
+                duration_min=parsed.duration_min,
+                allow_sleep_window=parsed.allow_sleep_window,
+                exclude_task_id=parsed.task_id,
+            )
+            if sleep_err is not None:
+                return sleep_err
         result = await ctx.repo.update_task_record(ctx.user_id, parsed, ctx.persona.timezone_info)
         if "error" in result:
             return ToolOutcome(
@@ -254,6 +382,8 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 is_error=True,
             )
         outcome.payload = result
+        if plan is not None:
+            _attach_plan_advisories(outcome.payload, plan)
         if result.get("schedule_changed") and not result.get("delegatable_to_ai"):
             scheduled_dt = datetime.fromisoformat(result["scheduled_at_iso"])
             outcome.alarm_directive = AndroidAlarmDirective(

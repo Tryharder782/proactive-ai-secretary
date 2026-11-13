@@ -1,7 +1,8 @@
 """PostgreSQL, tool dispatcher, and HTTP API tests for P-32 full task lifecycle."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import asyncpg
 import httpx
@@ -29,7 +30,8 @@ async def _seed_task(
     timer_seconds: int | None = None,
     duration_min: int = 45,
 ) -> str:
-    scheduled = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+    today_jst = datetime.now(ZoneInfo("Asia/Tokyo"))
+    scheduled = today_jst.replace(hour=12, minute=0, second=0, microsecond=0).isoformat()
     args = CreateTaskArgs(
         title=title,
         kind=kind,
@@ -104,7 +106,7 @@ async def test_update_task_edits_fields_without_snooze_penalty_and_rejects_timer
     timer_id = await _seed_task(repo, owner, "Чай", kind="timer", timer_seconds=180, duration_min=3)
     ctx = ToolContext(owner, persona, repo, state)
 
-    new_time = (datetime.now(timezone.utc) + timedelta(hours=5)).astimezone(persona.timezone_info).isoformat()
+    new_time = datetime.now(persona.timezone_info).replace(hour=15, minute=0, second=0, microsecond=0).isoformat()
     outcome = await dispatch(
         "update_task",
         {

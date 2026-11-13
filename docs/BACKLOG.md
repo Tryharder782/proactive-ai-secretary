@@ -99,7 +99,7 @@
 | **Phase 7 — Personalized Profile & Secretary Planning** ||||
 | P-31 | demo owner's real `UserPersonaState`, editable profile API/tool & supportive prompts | done | B-09, P-02 |
 | P-32 | Full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations | done | P-31 |
-| P-33 | Smart AI secretary scheduler, conflict checks & history-based duration estimates | todo | P-32 |
+| P-33 | Smart AI secretary scheduler, conflict checks & history-based duration estimates | done | P-32 |
 | P-34 | Recurring schedules, weekly anchors & proactive Nudge briefings | todo | P-33 |
 | **Phase 8 — UX/UI overhaul (after planning & profile)** ||||
 | P-30 | UI/UX overhaul: clean minimal assistant home, overlay, and settings | todo | P-14, P-34 |
@@ -1461,10 +1461,11 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Persist actual task duration and outcomes into `tasks_state_machine` + `episodic_logs` for future estimation
 - **Verification (2026-11-13):** `ruff check .` clean, **581 backend tests passed** (0 failed, 0 skipped, including migration `013_task_lifecycle_and_recurrence.sql`, PostgreSQL tool dispatch + REST ownership/validation tests, and Archivist `actual_duration_min` ingestion), and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` passed (`BUILD SUCCESSFUL`). Not yet deployed to GCP/phone (`d88a56d` remains live).
 
-### P-33 — Smart AI secretary scheduler, conflict checks & history-based duration estimates · todo
+### P-33 — Smart AI secretary scheduler, conflict checks & history-based duration estimates · done
 - **Depends on:** P-32
-- [ ] Split ordinary schedule shifts from critical procrastination bargaining in `reschedule_task` (`mode`: `shift` vs `bargain`) so normal shifts do not inflate resistance or force `fullscreen_lock`
-- [ ] Give the Orchestrator schedule conflict detection, history/routine duration estimation, slot recommendations, sleep-window protection (`00:00–08:00`), and proactive suggestions to delegate approaching routine university deadlines
+- [x] Split ordinary schedule shifts from critical procrastination bargaining in `reschedule_task` (`mode`: `shift` vs `bargain`) so normal shifts do not inflate resistance or force `fullscreen_lock`
+- [x] Give the Orchestrator schedule conflict detection, history/routine duration estimation, slot recommendations, sleep-window protection (`00:00–08:00`), and proactive suggestions to delegate approaching routine university deadlines
+- **Verification (2026-11-13):** `ruff check .` clean, **568 backend tests passed** (0 failed, 0 skipped, real local PostgreSQL including `test_scheduler.py` unit/DB/REST tests and updated tool/OpenAPI/size-guard checks), and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` passed (`BUILD SUCCESSFUL`). Not yet deployed to GCP/phone (`d88a56d` remains live).
 
 ### P-34 — Recurring schedules, weekly anchors & proactive Nudge briefings · todo
 - **Depends on:** P-33
@@ -1480,6 +1481,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 ## Session log
 
+| 2026-11-13 | Antigravity | P-33 smart scheduler, shift-vs-bargain mode & conflict protection | Added `backend/app/services/scheduler.py` (`evaluate_schedule_plan`, sleep/quiet overlap detection, interval conflict checks, 15-min free slot recommendations, and history/routine duration estimation across `actual_duration_min` -> `typical_durations_min` -> category defaults), split `RescheduleTaskArgs` into `mode="shift"` (reschedules cleanly, logs `task_shifted`, preserves `snooze_count`, `excuse_history`, `resistance_level`) vs `bargain`, added `allow_sleep_window` and `plan_schedule` across schemas/tools/shared dispatcher/`GET /api/v1/schedule/plan`/`BaseProactiveMcpAppFunctionService`, and wired approaching `study_routine` (`<= 48h`) delegation candidates. Verified `ruff check .` clean, 568 PostgreSQL-backed pytest tests passed, and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded (`BUILD SUCCESSFUL`). |
 | 2026-11-13 | Antigravity | P-32 full task lifecycle (`complete_task`, `update_task`, `cancel_task`) & actual durations | Added idempotent migration `013_task_lifecycle_and_recurrence.sql` (`task_status` value `'cancelled'`, `completed_at`, `cancelled_at`, `actual_duration_min`, `completion_note`, `cancellation_reason`, `recurrence_rule`), shared non-timer title/UUID resolution and atomic completion/edit/cancellation persistence into `tasks_state_machine` + `episodic_logs`, `complete_task`/`update_task`/`cancel_task` Orchestrator declarations + dispatcher + `POST /api/v1/tasks/{id}/complete`, `PATCH /api/v1/tasks/{id}`, `POST /api/v1/tasks/{id}/cancel`, plus `BaseProactiveMcpAppFunctionService`, `BackendOrchestratorRestClient`, and minimal Today UI `Выполнено` / `Отменить` actions. Verified `ruff check .` clean, 581 PostgreSQL-backed pytest tests passed, and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded. |
 | 2026-11-13 | Antigravity | P-31 personalized `UserPersonaState`, profile API/tool & supportive prompts | Extended `UserPersonaState` backward-compatibly (adding `preferred_name`, `location`, `study_language`, `core_values`, `daily_routine` with sorted `typical_durations_min` for byte-deterministic PostgreSQL JSONB round-trips, `nudge_preferences`, and forgetfulness-while-busy patterns), seeded demo owner's profile in migration `012_owner_persona_profile.sql`, added `GET/PUT /api/v1/persona`, Orchestrator tool `update_persona_profile` across shared dispatch and `BaseProactiveMcpAppFunctionService`, passed `study_language`/`summary_language` atomically in `claim_homework` SQL, and updated Orchestrator/Tutor/Homework/Archivist/TTS prompts to a warm supportive Russian tone with English academic drafts + 2-min Russian summaries (`<USER_LEARNING_PROFILE>` tag ordering preserved for tutor prefix caching). Verified `ruff check .` clean, 574 PostgreSQL-backed pytest tests passed, and Android `:app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded (`d88a56d` remains on GCP/phone until Phase 7 planning rollout). |
 

@@ -1,7 +1,7 @@
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -796,6 +796,50 @@ class MemoryRepository:
         async with self.pool.acquire() as conn:
             async with conn.transaction():
                 new_dt = datetime.fromisoformat(args.new_scheduled_at_iso)
+                if args.mode == "shift":
+                    row = await conn.fetchrow(
+                        """
+                        UPDATE tasks_state_machine
+                        SET scheduled_at = $1,
+                            status = CASE
+                                WHEN status = 'delegated'::task_status THEN 'delegated'::task_status
+                                ELSE 'pending'::task_status
+                            END,
+                            escalation_level = COALESCE($2::escalation_level, escalation_level),
+                            fallback_action = COALESCE($3, fallback_action),
+                            updated_at = NOW()
+                        WHERE id = $4::uuid AND user_id = $5
+                        RETURNING id::text, title, status::text AS status, snooze_count, scheduled_at,
+                            duration_min, escalation_level::text AS escalation_level
+                        """,
+                        new_dt,
+                        args.next_escalation_level.value if args.next_escalation_level is not None else None,
+                        args.fallback_action,
+                        args.task_id,
+                        user_id,
+                    )
+                    if not row:
+                        raise ValueError(f"Task {args.task_id} not found for user {user_id}")
+                    await conn.execute(
+                        """
+                        INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
+                        VALUES ($1, $2::uuid, 'task_shifted', $3, $4::jsonb)
+                        """,
+                        user_id,
+                        args.task_id,
+                        args.reason,
+                        json.dumps(
+                            {
+                                "tool": "reschedule_task",
+                                "mode": "shift",
+                                "new_scheduled_at": args.new_scheduled_at_iso,
+                            },
+                            ensure_ascii=False,
+                        ),
+                    )
+                    return dict(row)
+
+                assert args.next_escalation_level is not None and args.fallback_action is not None
                 excuse_entry = json.dumps(
                     {
                         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -815,7 +859,8 @@ class MemoryRepository:
                         fallback_action = $3,
                         excuse_history = excuse_history || $4::jsonb
                     WHERE id = $5::uuid AND user_id = $6
-                    RETURNING id::text, title, snooze_count, scheduled_at
+                    RETURNING id::text, title, status::text AS status, snooze_count, scheduled_at,
+                        duration_min, escalation_level::text AS escalation_level
                     """,
                     new_dt,
                     args.next_escalation_level.value,
@@ -1035,7 +1080,7 @@ class MemoryRepository:
                 new_fallback,
                 new_recurrence,
             )
-            changed = args.model_dump(exclude_none=True, exclude={"task_id", "match_title"})
+            changed = args.model_dump(exclude_none=True, exclude={"task_id", "match_title", "allow_sleep_window"})
             await conn.execute(
                 """
                 INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
@@ -1051,6 +1096,7 @@ class MemoryRepository:
                 "task_id": row["task_id_text"],
                 "title": updated["title"],
                 "scheduled_at_iso": updated["scheduled_at"].astimezone(owner_timezone).isoformat(),
+                "duration_min": new_duration,
                 "escalation_level": updated["escalation_level"],
                 "delegatable_to_ai": bool(updated["delegatable_to_ai"]),
                 "recurrence_rule": updated["recurrence_rule"],
@@ -1111,6 +1157,68 @@ class MemoryRepository:
                 "recurrence_rule": updated["recurrence_rule"],
                 "already_terminal": False,
             }
+
+    async def get_schedule_planning_snapshot(
+        self,
+        user_id: UUID,
+        *,
+        anchor_utc: datetime,
+        horizon_hours: int = 72,
+    ) -> dict[str, Any]:
+        """Return active tasks near anchor, completed actual durations, and urgent delegatable university items."""
+        window_start = anchor_utc - timedelta(hours=6)
+        window_end = anchor_utc + timedelta(hours=horizon_hours)
+        async with self.pool.acquire() as conn:
+            active_rows = await conn.fetch(
+                """
+                SELECT id::text AS id, title, category::text AS category, scheduled_at, duration_min
+                FROM tasks_state_machine
+                WHERE user_id = $1
+                  AND timer_seconds IS NULL
+                  AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+                  AND scheduled_at BETWEEN $2 AND $3
+                ORDER BY scheduled_at ASC, id ASC
+                """,
+                user_id,
+                window_start,
+                window_end,
+            )
+            history_rows = await conn.fetch(
+                """
+                SELECT title, category::text AS category, actual_duration_min
+                FROM tasks_state_machine
+                WHERE user_id = $1
+                  AND status = 'completed'
+                  AND actual_duration_min IS NOT NULL
+                ORDER BY completed_at DESC NULLS LAST
+                LIMIT 50
+                """,
+                user_id,
+            )
+            delegation_rows = await conn.fetch(
+                """
+                SELECT id::text AS task_id, title, COALESCE(deadline, scheduled_at) AS due_at
+                FROM tasks_state_machine
+                WHERE user_id = $1
+                  AND timer_seconds IS NULL
+                  AND category = 'study_routine'
+                  AND delegatable_to_ai = FALSE
+                  AND ai_worker_artifact_url IS NULL
+                  AND status IN ('pending', 'in_progress', 'snoozed')
+                  AND COALESCE(deadline, scheduled_at) <= (NOW() + INTERVAL '48 hours')
+                ORDER BY COALESCE(deadline, scheduled_at) ASC
+                LIMIT 3
+                """,
+                user_id,
+            )
+        return {
+            "active_tasks": [dict(r) for r in active_rows],
+            "completed_history": [dict(r) for r in history_rows],
+            "delegation_candidates": [
+                {"task_id": r["task_id"], "title": r["title"], "due_at": r["due_at"]}
+                for r in delegation_rows
+            ],
+        }
 
     async def upsert_study_material(
         self,

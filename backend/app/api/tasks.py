@@ -1,21 +1,25 @@
 """P-04: Owner-scoped Today tasks endpoint for the Android phone UI (0 prompt token cost)."""
 
+from datetime import datetime, timezone
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
 from app.api.auth import get_user_id
 from app.api.contracts import (
     CancelTaskRequest,
     CompleteTaskRequest,
+    SchedulePlanResponse,
     TaskLifecycleResponse,
     TodayTasksResponse,
     UpdateTaskRequest,
 )
 from app.db.repository import MemoryRepository
 from app.runtime import get_db
-from app.schemas.tools import CancelTaskArgs, CompleteTaskArgs, UpdateTaskArgs
+from app.schemas.tools import CancelTaskArgs, CompleteTaskArgs, TaskCategoryEnum, UpdateTaskArgs
+from app.services.scheduler import evaluate_schedule_plan
+from app.services.task_schedule import normalize_task_time
 
 router = APIRouter()
 
@@ -98,3 +102,37 @@ async def handle_cancel_task(
     if "error" in result:
         _raise_task_error(result)
     return TaskLifecycleResponse.model_validate(result)
+
+
+@router.get("/api/v1/schedule/plan", response_model=SchedulePlanResponse)
+async def handle_plan_schedule(
+    title: str | None = Query(default=None, max_length=255),
+    category: TaskCategoryEnum = Query(default=TaskCategoryEnum.PROJECT),
+    preferred_start_iso: str | None = Query(default=None),
+    duration_min: int | None = Query(default=None, ge=5, le=240),
+    pool: asyncpg.Pool = Depends(get_db),
+    user_id: UUID = Depends(get_user_id),
+) -> SchedulePlanResponse:
+    """Returns duration estimate, sleep/conflict checks, recommended free slots, and delegation candidates."""
+    repo = MemoryRepository(pool)
+    persona, _ = await repo.get_persona_and_active_slice(user_id)
+    tz = persona.timezone_info
+    try:
+        start_iso = (
+            normalize_task_time(preferred_start_iso, tz)
+            if preferred_start_iso is not None
+            else datetime.now(tz).isoformat()
+        )
+        start_dt = datetime.fromisoformat(start_iso)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    snapshot = await repo.get_schedule_planning_snapshot(user_id, anchor_utc=start_dt.astimezone(timezone.utc))
+    plan = evaluate_schedule_plan(
+        persona,
+        snapshot,
+        title=title,
+        category=category.value,
+        start_local=start_dt,
+        duration_min=duration_min,
+    )
+    return SchedulePlanResponse.model_validate(plan)
