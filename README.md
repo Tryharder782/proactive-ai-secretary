@@ -4,8 +4,9 @@
 
 ## Документация проекта (с чего начать)
 
-- **[`AGENTS.md`](AGENTS.md)** — главные правила для ИИ-агентов (Antigravity / Gemini 4 Argon), инварианты архитектуры и протокол сессии.
-- **[`docs/BACKLOG.md`](docs/BACKLOG.md)** — пошаговая очередь задач (`Phase 0` → `Phase 5`) с критериями приёмки.
+- **[`docs/CHECKPOINT.md`](docs/CHECKPOINT.md)** — актуальный чекпоинт: развёрнутые версии, результаты проверок, открытые проблемы и следующий шаг для нового агента.
+- **[`AGENTS.md`](AGENTS.md)** — главные правила для всех кодинговых агентов, инварианты архитектуры и протокол сессии.
+- **[`docs/BACKLOG.md`](docs/BACKLOG.md)** — очередь задач (`Phase 0` → `Phase 6`) с критериями приёмки и журналом сессий.
 - **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** — детальная схема 3-слойной памяти, потоков данных и Android-интеграции.
 - **[`docs/sdk-reference/google-genai-interactions.md`](docs/sdk-reference/google-genai-interactions.md)** — верифицированный справочник по реальному `google-genai==2.34.0` SDK (`interactions.create`, `GenerationConfig`, `steps`, `Live API`).
 - **[`docs/DECISIONS.md`](docs/DECISIONS.md)** — журнал архитектурных решений (ADR).

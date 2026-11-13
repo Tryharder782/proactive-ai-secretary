@@ -4,6 +4,8 @@
 > Statuses: `todo` · `doing` · `done` · `blocked` (write why) · `owner` (needs the human: accounts, installs, decisions).
 > Line references point to the code as imported in commit `9417ff3` and may drift — search by symbol.
 > When you finish a ticket: set status, tick criteria, add a line to **Session log** at the bottom.
+> Start a new agent/session with `docs/CHECKPOINT.md`. Problem descriptions and dated rollout blocks may
+> describe the initial audit; current state is in the checkpoint, checkboxes and latest evidence.
 
 ## Overview
 
@@ -71,7 +73,7 @@
 | P-08 | Low-latency Live settings and timer handling | done | B-10, A-09, P-07 |
 | **Phase 6 — real assistant beta readiness (2026-11-10 audit)** ||||
 | P-09 | Match deployed API and installed APK to a verifiable release | done | P-06, P-07 |
-| P-10 | Reliable typed timers and truthful device execution receipts | todo | P-08 |
+| P-10 | Reliable typed timers and truthful device execution receipts | todo | P-10a, P-17 |
 | P-11 | Measure and fix real voice end-of-speech responsiveness | doing | P-09 |
 | P-22 | Preserve speech spoken during assistant connection | done | P-09 |
 | P-23 | Prevent ordinary Live playback aborts | done | P-09 |
@@ -85,6 +87,15 @@
 | P-12a | Read-only Flash question API and bounded weather source | done | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | todo | P-12 |
 | P-14 | Working assistant entry points and everyday home screen | todo | A-07, A-09 |
+| P-10a | Typed timer contract and transport implementation | done | P-09 |
+| P-15a | Device-feedback implementation checkpoint | done | P-09, A-09, B-18 |
+| P-15 | Device feedback before spoken tool confirmation | todo | P-15a |
+| P-16 | Cancel the correct running timer | todo | P-10a, P-15a |
+| P-17 | Ordinary timer expiry screen and background acceptance | todo | P-10a, A-13 |
+| P-21 | Preserve spoken timer labels and ground named cancellation | todo | P-10a, P-15a |
+| P-19 | Separate graceful-close delivery from forced-close test timing | done | A-12 |
+| P-20 | Capability-send failure is a transport failure, not microphone denial | done | A-12, P-15a |
+| P-18 | Detailed token usage and USD cost history | todo | B-16, P-07 |
 
 ---
 
@@ -1007,6 +1018,7 @@ are unknown; API version 2026.11.1 is reused across commits.
 
 ### P-10 — Typed timers and truthful receipts · todo
 - **Depends on:** P-10a, P-17
+**Initial audit below; implementation is now P-10a done. Remaining physical gates are the unchecked criteria.**
 The tool schema still requires >=5 minute durations, dispatch bypasses this for 1-4, timers depend on title
 keywords and have no seconds argument. Naive timer timestamps fail. REST create_task does not itself produce
 alarm_directive; the native Clock launch swallows errors while the UI claims Clock+alarm success.
@@ -1018,6 +1030,7 @@ alarm_directive; the native Clock launch swallows errors while the UI claims Clo
 - [ ] Verify 30-second, 3-minute and renamed timers, unavailable Clock handling, retries and actual ringing on a phone
 
 ### P-11 — Real voice responsiveness · doing
+**Initial findings below predate P-22/P-23/P-24. Use latest evidence/checkpoint for current capture/playback.**
 A 400ms VAD setting is not an end-to-end measurement. finishUserTurn leaves PCM capture running; channel sizes
 were increased to 512 without time-based playback limits or latency evidence. App-server CONNECTED precedes
 provider setup readiness. Current error telemetry cannot identify the owner's recognition/end-of-speech delay.
@@ -1128,6 +1141,7 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   Two diagnostic EOS-notice-to-render values are 568/1090ms; these are not acoustic EOS or P-11 acceptance.
 
 ### P-12 — Ordinary assistant questions through Flash · doing
+**Initial audit below predates the implemented P-12a/P-12 route. Current remaining work is acceptance.**
 - **Implementation split (2026-11-13):** P-12a delivers the separate backend question/weather route;
   this parent remains open for Live/AppFunctions/UI wiring and physical ordinary-question acceptance.
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
@@ -1211,8 +1225,8 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
 ### P-29 — Rare city names in voice input · doing
 - **Depends on:** P-28
 - Owner reports Кофу becomes Офу/Тофу/Гофу even after spelling; ordinary neutral answer works.
-- **New ASR evidence:** Enabled journal captured «Jaka jest jutro pogoda w Kofu?» and
-  «Какая завтра погода в Коofu?» from separate connections. Current empty transcription config enables
+- **ASR evidence before the hint fix:** Enabled journal captured «Jaka jest jutro pogoda w Kofu?» and
+  «Какая завтра погода в Коofu?» from separate connections. The then-empty transcription config enabled
   automatic language detection. SDK 2.34.0 exposes language_codes and custom_vocabulary; official Live
   documentation explicitly lists speech biasing on the configured native voice model. Prefer supported
   input-ASR hints, with provider setup verification, over post-hoc city substitution.
@@ -1246,7 +1260,8 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
   check failed as expected for the new route; after explicitly documenting its auth/schema, all 36 affected
   question/structure/usage tests pass. No broad rerun, emulator or real Gemini generation. A direct free HTTP
   smoke check succeeds for Tokyo/JP and identified/fixed non-city geocoding prefixes. ADR-058 records limits.
-  Not deployed or wired into voice/Android yet; the installed release remains 2c6b004 until P-12 integration.
+  At the original P-12a checkpoint this was not deployed/wired yet. P-12/P-27/P-29 subsequently shipped it;
+  current API/APK identities are in CHECKPOINT.md, not this historical implementation paragraph.
 
 ### P-13 — Text and screenshot input · todo
 The assistant overlay contains no editable question field, image attachment UI or screenshot/assist callbacks.
@@ -1417,6 +1432,8 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [ ] Verify cached/input/output pricing, unknown prices, multi-round turns, failed calls, session accounting and totals
 
 ## Session log
+
+| 2026-11-13 | Codex | F-00 cross-harness handoff | Added tracked docs/CHECKPOINT.md with exact API/APK/signature identities, owner confirmations, unverified gates, P-25 next task, credentials locations, GCP runbook and test-cost preference. Made AGENTS.md agent-neutral and linked checkpoint from AGENTS/GEMINI/CLAUDE/README. Restored ten missing overview rows and corrected P-10 dependency; automated overview/detail audit now agrees and selects P-25 as first eligible todo. Labelled stale audit/rollout statements as historical. Promoted read-only diagnostics into deploy/gcp/read_diagnostics.py, removing reliance on ignored build helpers; Ruff/help and real numeric-only GET smoke pass without Gemini/emulator. Application unchanged; last application verification remains 544 backend tests, no full rerun for handoff. Git has no remote; same-folder continuation retains private configuration, while another machine needs separate credentials/signing/access setup. |
 
 | 2026-11-13 | Owner / Codex | P-29 deployed; normal city/food check passes | Deployed API 8a8177d with private source/image/DB/env rollback, original environment bytes and consent logging preserved. Runtime verifies Russian input hint and exactly the owner's two supplied city terms; installed compatible APK 22b4c58 retained without rebuild/reinstall. Owner reports Kofu weather and tofu-food responses normal. Journal confirms full Russian weather question with Кофу/Japan, an additional Кофу clarification and exact Что такое тофу? with no substitution. No client error recorded; one interruption excluded, n=2 response proxies 743/6286ms remain small/unmeasured acoustic samples. P-27 geocoding done; P-29 spelling/repeatability and P-11/P-25 latency remain open. No emulator or synthetic speech matrix. |
 

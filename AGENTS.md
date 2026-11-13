@@ -1,11 +1,14 @@
 # AGENTS.md — Rules for AI coding agents
 
-> Loaded automatically by Antigravity on every turn. Keep it short; details live in `docs/`.
-> Primary implementer: **Gemini 4 Argon**. Owner speaks **Russian** — reply to the user in Russian;
+> Harness-independent rules for every coding agent. Keep it short; details live in `docs/`.
+> Owner speaks **Russian** — reply to the user in Russian;
 > code, identifiers, comments and commit messages in English; user-facing app strings in Russian.
 
 ## 0. Session protocol (do this every time)
 
+0. On a fresh session or "resume from the last checkpoint", read `docs/CHECKPOINT.md` first.
+   Verify Git state against it; then use the backlog. Update the checkpoint before a handoff.
+   Historical ticket descriptions/session logs are evidence, not the current deployment state.
 1. Read `docs/BACKLOG.md` → take the **first `todo` ticket of the lowest open phase** (or the one the user names).
    Do not start a ticket whose `Depends on` is not `done`.
 2. Read only the docs the ticket links to. Architecture: `docs/ARCHITECTURE.md`. Past decisions: `docs/DECISIONS.md`.
@@ -14,6 +17,7 @@
    (`python -c "import google.genai, inspect; ..."`) and add what you learned to that file.
 4. Implement → run verification (§5) → mark ticket `done` in `docs/BACKLOG.md` + append a line to its
    "Session log" → commit (one ticket = one commit, or a few small ones).
+   Refresh `docs/CHECKPOINT.md` when deployed versions, verification or the next priority change.
 5. If you discover a new bug or gap: add a ticket to `docs/BACKLOG.md`, do not silently widen scope.
    If you make an architectural choice: add an entry to `docs/DECISIONS.md`.
 
@@ -61,7 +65,7 @@
 | Homework worker | `gemini-3.8-flash` (`thinking_level="medium"`) | ✅ model available via Interactions; worker flow untested |
 | TTS kick | `gemini-3.8-flash-tts` | ✅ real nonempty WAV audio response; Fenrir accepted |
 | Nightly archivist | `gemini-3.5-flash-lite` | ✅ real Interactions probe |
-| Live voice | `gemini-3.8-live` | ✅ real setup handshake; streaming remains B-10 |
+| Live voice | `gemini-3.8-live` | ✅ phone streaming; quality/remaining gates in CHECKPOINT.md |
 | Embeddings (768-d) | `gemini-embedding-001` | ✅ real response with 768 dimensions |
 
 Model IDs live **only** in backend config constants — never hardcode them elsewhere.
