@@ -162,8 +162,18 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "ScheduleSlotSuggestion",
         "DelegationCandidateItem",
         "TaskCategoryEnum",
+        "BriefingTaskItem",
+        "ScheduleBriefingResponse",
+        "RecurringAnchorItem",
+        "SeedAnchorsResponse",
     ):
         actual["components"]["schemas"].pop(schema_name)
+    briefing_route = actual["paths"].pop("/api/v1/schedule/briefing")["get"]
+    assert briefing_route["security"] == [{"HTTPBearer": []}]
+    anchors_route = actual["paths"].pop("/api/v1/schedule/anchors")["get"]
+    assert anchors_route["security"] == [{"HTTPBearer": []}]
+    seed_anchors_route = actual["paths"].pop("/api/v1/schedule/anchors/seed-default")["post"]
+    assert seed_anchors_route["security"] == [{"HTTPBearer": []}]
     assert actual == baseline
 
 

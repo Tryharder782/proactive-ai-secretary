@@ -475,6 +475,58 @@ class BackendOrchestratorRestClientTest {
     }
 
     @Test
+    fun fetchScheduleBriefingParsesCurrentNextAndNudgeMode() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "timezone": "Asia/Tokyo",
+                  "generated_at_local_iso": "2026-11-16T13:30+09:00",
+                  "in_quiet_hours": false,
+                  "nudge_mode": "soft_nudge",
+                  "current_task": {
+                    "task_id": "t-now",
+                    "title": "Project: API фиксация",
+                    "category": "project",
+                    "status": "pending",
+                    "scheduled_at_local_iso": "2026-11-16T13:00+09:00",
+                    "ends_at_local_iso": "2026-11-16T14:00+09:00",
+                    "duration_min": 60,
+                    "escalation_level": "soft_push",
+                    "criticality": "ordinary"
+                  },
+                  "next_task": {
+                    "task_id": "t-next",
+                    "title": "Intermediate Microeconomics",
+                    "category": "study_exam",
+                    "status": "pending",
+                    "scheduled_at_local_iso": "2026-11-16T14:05+09:00",
+                    "ends_at_local_iso": "2026-11-16T15:20+09:00",
+                    "duration_min": 75,
+                    "escalation_level": "soft_push",
+                    "criticality": "ordinary",
+                    "recurrence_rule": "mon,wed"
+                  },
+                  "free_window_until_next_min": 5,
+                  "upcoming_tasks": [],
+                  "delegation_candidates": [],
+                  "spoken_briefing": "Сейчас по плану: Project: API фиксация (до 14:00). Дальше в 14:05: Intermediate Microeconomics."
+                }
+                """.trimIndent()
+            )
+        )
+        val res = client.fetchScheduleBriefing() as BackendResult.Success
+        assertEquals("Asia/Tokyo", res.value.timezone)
+        assertEquals("soft_nudge", res.value.nudgeMode)
+        assertEquals("Project: API фиксация", res.value.currentTask?.title)
+        assertEquals("Intermediate Microeconomics", res.value.nextTask?.title)
+        assertEquals(5, res.value.freeWindowUntilNextMin)
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/prefix/api/v1/schedule/briefing", req.path)
+    }
+
+    @Test
     fun clientDiagnosticsReporterSendsBearerAndPayload() {
         server.enqueue(MockResponse().setBody("""{"accepted":true}"""))
         val payload = ClientDiagnosticsReporter.buildPayload(

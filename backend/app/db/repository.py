@@ -23,6 +23,12 @@ from app.schemas.tools import (
     UpdatePersonaProfileArgs,
     UpdateTaskArgs,
 )
+from app.services.recurrence import (
+    DEFAULT_OWNER_WEEKLY_ANCHORS,
+    materialize_window_occurrences,
+    next_occurrence_after,
+    normalize_recurrence_rule,
+)
 from app.services.task_schedule import normalize_task_time
 
 
@@ -590,6 +596,8 @@ class MemoryRepository:
             )
             resistance = max(1, min(5, resistance))
 
+            await self.ensure_recurring_tasks(user_id, conn=conn, horizon_hours=36)
+
             rows = await conn.fetch(
                 """
                 SELECT
@@ -714,9 +722,10 @@ class MemoryRepository:
                 """
                 INSERT INTO tasks_state_machine (
                     user_id, title, category, status, scheduled_at, deadline,
-                    duration_min, escalation_level, delegatable_to_ai, fallback_action, timer_seconds
+                    duration_min, escalation_level, delegatable_to_ai, fallback_action, timer_seconds,
+                    recurrence_rule
                 )
-                VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, $11)
+                VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, $11, $12)
                 RETURNING id::text
                 """,
                 user_id,
@@ -730,6 +739,7 @@ class MemoryRepository:
                 args.delegatable_to_ai,
                 args.fallback_action,
                 args.timer_seconds,
+                args.recurrence_rule,
             )
             return task_id
 
@@ -992,6 +1002,46 @@ class MemoryRepository:
                 actual_min,
                 args.completion_note,
             )
+            next_occ_id: str | None = None
+            next_occ_iso: str | None = None
+            rule = updated["recurrence_rule"]
+            if rule:
+                raw_tz = await conn.fetchval(
+                    "SELECT persona_payload#>>'{identity_summary,timezone}' FROM user_persona_state WHERE user_id = $1",
+                    user_id,
+                )
+                tz = resolve_timezone(raw_tz)
+                canonical_rule = normalize_recurrence_rule(rule)
+                if canonical_rule:
+                    next_local = next_occurrence_after(row["scheduled_at"].astimezone(tz), canonical_rule)
+                    inserted_next = await conn.fetchval(
+                        """
+                        INSERT INTO tasks_state_machine (
+                            user_id, title, category, status, scheduled_at,
+                            duration_min, escalation_level, delegatable_to_ai, fallback_action, recurrence_rule
+                        )
+                        SELECT $1::uuid, $2::varchar(255), $3::task_category, 'pending'::task_status, $4::timestamptz,
+                               $5::int, $6::escalation_level, $7::boolean, $8::text, $9::varchar(64)
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM tasks_state_machine
+                            WHERE user_id = $1::uuid AND title = $2::varchar(255) AND scheduled_at = $4::timestamptz
+                        )
+                        RETURNING id::text
+                        """,
+                        user_id,
+                        row["title"],
+                        row["category"],
+                        next_local,
+                        row["duration_min"],
+                        row["escalation_level"],
+                        bool(row["delegatable_to_ai"]),
+                        row["fallback_action"],
+                        canonical_rule,
+                    )
+                    if inserted_next:
+                        next_occ_id = inserted_next
+                        next_occ_iso = next_local.isoformat(timespec="minutes")
+
             await conn.execute(
                 """
                 INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
@@ -1008,6 +1058,7 @@ class MemoryRepository:
                         "estimated_duration_min": row["duration_min"],
                         "actual_duration_min": updated["actual_duration_min"],
                         "snooze_count": row["snooze_count"],
+                        "next_occurrence_id": next_occ_id,
                     },
                     ensure_ascii=False,
                 ),
@@ -1020,6 +1071,8 @@ class MemoryRepository:
                 "actual_duration_min": updated["actual_duration_min"],
                 "recurrence_rule": updated["recurrence_rule"],
                 "already_terminal": False,
+                "next_occurrence_id": next_occ_id,
+                "next_scheduled_at_iso": next_occ_iso,
             }
 
     async def update_task_record(
@@ -1158,6 +1211,208 @@ class MemoryRepository:
                 "already_terminal": False,
             }
 
+    async def _project_recurring_schedules(
+        self,
+        conn: asyncpg.Connection,
+        user_id: UUID,
+        window_start: datetime,
+        window_end: datetime,
+    ) -> list[dict[str, Any]]:
+        anchors = await conn.fetch(
+            """
+            SELECT id::text AS id, title, category::text AS category, local_start_time,
+                   duration_min, recurrence_rule, escalation_level::text AS escalation_level
+            FROM recurring_schedules
+            WHERE user_id = $1 AND is_active = TRUE
+            ORDER BY local_start_time ASC, id ASC
+            """,
+            user_id,
+        )
+        if not anchors:
+            return []
+        raw_tz = await conn.fetchval(
+            "SELECT persona_payload#>>'{identity_summary,timezone}' FROM user_persona_state WHERE user_id = $1",
+            user_id,
+        )
+        tz = resolve_timezone(raw_tz)
+        start_local = window_start.astimezone(tz)
+        end_local = window_end.astimezone(tz)
+        projected: list[dict[str, Any]] = []
+        for anchor in anchors:
+            for occ in materialize_window_occurrences(
+                anchor["local_start_time"],
+                anchor["recurrence_rule"],
+                start_local,
+                end_local,
+            ):
+                projected.append(
+                    {
+                        "id": f"{anchor['id']}@{occ.date().isoformat()}",
+                        "anchor_id": anchor["id"],
+                        "title": anchor["title"],
+                        "category": anchor["category"],
+                        "scheduled_at": occ,
+                        "duration_min": anchor["duration_min"],
+                        "escalation_level": anchor["escalation_level"],
+                        "recurrence_rule": anchor["recurrence_rule"],
+                    }
+                )
+        return projected
+
+    async def ensure_recurring_tasks(
+        self,
+        user_id: UUID,
+        *,
+        conn: asyncpg.Connection | None = None,
+        horizon_hours: int = 36,
+        now_utc: datetime | None = None,
+    ) -> int:
+        """Materialize active recurring anchors into tasks_state_machine for upcoming horizon without duplicates."""
+        anchor_utc = now_utc or datetime.now(timezone.utc)
+        window_start = anchor_utc - timedelta(hours=2)
+        window_end = anchor_utc + timedelta(hours=horizon_hours)
+        async with nullcontext(conn) if conn is not None else self.pool.acquire() as active_conn:
+            projected = await self._project_recurring_schedules(active_conn, user_id, window_start, window_end)
+            if not projected:
+                return 0
+            created = 0
+            for item in projected:
+                inserted = await active_conn.fetchval(
+                    """
+                    INSERT INTO tasks_state_machine (
+                        user_id, title, category, status, scheduled_at,
+                        duration_min, escalation_level, delegatable_to_ai, recurrence_rule
+                    )
+                    SELECT $1::uuid, $2::varchar(255), $3::task_category, 'pending'::task_status, $4::timestamptz,
+                           $5::int, $6::escalation_level, FALSE, $7::varchar(64)
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM tasks_state_machine
+                        WHERE user_id = $1::uuid AND title = $2::varchar(255) AND scheduled_at = $4::timestamptz
+                    )
+                    RETURNING id::text
+                    """,
+                    user_id,
+                    item["title"],
+                    item["category"],
+                    item["scheduled_at"],
+                    item["duration_min"],
+                    item["escalation_level"],
+                    item["recurrence_rule"],
+                )
+                if inserted:
+                    created += 1
+            return created
+
+    async def list_recurring_anchors(self, user_id: UUID) -> list[dict[str, Any]]:
+        """List weekly/recurring anchor templates owned by `user_id`."""
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT id::text AS id, title, category::text AS category,
+                       to_char(local_start_time, 'HH24:MI') AS local_start_hhmm,
+                       duration_min, recurrence_rule, escalation_level::text AS escalation_level,
+                       criticality, location, notes, is_active
+                FROM recurring_schedules
+                WHERE user_id = $1
+                ORDER BY local_start_time ASC, title ASC
+                """,
+                user_id,
+            )
+        return [dict(r) for r in rows]
+
+    async def seed_default_weekly_anchors(
+        self,
+        user_id: UUID,
+        *,
+        horizon_hours: int = 36,
+    ) -> dict[str, Any]:
+        """Idempotently seed demo owner's university Mon-Thu + Mon/Wed/Fri gym weekly anchors for `user_id`."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "INSERT INTO user_persona_state (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+                user_id,
+            )
+            seeded = 0
+            for anchor in DEFAULT_OWNER_WEEKLY_ANCHORS:
+                row_id = await conn.fetchval(
+                    """
+                    INSERT INTO recurring_schedules (
+                        user_id, title, category, local_start_time, duration_min,
+                        recurrence_rule, escalation_level, criticality, location, notes
+                    )
+                    VALUES ($1, $2, $3::task_category, $4, $5, $6, $7::escalation_level, $8, $9, $10)
+                    ON CONFLICT (user_id, title, local_start_time, recurrence_rule) DO NOTHING
+                    RETURNING id::text
+                    """,
+                    user_id,
+                    anchor["title"],
+                    anchor["category"],
+                    anchor["local_start_time"],
+                    anchor["duration_min"],
+                    anchor["recurrence_rule"],
+                    anchor["escalation_level"],
+                    anchor["criticality"],
+                    anchor["location"],
+                    anchor["notes"],
+                )
+                if row_id:
+                    seeded += 1
+            materialized = await self.ensure_recurring_tasks(user_id, conn=conn, horizon_hours=horizon_hours)
+        anchors = await self.list_recurring_anchors(user_id)
+        return {"seeded_count": seeded, "materialized_count": materialized, "anchors": anchors}
+
+    async def get_briefing_snapshot(
+        self,
+        user_id: UUID,
+        *,
+        now_utc: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Materialize upcoming recurring anchors and return active + delegatable tasks for proactive briefing."""
+        anchor_utc = now_utc or datetime.now(timezone.utc)
+        window_start = anchor_utc - timedelta(hours=2)
+        window_end = anchor_utc + timedelta(hours=36)
+        async with self.pool.acquire() as conn:
+            await self.ensure_recurring_tasks(user_id, conn=conn, horizon_hours=36, now_utc=anchor_utc)
+            active_rows = await conn.fetch(
+                """
+                SELECT id::text AS id, title, category::text AS category, status::text AS status,
+                       scheduled_at, duration_min, escalation_level::text AS escalation_level, recurrence_rule
+                FROM tasks_state_machine
+                WHERE user_id = $1
+                  AND timer_seconds IS NULL
+                  AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+                  AND scheduled_at BETWEEN $2 AND $3
+                ORDER BY scheduled_at ASC, id ASC
+                """,
+                user_id,
+                window_start,
+                window_end,
+            )
+            delegation_rows = await conn.fetch(
+                """
+                SELECT id::text AS task_id, title, COALESCE(deadline, scheduled_at) AS due_at
+                FROM tasks_state_machine
+                WHERE user_id = $1
+                  AND timer_seconds IS NULL
+                  AND category = 'study_routine'
+                  AND delegatable_to_ai = FALSE
+                  AND ai_worker_artifact_url IS NULL
+                  AND status IN ('pending', 'in_progress', 'snoozed')
+                  AND COALESCE(deadline, scheduled_at) <= $2
+                ORDER BY COALESCE(deadline, scheduled_at) ASC
+                LIMIT 3
+                """,
+                user_id,
+                anchor_utc + timedelta(hours=48),
+            )
+        return {
+            "active_tasks": [dict(r) for r in active_rows],
+            "delegation_candidates": [
+                {"task_id": r["task_id"], "title": r["title"], "due_at": r["due_at"]}
+                for r in delegation_rows
+            ],
+        }
+
     async def get_schedule_planning_snapshot(
         self,
         user_id: UUID,
@@ -1165,7 +1420,7 @@ class MemoryRepository:
         anchor_utc: datetime,
         horizon_hours: int = 72,
     ) -> dict[str, Any]:
-        """Return active tasks near anchor, completed actual durations, and urgent delegatable university items."""
+        """Return active tasks + projected anchors near anchor, completed actual durations, and urgent delegatable items."""
         window_start = anchor_utc - timedelta(hours=6)
         window_end = anchor_utc + timedelta(hours=horizon_hours)
         async with self.pool.acquire() as conn:
@@ -1183,6 +1438,19 @@ class MemoryRepository:
                 window_start,
                 window_end,
             )
+            existing_rows = await conn.fetch(
+                """
+                SELECT title, scheduled_at
+                FROM tasks_state_machine
+                WHERE user_id = $1
+                  AND timer_seconds IS NULL
+                  AND scheduled_at BETWEEN $2 AND $3
+                """,
+                user_id,
+                window_start,
+                window_end,
+            )
+            projected = await self._project_recurring_schedules(conn, user_id, window_start, window_end)
             history_rows = await conn.fetch(
                 """
                 SELECT title, category::text AS category, actual_duration_min
@@ -1211,8 +1479,17 @@ class MemoryRepository:
                 """,
                 user_id,
             )
+        existing_keys = {
+            (r["title"], r["scheduled_at"].astimezone(timezone.utc).replace(second=0, microsecond=0))
+            for r in existing_rows
+        }
+        active_tasks = [dict(r) for r in active_rows]
+        for proj in projected:
+            key = (proj["title"], proj["scheduled_at"].astimezone(timezone.utc).replace(second=0, microsecond=0))
+            if key not in existing_keys:
+                active_tasks.append(proj)
         return {
-            "active_tasks": [dict(r) for r in active_rows],
+            "active_tasks": active_tasks,
             "completed_history": [dict(r) for r in history_rows],
             "delegation_candidates": [
                 {"task_id": r["task_id"], "title": r["title"], "due_at": r["due_at"]}

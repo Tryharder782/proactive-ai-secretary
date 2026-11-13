@@ -7,7 +7,7 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Matched revision `d88a56d6d656138994791529d5a605d5b7039098` remains deployed on GCP and installed on `device-serial`; locally on `main`, `P-31`, `P-32`, and `P-33` (smart AI secretary scheduler, `shift` vs `bargain` rescheduling, conflict checks, sleep-window protection, and history-based duration estimates) are `done`, and `P-34` (recurring schedules, weekly anchors & proactive Nudge briefings) is next before `P-30` UI/UX overhaul.**
+**Matched revision `d88a56d6d656138994791529d5a605d5b7039098` remains deployed on GCP and installed on `device-serial`; locally on `main`, Phase 7 (`P-31`–`P-34`: owner persona, task lifecycle, smart scheduler, recurring university/gym weekly anchors, and proactive Nudge briefings) is `done`, and `P-30` (UX/UI overhaul — plus optional Phase 7 GCP/phone deploy & verification) is next.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
@@ -33,8 +33,8 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 
 Phone data (`firstInstallTime=2026-11-08 01:29:39`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
 
-Last local application checks (`P-33`): Ruff clean + **568 backend tests passed** (0 failed, 0 skipped), including real local PostgreSQL migrations `001`–`013`.
-Latest Android verification: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded after `P-33` AppFunctions updates (`BUILD SUCCESSFUL in 42s`). Earlier `:app:compileDebugAndroidTestKotlin` / 150-test verification applies to `d88a56d`.
+Last local application checks (`P-34`): Ruff clean + **572 backend tests passed** (0 failed, 0 skipped), including real local PostgreSQL migrations `001`–`014`.
+Latest Android verification: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon` succeeded after `P-34` briefing & notification updates (`BUILD SUCCESSFUL in 59s`). Earlier `:app:compileDebugAndroidTestKotlin` / 150-test verification applies to `d88a56d`.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.

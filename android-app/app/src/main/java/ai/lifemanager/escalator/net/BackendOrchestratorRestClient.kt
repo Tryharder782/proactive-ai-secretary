@@ -5,6 +5,7 @@ package ai.lifemanager.escalator.net
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import ai.lifemanager.escalator.net.dto.TimerCancellation
 import ai.lifemanager.escalator.net.dto.HomeworkReviewResponse
+import ai.lifemanager.escalator.net.dto.ScheduleBriefingResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialListResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
@@ -139,6 +140,9 @@ class BackendOrchestratorRestClient(
 
     suspend fun fetchTodayTasks(): BackendResult<TodayTasksResponse> =
         get("/api/v1/tasks/today")
+
+    suspend fun fetchScheduleBriefing(): BackendResult<ScheduleBriefingResponse> =
+        get("/api/v1/schedule/briefing")
 
     suspend fun fetchSystemStatus(): BackendResult<SystemStatusResponse> =
         get("/api/v1/system/status")

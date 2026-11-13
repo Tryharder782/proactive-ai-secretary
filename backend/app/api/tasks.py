@@ -10,7 +10,10 @@ from app.api.auth import get_user_id
 from app.api.contracts import (
     CancelTaskRequest,
     CompleteTaskRequest,
+    RecurringAnchorItem,
+    ScheduleBriefingResponse,
     SchedulePlanResponse,
+    SeedAnchorsResponse,
     TaskLifecycleResponse,
     TodayTasksResponse,
     UpdateTaskRequest,
@@ -18,6 +21,7 @@ from app.api.contracts import (
 from app.db.repository import MemoryRepository
 from app.runtime import get_db
 from app.schemas.tools import CancelTaskArgs, CompleteTaskArgs, TaskCategoryEnum, UpdateTaskArgs
+from app.services.briefing import build_proactive_briefing
 from app.services.scheduler import evaluate_schedule_plan
 from app.services.task_schedule import normalize_task_time
 
@@ -136,3 +140,44 @@ async def handle_plan_schedule(
         duration_min=duration_min,
     )
     return SchedulePlanResponse.model_validate(plan)
+
+
+@router.get("/api/v1/schedule/briefing", response_model=ScheduleBriefingResponse)
+async def handle_schedule_briefing(
+    pool: asyncpg.Pool = Depends(get_db),
+    user_id: UUID = Depends(get_user_id),
+) -> ScheduleBriefingResponse:
+    """Returns 'what to do right now + what comes next' proactive Nudge briefing (0 LLM tokens)."""
+    repo = MemoryRepository(pool)
+    persona, _ = await repo.get_persona_and_active_slice(user_id)
+    now_local = datetime.now(persona.timezone_info)
+    snap = await repo.get_briefing_snapshot(user_id, now_utc=now_local.astimezone(timezone.utc))
+    briefing = build_proactive_briefing(
+        persona,
+        now_local=now_local,
+        active_tasks=snap["active_tasks"],
+        delegation_candidates=snap["delegation_candidates"],
+    )
+    return ScheduleBriefingResponse.model_validate(briefing)
+
+
+@router.get("/api/v1/schedule/anchors", response_model=list[RecurringAnchorItem])
+async def handle_list_recurring_anchors(
+    pool: asyncpg.Pool = Depends(get_db),
+    user_id: UUID = Depends(get_user_id),
+) -> list[RecurringAnchorItem]:
+    """Lists active recurring weekly schedule anchors for the authenticated user."""
+    repo = MemoryRepository(pool)
+    rows = await repo.list_recurring_anchors(user_id)
+    return [RecurringAnchorItem.model_validate(r) for r in rows]
+
+
+@router.post("/api/v1/schedule/anchors/seed-default", response_model=SeedAnchorsResponse)
+async def handle_seed_default_anchors(
+    pool: asyncpg.Pool = Depends(get_db),
+    user_id: UUID = Depends(get_user_id),
+) -> SeedAnchorsResponse:
+    """Idempotently seeds the owner's weekly university & gym schedule anchors and materializes 36h tasks."""
+    repo = MemoryRepository(pool)
+    res = await repo.seed_default_weekly_anchors(user_id)
+    return SeedAnchorsResponse.model_validate(res)

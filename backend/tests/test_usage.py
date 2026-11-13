@@ -72,12 +72,13 @@ def test_owner_approved_ten_task_baseline_has_a_size_regression_guard() -> None:
     assert not report["prompt_estimate_within_600"]
     assert report["tool_characters"] > 7000
     assert report["full_char_div_4"] > report["prompt_char_div_4"] > 600
-    assert report["prompt_char_div_4"] <= 1780
-    assert report["full_char_div_4"] <= 5550
+    assert report["prompt_char_div_4"] <= 1850
+    assert report["full_char_div_4"] <= 5650
     # P-12 adds neutral general-question routing and one read-only Flash tool: 1824/3879 char/4.
     # P-31 tightens prompt/persona to demo owner's compact profile (1710 char/4) and adds update_persona_profile (4388 full char/4).
     # P-32 adds complete_task/update_task/cancel_task lifecycle declarations (5124 full char/4).
     # P-33 adds mode shift-vs-bargain, allow_sleep_window and plan_schedule (5483 full char/4).
+    # P-34 adds recurrence_rule on create_task and include_briefing on plan_schedule (1819 prompt / ~5560 full char/4).
     # These are size guards, not a new measured token baseline; runtime meters retain actual usage.
     # P-21 adds a grounded title selector and label/lookup guidance (measured usage is recorded separately).
     # P-16 adds one cancellation declaration and receipt guidance; these remain size guards, not token counts.

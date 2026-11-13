@@ -1,6 +1,7 @@
 package ai.lifemanager.escalator.tasks
 
 import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.net.dto.ScheduleBriefingResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun TodayTasksScreen(
     state: TodayTasksResponse?,
+    briefing: ScheduleBriefingResponse? = null,
     busy: Boolean,
     message: String?,
     activeDraftTaskTitle: String? = null,
@@ -69,6 +71,16 @@ fun TodayTasksScreen(
                             }
                             OutlinedButton(onClick = onRefresh, enabled = !busy) {
                                 Text("Обновить задачи")
+                            }
+                        }
+                    }
+                }
+                if (briefing != null) {
+                    item {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Сводка: что сейчас и дальше", style = MaterialTheme.typography.titleMedium)
+                                Text(briefing.spokenBriefing, style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                     }

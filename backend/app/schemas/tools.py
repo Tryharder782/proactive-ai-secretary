@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Literal, Optional, Self
 from pydantic import BaseModel, Field, StrictInt, model_validator
 
 from app.schemas.function_parameters import to_function_parameters
+from app.services.recurrence import normalize_recurrence_rule
 
 # =============================================================================
 # 2. TOOL PARAMETER SCHEMAS FOR ORCHESTRATOR (`gemini-3.8-flash`)
@@ -61,14 +62,22 @@ class CreateTaskArgs(BaseModel):
         default=False,
         description="Allow 00:00-08:00 scheduling only when user explicitly overrides sleep protection."
     )
+    recurrence_rule: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Optional recurrence: daily, weekdays, weekends, weekly, or 'mon,wed,fri'."
+    )
 
     @model_validator(mode="after")
     def validate_intent(self) -> Self:
         if not self.title.strip():
             raise ValueError("A title is required")
+        self.recurrence_rule = normalize_recurrence_rule(self.recurrence_rule)
         if self.kind == "timer":
             if self.timer_seconds is None:
                 raise ValueError("timer_seconds is required for a timer")
+            if self.recurrence_rule is not None:
+                raise ValueError("Timers cannot have recurrence_rule")
             if (self.category != TaskCategoryEnum.LIFE or self.delegatable_to_ai
                     or self.escalation_level != EscalationLevelEnum.SOFT_PUSH or self.fallback_action is not None):
                 raise ValueError("A timer must be a nondelegated life countdown without study escalation")
@@ -294,7 +303,7 @@ class UpdateTaskArgs(BaseModel):
             if not self.title:
                 raise ValueError("title must not be blank")
         if isinstance(self.recurrence_rule, str):
-            self.recurrence_rule = self.recurrence_rule.strip().lower() or None
+            self.recurrence_rule = normalize_recurrence_rule(self.recurrence_rule)
         if not any(
             getattr(self, field) is not None
             for field in (
@@ -331,6 +340,7 @@ class PlanScheduleArgs(BaseModel):
     category: TaskCategoryEnum = Field(default=TaskCategoryEnum.PROJECT)
     preferred_start_iso: Optional[str] = Field(default=None, description="Candidate ISO start time.")
     duration_min: Optional[StrictInt] = Field(default=None, ge=5, le=240, description="Duration min; omit to estimate from history.")
+    include_briefing: bool = Field(default=False, description="Include current task, next up, free window & briefing.")
 
 
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [

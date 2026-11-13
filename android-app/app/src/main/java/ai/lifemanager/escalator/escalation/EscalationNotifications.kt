@@ -46,14 +46,16 @@ internal object EscalationNotifications {
             else if (Build.VERSION.SDK_INT >= 35) ActivityOptions.makeBasic()
                 .setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle() else null
         val pending = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE, options)
+        val fullScreenLock = stage.level == EscalationLevel.FULLSCREEN_LOCK
         val urgent = stage.level != EscalationLevel.SOFT_PUSH
         val builder = Notification.Builder(context, if (urgent) URGENT_CHANNEL else SOFT_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(if (urgent) "Пора заняться задачей" else "Напоминание о задаче")
+            .setContentTitle(if (fullScreenLock) "Критично: пора заняться задачей" else if (urgent) "Мягкое напоминание: пора начать" else "Напоминание о задаче")
             .setContentText(script(alarm, stage)).setStyle(Notification.BigTextStyle().bigText(script(alarm, stage)))
-            .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(pending).setOngoing(urgent).setAutoCancel(false)
-        if (urgent && notifications.canUseFullScreenIntent()) builder.setFullScreenIntent(pending, true)
+            .setCategory(if (fullScreenLock) Notification.CATEGORY_ALARM else Notification.CATEGORY_REMINDER)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(pending).setOngoing(fullScreenLock).setAutoCancel(!fullScreenLock)
+        if (fullScreenLock && notifications.canUseFullScreenIntent()) builder.setFullScreenIntent(pending, true)
         if (audioExists) EscalationPlayback.begin(playbackKey)
         try {
             // System notification delivery decides whether a full-screen activity may open.
@@ -79,6 +81,25 @@ internal object EscalationNotifications {
     fun dismiss(context: Context, alarm: StoredAlarm) {
         context.getSystemService(NotificationManager::class.java)?.cancel(alarm.taskId, ALERT_ID)
         EscalationPlayback.finishGeneration(alarm.generation)
+    }
+
+    fun showBriefingNudge(context: Context, spokenBriefing: String) {
+        val notifications = context.getSystemService(NotificationManager::class.java) ?: return
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ||
+            !notifications.areNotificationsEnabled()
+        ) {
+            return
+        }
+        channels(notifications)
+        val notification = Notification.Builder(context, SOFT_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("Сводка секретаря")
+            .setContentText(spokenBriefing)
+            .setStyle(Notification.BigTextStyle().bigText(spokenBriefing))
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .build()
+        notifications.notify("daily_briefing", ALERT_ID, notification)
     }
 
     fun playbackNotification(context: Context): Notification {

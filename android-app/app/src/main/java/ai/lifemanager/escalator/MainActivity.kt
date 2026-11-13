@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private val showMaterials = mutableStateOf(false)
     private val showTodayTasks = mutableStateOf(false)
     private val todayTasks = mutableStateOf<TodayTasksResponse?>(null)
+    private val scheduleBriefing = mutableStateOf<ai.lifemanager.escalator.net.dto.ScheduleBriefingResponse?>(null)
     private val activeDraftTaskId = mutableStateOf<String?>(null)
     private val activeDraftTaskTitle = mutableStateOf<String?>(null)
     private val activeDraftMarkdown = mutableStateOf<String?>(null)
@@ -167,6 +168,7 @@ class MainActivity : ComponentActivity() {
             } else if (showTodayTasks.value) {
                 TodayTasksScreen(
                     state = todayTasks.value,
+                    briefing = scheduleBriefing.value,
                     busy = busy.value,
                     message = message.value,
                     activeDraftTaskTitle = activeDraftTaskTitle.value,
@@ -574,6 +576,10 @@ class MainActivity : ComponentActivity() {
                 when (val res = restClient().fetchTodayTasks()) {
                     is BackendResult.Success -> todayTasks.value = res.value
                     is BackendResult.Failure -> message.value = res.message
+                }
+                val briefingRes = restClient().fetchScheduleBriefing()
+                if (briefingRes is BackendResult.Success) {
+                    scheduleBriefing.value = briefingRes.value
                 }
             } finally {
                 busy.value = false

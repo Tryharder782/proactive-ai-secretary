@@ -8,6 +8,7 @@ from app.config import MODEL_SUBAGENT_TUTOR
 from app.schemas.attachments import ImageMimeType, MAX_IMAGE_BASE64_CHARS, validate_image_attachment
 from app.schemas.persona import UserPersonaState
 from app.schemas.tools import EscalationLevelEnum
+from app.services.recurrence import normalize_recurrence_rule
 
 MAX_STUDY_MATERIAL_CHARS = 200_000
 IMPLICIT_CACHE_MIN_TOKENS = 1024
@@ -266,6 +267,8 @@ class UpdateTaskRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_nonempty(self) -> Self:
+        if self.recurrence_rule is not None:
+            self.recurrence_rule = normalize_recurrence_rule(self.recurrence_rule)
         if not any(
             getattr(self, field) is not None
             for field in (
@@ -300,6 +303,8 @@ class TaskLifecycleResponse(BaseModel):
     delegatable_to_ai: Optional[bool] = None
     recurrence_rule: Optional[str] = None
     already_terminal: bool = False
+    next_occurrence_id: Optional[str] = None
+    next_scheduled_at_iso: Optional[str] = None
 
 
 class ScheduleConflictItem(BaseModel):
@@ -331,6 +336,54 @@ class SchedulePlanResponse(BaseModel):
     conflicts: List[ScheduleConflictItem] = Field(default_factory=list)
     recommended_slots: List[ScheduleSlotSuggestion] = Field(default_factory=list)
     proactive_delegation_candidates: List[DelegationCandidateItem] = Field(default_factory=list)
+    briefing: Optional[Dict[str, Any]] = None
+
+
+class BriefingTaskItem(BaseModel):
+    task_id: str
+    title: str
+    category: str
+    status: str
+    scheduled_at_local_iso: str
+    ends_at_local_iso: str
+    duration_min: int
+    escalation_level: EscalationLevelEnum
+    criticality: Literal["ordinary", "critical"] = "ordinary"
+    recurrence_rule: Optional[str] = None
+
+
+class ScheduleBriefingResponse(BaseModel):
+    timezone: str
+    generated_at_local_iso: str
+    in_quiet_hours: bool = False
+    nudge_mode: Literal["quiet", "soft_nudge", "fullscreen_lock"] = "soft_nudge"
+    current_task: Optional[BriefingTaskItem] = None
+    next_task: Optional[BriefingTaskItem] = None
+    free_window_until_next_min: Optional[int] = None
+    upcoming_tasks: List[BriefingTaskItem] = Field(default_factory=list)
+    delegation_candidates: List[DelegationCandidateItem] = Field(default_factory=list)
+    spoken_briefing: str
+
+
+class RecurringAnchorItem(BaseModel):
+    id: str
+    title: str
+    category: str
+    local_start_hhmm: str
+    duration_min: int
+    recurrence_rule: str
+    escalation_level: EscalationLevelEnum
+    criticality: Literal["ordinary", "critical"] = "ordinary"
+    location: Optional[str] = None
+    notes: Optional[str] = None
+    is_active: bool = True
+
+
+class SeedAnchorsResponse(BaseModel):
+    seeded_count: int
+    materialized_count: int
+    anchors: List[RecurringAnchorItem] = Field(default_factory=list)
+
 
 
 

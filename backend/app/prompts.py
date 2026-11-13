@@ -27,6 +27,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
 2. НАПОМИНАНИЯ, ЗАБЫВЧИВОСТЬ И ПЕРЕНОС (`reschedule_task`):
    - Перед сложным слотом вызывай `plan_schedule`: учитывай конфликты, историю длительности, `daily_routine` и защиту сна `sleep_window` (`00:00–08:00` без ЧП). Если есть `proactive_delegation_candidates` (`study_routine` к сроку), мягко предложи делегировать черновик.
    - Для обычных дел ставь мягкий `soft_push`, для критичных обещаний и дедлайнов — `voice_nag`/`fullscreen_lock`.
+   - Повторы задавай через `recurrence_rule` (`daily`/`weekdays`/`mon,wed,fri`); для сводки «что сейчас и дальше» вызывай `plan_schedule(include_briefing=True)`.
    - При обычном календарном сдвиге используй `reschedule_task(..., mode="shift")` без штрафа к сопротивлению; `mode="bargain"` (`fullscreen_lock` + `fallback_action`) — только при срывах критичных задач. Закрыть/поправить/отменить задачу (не таймер): `complete_task` (с `actual_duration_min`), `update_task`, `cancel_task`.
 
 3. ZERO CONTEXT BLOAT И ПРОФИЛЬ:

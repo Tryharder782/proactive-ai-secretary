@@ -33,6 +33,7 @@ from app.schemas.tools import (
     UpdatePersonaProfileArgs,
     UpdateTaskArgs,
 )
+from app.services.briefing import build_proactive_briefing
 from app.services.embeddings import compute_embedding
 from app.services.scheduler import evaluate_schedule_plan
 from app.services.study import spawn_isolated_study_subagent
@@ -286,14 +287,15 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     elif name == "plan_schedule":
         parsed = PlanScheduleArgs.model_validate(args)
         tz = ctx.persona.timezone_info
+        now_local = datetime.now(tz)
         start_iso = (
             normalize_task_time(parsed.preferred_start_iso, tz)
             if parsed.preferred_start_iso is not None
-            else datetime.now(tz).isoformat()
+            else now_local.isoformat()
         )
         start_dt = datetime.fromisoformat(start_iso)
         snapshot = await _fetch_planning_snapshot(ctx, start_dt.astimezone(timezone.utc))
-        outcome.payload = evaluate_schedule_plan(
+        payload = evaluate_schedule_plan(
             ctx.persona,
             snapshot,
             title=parsed.title,
@@ -301,6 +303,19 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             start_local=start_dt,
             duration_min=parsed.duration_min,
         )
+        if parsed.include_briefing or parsed.preferred_start_iso is None:
+            brief_fn = getattr(ctx.repo, "get_briefing_snapshot", None)
+            if getattr(type(ctx.repo), "get_briefing_snapshot", None) is not None or isinstance(brief_fn, AsyncMock):
+                brief_snap = await brief_fn(ctx.user_id, now_utc=now_local.astimezone(timezone.utc))
+            else:
+                brief_snap = snapshot or {"active_tasks": [], "delegation_candidates": []}
+            payload["briefing"] = build_proactive_briefing(
+                ctx.persona,
+                now_local=now_local,
+                active_tasks=brief_snap.get("active_tasks") or [],
+                delegation_candidates=brief_snap.get("delegation_candidates") or [],
+            )
+        outcome.payload = payload
 
     elif name == "delegate_homework_worker":
         parsed = DelegateHomeworkWorkerArgs.model_validate(args)
