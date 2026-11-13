@@ -1075,6 +1075,55 @@ class MemoryRepository:
                 "next_scheduled_at_iso": next_occ_iso,
             }
 
+    async def find_recent_pending_task_candidates(
+        self,
+        user_id: UUID,
+        *,
+        window_seconds: int = 45,
+        owner_timezone: ZoneInfo,
+    ) -> list[dict[str, Any]]:
+        """Fetches recently created active non-timer tasks for split-utterance dedupe/merge."""
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT
+                    id::text AS task_id,
+                    title,
+                    category::text AS category,
+                    scheduled_at,
+                    duration_min,
+                    escalation_level::text AS escalation_level,
+                    delegatable_to_ai,
+                    fallback_action,
+                    recurrence_rule,
+                    EXTRACT(EPOCH FROM (NOW() - created_at))::float AS age_seconds
+                FROM tasks_state_machine
+                WHERE user_id = $1
+                  AND timer_seconds IS NULL
+                  AND status IN ('pending', 'delegated')
+                  AND created_at >= NOW() - make_interval(secs => $2)
+                ORDER BY created_at DESC
+                LIMIT 5
+                """,
+                user_id,
+                float(max(1, int(window_seconds))),
+            )
+        return [
+            {
+                "task_id": row["task_id"],
+                "title": row["title"],
+                "category": row["category"],
+                "scheduled_dt": row["scheduled_at"].astimezone(owner_timezone),
+                "duration_min": int(row["duration_min"]),
+                "escalation_level": row["escalation_level"],
+                "delegatable_to_ai": bool(row["delegatable_to_ai"]),
+                "fallback_action": row["fallback_action"],
+                "recurrence_rule": row["recurrence_rule"],
+                "age_seconds": max(0.0, float(row["age_seconds"] or 0.0)),
+            }
+            for row in rows
+        ]
+
     async def update_task_record(
         self, user_id: UUID, args: UpdateTaskArgs, owner_timezone: ZoneInfo
     ) -> dict[str, Any]:

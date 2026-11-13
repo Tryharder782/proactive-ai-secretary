@@ -3,6 +3,7 @@
 import json
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from math import ceil
@@ -38,6 +39,11 @@ from app.services.embeddings import compute_embedding
 from app.services.scheduler import evaluate_schedule_plan
 from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
+from app.services.task_dedupe import (
+    SPLIT_CONTINUATION_WINDOW_SECONDS,
+    RecentTaskCandidate,
+    decide_task_merge,
+)
 from app.services.task_schedule import normalize_task_time
 from app.services.timer_labels import creation_labels, cancellation_label
 from app.services.questions import answer_question
@@ -57,6 +63,188 @@ class ToolContext:
     recognized_text: str = ""
     recognition_complete: bool = True
     usage_meter: UsageMeter | None = None
+    recent_created_tasks: list[RecentTaskCandidate] = field(default_factory=list)
+    create_task_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+def _optional_repo_method(repo: Any, name: str) -> Any | None:
+    fn = getattr(repo, name, None)
+    if getattr(type(repo), name, None) is not None or isinstance(fn, AsyncMock):
+        return fn
+    return None
+
+
+def _record_recent_task(ctx: ToolContext, candidate: RecentTaskCandidate) -> None:
+    ctx.recent_created_tasks = [c for c in ctx.recent_created_tasks if c.task_id != candidate.task_id]
+    ctx.recent_created_tasks.append(candidate)
+    if len(ctx.recent_created_tasks) > 10:
+        ctx.recent_created_tasks = ctx.recent_created_tasks[-10:]
+
+
+def _remove_recent_task(ctx: ToolContext, task_id: str | None) -> None:
+    if task_id:
+        ctx.recent_created_tasks = [c for c in ctx.recent_created_tasks if c.task_id != task_id]
+
+
+def _sync_recent_task_after_update(ctx: ToolContext, result: dict[str, Any]) -> None:
+    task_id = result.get("task_id")
+    if not task_id:
+        return
+    for cand in ctx.recent_created_tasks:
+        if cand.task_id != task_id:
+            continue
+        if result.get("title"):
+            cand.title = result["title"]
+        if result.get("category"):
+            cand.category = result["category"]
+        if result.get("scheduled_at_iso"):
+            cand.scheduled_dt = datetime.fromisoformat(result["scheduled_at_iso"])
+        if result.get("duration_min") is not None:
+            cand.duration_min = int(result["duration_min"])
+        if result.get("escalation_level"):
+            cand.escalation_level = result["escalation_level"]
+        if "recurrence_rule" in result:
+            cand.recurrence_rule = result.get("recurrence_rule")
+        cand.created_monotonic = time.monotonic()
+        break
+
+
+async def _gather_recent_candidates(ctx: ToolContext) -> list[RecentTaskCandidate]:
+    session_by_id = {c.task_id: c for c in ctx.recent_created_tasks}
+    find_fn = _optional_repo_method(ctx.repo, "find_recent_pending_task_candidates")
+    if find_fn is None:
+        return list(reversed(ctx.recent_created_tasks))
+    rows = await find_fn(
+        ctx.user_id,
+        window_seconds=int(SPLIT_CONTINUATION_WINDOW_SECONDS),
+        owner_timezone=ctx.persona.timezone_info,
+    )
+    candidates: list[RecentTaskCandidate] = []
+    for row in rows:
+        sess = session_by_id.get(row["task_id"])
+        candidates.append(
+            RecentTaskCandidate(
+                task_id=row["task_id"],
+                title=row["title"],
+                category=row["category"],
+                scheduled_dt=row["scheduled_dt"],
+                duration_min=int(row["duration_min"]),
+                escalation_level=row["escalation_level"],
+                delegatable_to_ai=bool(row.get("delegatable_to_ai", False)),
+                fallback_action=row.get("fallback_action"),
+                recurrence_rule=row.get("recurrence_rule"),
+                recognized_text=sess.recognized_text if sess is not None else "",
+                age_seconds=float(row.get("age_seconds", 0.0)),
+                created_monotonic=sess.created_monotonic if sess is not None else None,
+            )
+        )
+    return candidates
+
+
+async def _try_merge_or_deduplicate_task(
+    ctx: ToolContext,
+    parsed: CreateTaskArgs,
+    scheduled_dt: datetime,
+) -> tuple[str | None, CreateTaskArgs, datetime, dict[str, Any] | None, dict[str, Any], "ToolOutcome | None"]:
+    candidates = await _gather_recent_candidates(ctx)
+    decision = decide_task_merge(
+        parsed=parsed,
+        scheduled_dt=scheduled_dt,
+        candidates=candidates,
+        recognized_text=ctx.recognized_text,
+    )
+    if decision is None:
+        return None, parsed, scheduled_dt, None, {}, None
+
+    cand = decision.candidate
+    effective_dt = decision.scheduled_dt
+    effective_iso = effective_dt.isoformat()
+    effective_parsed = parsed.model_copy(
+        update={
+            "title": decision.title,
+            "category": decision.category,
+            "scheduled_at_iso": effective_iso,
+            "duration_min": decision.duration_min,
+            "escalation_level": decision.escalation_level,
+            "delegatable_to_ai": cand.delegatable_to_ai,
+            "fallback_action": decision.fallback_action,
+            "recurrence_rule": decision.recurrence_rule,
+        }
+    )
+    plan, sleep_err = await _evaluate_task_slot(
+        ctx,
+        title=effective_parsed.title,
+        category=effective_parsed.category.value,
+        start_dt=effective_dt,
+        duration_min=effective_parsed.duration_min,
+        allow_sleep_window=effective_parsed.allow_sleep_window,
+        exclude_task_id=cand.task_id,
+    )
+    if sleep_err is not None:
+        return None, parsed, scheduled_dt, None, {}, sleep_err
+
+    schedule_changed = abs((effective_dt - cand.scheduled_dt).total_seconds()) >= 1.0
+    needs_update = (
+        effective_parsed.title != cand.title
+        or effective_parsed.category.value != cand.category
+        or schedule_changed
+        or parsed.deadline_iso is not None
+        or effective_parsed.duration_min != cand.duration_min
+        or effective_parsed.escalation_level.value != cand.escalation_level
+        or (effective_parsed.fallback_action is not None and effective_parsed.fallback_action != cand.fallback_action)
+        or (effective_parsed.recurrence_rule is not None and effective_parsed.recurrence_rule != cand.recurrence_rule)
+    )
+    if needs_update:
+        update_args = UpdateTaskArgs(
+            task_id=cand.task_id,
+            title=effective_parsed.title if effective_parsed.title != cand.title else None,
+            category=effective_parsed.category if effective_parsed.category.value != cand.category else None,
+            scheduled_at_iso=effective_iso if schedule_changed else None,
+            deadline_iso=parsed.deadline_iso,
+            duration_min=effective_parsed.duration_min if effective_parsed.duration_min != cand.duration_min else None,
+            escalation_level=effective_parsed.escalation_level
+            if effective_parsed.escalation_level.value != cand.escalation_level
+            else None,
+            fallback_action=effective_parsed.fallback_action
+            if (effective_parsed.fallback_action is not None and effective_parsed.fallback_action != cand.fallback_action)
+            else None,
+            recurrence_rule=effective_parsed.recurrence_rule
+            if (effective_parsed.recurrence_rule is not None and effective_parsed.recurrence_rule != cand.recurrence_rule)
+            else None,
+            allow_sleep_window=parsed.allow_sleep_window,
+        )
+        update_fn = _optional_repo_method(ctx.repo, "update_task_record")
+        if update_fn is not None:
+            upd = await update_fn(ctx.user_id, update_args, ctx.persona.timezone_info)
+            if isinstance(upd, dict) and "error" in upd:
+                return None, parsed, scheduled_dt, None, {}, None
+
+    combined_recognition = (
+        f"{cand.recognized_text} {ctx.recognized_text}".strip()
+        if cand.recognized_text and ctx.recognized_text
+        else (ctx.recognized_text or cand.recognized_text)
+    )
+    _record_recent_task(
+        ctx,
+        RecentTaskCandidate(
+            task_id=cand.task_id,
+            title=effective_parsed.title,
+            category=effective_parsed.category.value,
+            scheduled_dt=effective_dt,
+            duration_min=effective_parsed.duration_min,
+            escalation_level=effective_parsed.escalation_level.value,
+            delegatable_to_ai=cand.delegatable_to_ai,
+            fallback_action=effective_parsed.fallback_action,
+            recurrence_rule=effective_parsed.recurrence_rule,
+            recognized_text=combined_recognition,
+            created_monotonic=time.monotonic(),
+        ),
+    )
+    dedupe_meta = {
+        "deduplicated": True,
+        "merged_with_previous": decision.reason == "merged_fragment",
+    }
+    return cand.task_id, effective_parsed, effective_dt, plan, dedupe_meta, None
 
 
 @dataclass
@@ -246,19 +434,45 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         scheduled_dt = datetime.fromisoformat(parsed.scheduled_at_iso)
 
         plan: dict[str, Any] | None = None
+        dedupe_meta: dict[str, Any] = {}
+        task_id: str | None = None
         if parsed.kind == "task":
-            plan, sleep_err = await _evaluate_task_slot(
-                ctx,
-                title=parsed.title,
-                category=parsed.category.value,
-                start_dt=scheduled_dt,
-                duration_min=parsed.duration_min,
-                allow_sleep_window=parsed.allow_sleep_window,
-            )
-            if sleep_err is not None:
-                return sleep_err
-
-        task_id = await ctx.repo.create_task_record(ctx.user_id, parsed)
+            async with ctx.create_task_lock:
+                task_id, parsed, scheduled_dt, plan, dedupe_meta, early_err = await _try_merge_or_deduplicate_task(
+                    ctx, parsed, scheduled_dt
+                )
+                if early_err is not None:
+                    return early_err
+                if task_id is None:
+                    plan, sleep_err = await _evaluate_task_slot(
+                        ctx,
+                        title=parsed.title,
+                        category=parsed.category.value,
+                        start_dt=scheduled_dt,
+                        duration_min=parsed.duration_min,
+                        allow_sleep_window=parsed.allow_sleep_window,
+                    )
+                    if sleep_err is not None:
+                        return sleep_err
+                    task_id = await ctx.repo.create_task_record(ctx.user_id, parsed)
+                    _record_recent_task(
+                        ctx,
+                        RecentTaskCandidate(
+                            task_id=task_id,
+                            title=parsed.title,
+                            category=parsed.category.value,
+                            scheduled_dt=scheduled_dt,
+                            duration_min=parsed.duration_min,
+                            escalation_level=parsed.escalation_level.value,
+                            delegatable_to_ai=parsed.delegatable_to_ai,
+                            fallback_action=parsed.fallback_action,
+                            recurrence_rule=parsed.recurrence_rule,
+                            recognized_text=ctx.recognized_text,
+                            created_monotonic=time.monotonic(),
+                        ),
+                    )
+        else:
+            task_id = await ctx.repo.create_task_record(ctx.user_id, parsed)
         outcome.payload = {
             "status": "created",
             "task_id": task_id,
@@ -270,6 +484,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             "duration_min": parsed.duration_min,
             "escalation_level": parsed.escalation_level.value,
             "timer_seconds": parsed.timer_seconds,
+            **dedupe_meta,
         }
         if plan is not None:
             _attach_plan_advisories(outcome.payload, plan)
@@ -306,8 +521,8 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             duration_min=parsed.duration_min,
         )
         if parsed.include_briefing or parsed.preferred_start_iso is None:
-            brief_fn = getattr(ctx.repo, "get_briefing_snapshot", None)
-            if getattr(type(ctx.repo), "get_briefing_snapshot", None) is not None or isinstance(brief_fn, AsyncMock):
+            brief_fn = _optional_repo_method(ctx.repo, "get_briefing_snapshot")
+            if brief_fn is not None:
                 brief_snap = await brief_fn(ctx.user_id, now_utc=now_local.astimezone(timezone.utc))
             else:
                 brief_snap = snapshot or {"active_tasks": [], "delegation_candidates": []}
@@ -373,6 +588,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 {**result, "message": result.get("message", "Уточните задачу для завершения.")},
                 is_error=True,
             )
+        _remove_recent_task(ctx, result.get("task_id"))
         outcome.payload = result
 
     elif name == "update_task":
@@ -398,6 +614,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 {**result, "message": result.get("message", "Уточните задачу для обновления.")},
                 is_error=True,
             )
+        _sync_recent_task_after_update(ctx, result)
         outcome.payload = result
         if plan is not None:
             _attach_plan_advisories(outcome.payload, plan)
@@ -421,6 +638,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 {**result, "message": result.get("message", "Уточните задачу для отмены.")},
                 is_error=True,
             )
+        _remove_recent_task(ctx, result.get("task_id"))
         outcome.payload = result
 
     elif name == "sync_android_alarm_state":

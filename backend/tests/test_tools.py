@@ -282,9 +282,14 @@ async def test_create_task_timer_shifts_now_schedule_and_computes_timer_seconds(
 
 
 async def test_create_task_propagates_category_to_payload_and_alarm_directive(ctx: ToolContext) -> None:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
 
-    future_iso = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    future_iso = (
+        (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1))
+        .replace(hour=14, minute=0, second=0, microsecond=0)
+        .isoformat()
+    )
     result = await dispatch(
         "create_task",
         {
@@ -300,3 +305,235 @@ async def test_create_task_propagates_category_to_payload_and_alarm_directive(ct
     assert result.payload["category"] == "life"
     assert result.alarm_directive is not None
     assert result.alarm_directive.category == "life"
+
+
+async def test_create_task_merges_incomplete_stub_continuation_and_preserves_time(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    ctx.repo.create_task_record = AsyncMock(return_value="11111111-1111-1111-1111-111111111111")
+    ctx.repo.update_task_record = AsyncMock(return_value={"status": "pending", "task_id": "11111111-1111-1111-1111-111111111111"})
+
+    base_jst = (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1)).replace(
+        hour=14, minute=0, second=0, microsecond=0
+    )
+    t_plus_10 = (base_jst + timedelta(minutes=10)).isoformat()
+    t_now = (base_jst + timedelta(minutes=1)).isoformat()
+
+    ctx.recognized_text = "Напомни через 10 минут пойти"
+    first = await dispatch(
+        "create_task",
+        {
+            "title": "Пойти",
+            "category": "life",
+            "scheduled_at_iso": t_plus_10,
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not first.is_error
+    assert first.payload["task_id"] == "11111111-1111-1111-1111-111111111111"
+
+    ctx.recognized_text = "выкидывать мусор"
+    second = await dispatch(
+        "create_task",
+        {
+            "title": "Выкидывать мусор",
+            "category": "life",
+            "scheduled_at_iso": t_now,
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not second.is_error
+    assert ctx.repo.create_task_record.await_count == 1
+    assert ctx.repo.update_task_record.await_count == 1
+    upd_args = ctx.repo.update_task_record.await_args.args[1]
+    assert upd_args.title == "Пойти выкидывать мусор"
+    assert second.payload["status"] == "created"
+    assert second.payload["task_id"] == "11111111-1111-1111-1111-111111111111"
+    assert second.payload["title"] == "Пойти выкидывать мусор"
+    assert second.payload["scheduled_at"] == t_plus_10
+    assert second.payload["merged_with_previous"] is True
+    assert second.payload["deduplicated"] is True
+    assert second.alarm_directive is not None
+    assert second.alarm_directive.task_id == "11111111-1111-1111-1111-111111111111"
+    assert second.alarm_directive.tts_kick_script == "Пора: Пойти выкидывать мусор"
+
+
+async def test_create_task_updates_time_when_continuation_gives_explicit_time(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    ctx.repo.create_task_record = AsyncMock(return_value="22222222-2222-2222-2222-222222222222")
+    ctx.repo.update_task_record = AsyncMock(return_value={"status": "pending", "task_id": "22222222-2222-2222-2222-222222222222"})
+
+    base_jst = (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1)).replace(
+        hour=14, minute=0, second=0, microsecond=0
+    )
+    t_initial = (base_jst + timedelta(minutes=2)).isoformat()
+    t_explicit = (base_jst + timedelta(minutes=25)).isoformat()
+
+    ctx.recognized_text = "Напомни пойти"
+    await dispatch(
+        "create_task",
+        {
+            "title": "Пойти",
+            "category": "life",
+            "scheduled_at_iso": t_initial,
+            "duration_min": 10,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+
+    ctx.recognized_text = "выкинуть мусор через 25 минут"
+    second = await dispatch(
+        "create_task",
+        {
+            "title": "Выкинуть мусор",
+            "category": "life",
+            "scheduled_at_iso": t_explicit,
+            "duration_min": 10,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not second.is_error
+    assert ctx.repo.create_task_record.await_count == 1
+    assert second.payload["title"] == "Пойти выкинуть мусор"
+    assert second.payload["scheduled_at"] == t_explicit
+    upd_args = ctx.repo.update_task_record.await_args.args[1]
+    assert upd_args.scheduled_at_iso == t_explicit
+
+
+async def test_create_task_deduplicates_near_duplicate_variants(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    ctx.repo.create_task_record = AsyncMock(return_value="33333333-3333-3333-3333-333333333333")
+    ctx.repo.update_task_record = AsyncMock(return_value={"status": "pending", "task_id": "33333333-3333-3333-3333-333333333333"})
+
+    base_jst = (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1)).replace(
+        hour=14, minute=0, second=0, microsecond=0
+    )
+    t_slot = (base_jst + timedelta(minutes=10)).isoformat()
+
+    ctx.recognized_text = "Напомни через 10 минут выкинуть мусор"
+    await dispatch(
+        "create_task",
+        {
+            "title": "Выкинуть мусор",
+            "category": "life",
+            "scheduled_at_iso": t_slot,
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+
+    ctx.recognized_text = "выкидывать мусор"
+    second = await dispatch(
+        "create_task",
+        {
+            "title": "Выкидывать мусор",
+            "category": "life",
+            "scheduled_at_iso": t_slot,
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not second.is_error
+    assert ctx.repo.create_task_record.await_count == 1
+    assert second.payload["task_id"] == "33333333-3333-3333-3333-333333333333"
+    assert second.payload["deduplicated"] is True
+    assert second.payload["merged_with_previous"] is False
+
+
+async def test_create_task_keeps_distinct_complete_tasks_separate(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    ctx.repo.create_task_record = AsyncMock(side_effect=["id-1", "id-2", "id-3", "id-4", "id-5"])
+    base_jst = (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1)).replace(
+        hour=14, minute=0, second=0, microsecond=0
+    )
+    t_slot = (base_jst + timedelta(minutes=15)).isoformat()
+
+    for spoken, title in [
+        ("Напомни позвонить другу", "Позвонить другу"),
+        ("Проверить почту", "Проверить почту"),
+        ("Пойти домой", "Пойти домой"),
+        ("Лабораторная работа 1", "Лабораторная работа 1"),
+        ("Лабораторная работа 2", "Лабораторная работа 2"),
+    ]:
+        ctx.recognized_text = spoken
+        res = await dispatch(
+            "create_task",
+            {
+                "title": title,
+                "category": "life",
+                "scheduled_at_iso": t_slot,
+                "duration_min": 15,
+                "escalation_level": "soft_push",
+            },
+            ctx,
+        )
+        assert not res.is_error
+        assert "deduplicated" not in res.payload
+
+    assert ctx.repo.create_task_record.await_count == 5
+
+
+async def test_create_task_merge_preserves_waking_slot_over_sleep_guess(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    ctx.repo.create_task_record = AsyncMock(return_value="44444444-4444-4444-4444-444444444444")
+    ctx.repo.update_task_record = AsyncMock(
+        return_value={"status": "pending", "task_id": "44444444-4444-4444-4444-444444444444"}
+    )
+
+    tomorrow_jst = (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1)).replace(
+        hour=23, minute=20, second=0, microsecond=0
+    )
+    sleep_guess_iso = (tomorrow_jst + timedelta(minutes=55)).isoformat()
+
+    ctx.recognized_text = "Напомни в 23:20 пойти"
+    first = await dispatch(
+        "create_task",
+        {
+            "title": "Пойти",
+            "category": "life",
+            "scheduled_at_iso": tomorrow_jst.isoformat(),
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not first.is_error
+
+    ctx.recognized_text = "выкидывать мусор"
+    second = await dispatch(
+        "create_task",
+        {
+            "title": "Выкидывать мусор",
+            "category": "life",
+            "scheduled_at_iso": sleep_guess_iso,
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not second.is_error
+    assert second.payload["task_id"] == "44444444-4444-4444-4444-444444444444"
+    assert second.payload["title"] == "Пойти выкидывать мусор"
+    assert second.payload["scheduled_at"] == tomorrow_jst.isoformat()

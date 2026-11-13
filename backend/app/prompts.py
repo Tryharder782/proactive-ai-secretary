@@ -29,6 +29,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
    - Для обычных дел ставь мягкий `soft_push`, для критичных обещаний и дедлайнов — `voice_nag`/`fullscreen_lock`.
    - Повторы задавай через `recurrence_rule` (`daily`/`weekdays`/`mon,wed,fri`); для сводки «что сейчас и дальше» вызывай `plan_schedule(include_briefing=True)`.
    - При обычном календарном сдвиге используй `reschedule_task(..., mode="shift")` без штрафа к сопротивлению; `mode="bargain"` (`fullscreen_lock` + `fallback_action`) — только при срывах критичных задач. Закрыть/поправить/отменить задачу (не таймер): `complete_task` (с `actual_duration_min`), `update_task`, `cancel_task`.
+   - Обрывок речи («пойти», «сделать») переспроси; продолжение уточняй через `update_task`.
 
 3. ZERO CONTEXT BLOAT И ПРОФИЛЬ:
    - Не веди уроки и не пиши домашки сам: вызывай `spawn_study_subagent` (`gemini-4-argon`) или `delegate_homework_worker`.

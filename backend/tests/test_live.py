@@ -221,7 +221,10 @@ async def test_audio_transcripts_and_multiple_turns_keep_dynamic_state_out_of_sy
     assert "ACTIVE_TASKS_36H" not in config.system_instruction.parts[0].text
     assert "RUNTIME_STATE" not in config.system_instruction.parts[0].text
     assert config.thinking_config.include_thoughts is False
-    assert config.realtime_input_config.automatic_activity_detection.silence_duration_ms == 400
+    aad = config.realtime_input_config.automatic_activity_detection
+    assert aad.silence_duration_ms == 950
+    assert aad.end_of_speech_sensitivity == types.EndSensitivity.END_SENSITIVITY_LOW
+    assert aad.prefix_padding_ms == 100
     dynamic = session.send_client_content.await_args.kwargs
     assert dynamic["turn_complete"] is False
     assert "ACTIVE_TASKS_36H" in dynamic["turns"].parts[0].text
@@ -394,7 +397,7 @@ async def test_round_budget_resets_after_completed_turn(setup_live: tuple) -> No
         setup_live,
         [
             [tool_message("create_task", "first", ARGS["create_task"]), {"server_content": {"turn_complete": True}}],
-            [tool_message("create_task", "second", ARGS["create_task"])],
+            [tool_message("create_task", "second", {**ARGS["create_task"], "title": "Проверить почту"})],
             [],
         ],
     )
@@ -453,3 +456,68 @@ async def test_live_emits_tool_running_turn_state_when_provider_calls_tool(setup
     _, phone, _, _ = setup_live
     await run_bridge(setup_live, [[tool_message("create_task", "call-1", ARGS["create_task"])], []])
     assert {"type": "turn_state", "state": "tool_running", "source": "provider"} in phone.json
+
+
+async def test_live_merges_pause_split_create_task_turns_into_single_task(setup_live: tuple) -> None:
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    _, phone, repo, _ = setup_live
+    repo.update_task_record = AsyncMock(return_value={"status": "pending", "task_id": TASK_ID})
+    tz = ZoneInfo("Asia/Tokyo")
+    base_jst = (datetime.now(tz) + timedelta(days=1)).replace(hour=14, minute=0, second=0, microsecond=0)
+    t_plus_10 = (base_jst + timedelta(minutes=10)).isoformat()
+    t_now = (base_jst + timedelta(minutes=1)).isoformat()
+
+    batches = [
+        [
+            {"server_content": {"input_transcription": {"text": "Напомни через 10 минут пойти", "finished": True}}},
+            tool_message(
+                "create_task",
+                "call-1",
+                {
+                    "title": "Пойти",
+                    "category": "life",
+                    "scheduled_at_iso": t_plus_10,
+                    "duration_min": 15,
+                    "escalation_level": "soft_push",
+                },
+            ),
+            {"server_content": {"turn_complete": True}},
+        ],
+        [
+            {"server_content": {"input_transcription": {"text": "выкидывать мусор", "finished": True}}},
+            tool_message(
+                "create_task",
+                "call-2",
+                {
+                    "title": "Выкидывать мусор",
+                    "category": "life",
+                    "scheduled_at_iso": t_now,
+                    "duration_min": 15,
+                    "escalation_level": "soft_push",
+                },
+            ),
+            {"server_content": {"turn_complete": True}},
+        ],
+        [],
+    ]
+    await run_bridge(setup_live, batches)
+
+    repo.create_task_record.assert_awaited_once()
+    repo.update_task_record.assert_awaited_once()
+    upd_args = repo.update_task_record.await_args.args[1]
+    assert upd_args.task_id == TASK_ID
+    assert upd_args.title == "Пойти выкидывать мусор"
+
+    results = [msg for msg in phone.json if msg["type"] == "tool_result"]
+    assert len(results) == 2
+    assert results[0]["ok"] and results[1]["ok"]
+    assert results[1]["result"]["status"] == "created"
+    assert results[1]["result"]["task_id"] == TASK_ID
+    assert results[1]["result"]["title"] == "Пойти выкидывать мусор"
+    assert results[1]["result"]["scheduled_at"] == t_plus_10
+    assert results[1]["result"]["merged_with_previous"] is True
+    assert results[1]["result"]["deduplicated"] is True
+    assert results[1]["result"]["alarm_directive"]["task_id"] == TASK_ID
+    assert results[1]["result"]["alarm_directive"]["tts_kick_script"] == "Пора: Пойти выкидывать мусор"

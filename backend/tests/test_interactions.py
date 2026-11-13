@@ -68,12 +68,12 @@ def completed(identifier: str, text: str = "Принято.") -> dict:
     }
 
 
-def task_call(identifier: str) -> dict:
+def task_call(identifier: str, title: str = "Сети") -> dict:
     return {
         "type": "function_call",
         "id": identifier,
         "name": "create_task",
-        "arguments": {"title": "Сети", "category": "study_exam", "scheduled_at_iso": "2026-11-04T18:00:00+09:00"},
+        "arguments": {"title": title, "category": "study_exam", "scheduled_at_iso": "2026-11-04T18:00:00+09:00"},
     }
 
 
@@ -86,7 +86,7 @@ async def test_orchestrator_tool_rounds_and_chaining(
     persona: UserPersonaState,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls = [task_call(f"call-{index}") for index in range(rounds)]
+    calls = [task_call(f"call-{index}", f"Сети {index}") for index in range(rounds)]
     # Include prior steps in later responses to guard against repeated side effects.
     script = [
         {"id": f"turn-{index}", "status": "requires_action", "steps": calls[: index + 1]} for index in range(rounds)
@@ -346,7 +346,7 @@ async def test_tool_round_cap_rejects_pending_calls_without_extra_side_effects(
     app, repo = tool_app
     state.settings.max_tool_rounds = limit
     script = [
-        {"id": f"turn-{i}", "status": "requires_action", "steps": [task_call(f"call-{i}")]} for i in range(limit + 1)
+        {"id": f"turn-{i}", "status": "requires_action", "steps": [task_call(f"call-{i}", f"Сети {i}")]} for i in range(limit + 1)
     ] + [completed("limit-closed", "Не следует использовать этот ответ как подтверждение.")]
     client = FakeLLMClient(script)
     state.genai_client = client

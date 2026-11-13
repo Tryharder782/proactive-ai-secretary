@@ -211,3 +211,136 @@ async def test_task_lifecycle_http_endpoints_enforce_ownership_and_validation(
 
         cancel_closed = await client.post(f"/api/v1/tasks/{task_id}/cancel", json={"reason": "Поздно"})
         assert cancel_closed.status_code == 409
+
+
+@pytest.mark.integration
+async def test_create_task_merges_split_utterances_in_postgres_across_contexts(
+    database_repo: DatabaseRepo,
+    state: AppState,  # noqa: F811
+) -> None:
+    from datetime import timedelta
+
+    repo, conn = database_repo
+    owner = uuid4()
+    persona, _ = await repo.get_persona_and_active_slice(owner)
+    base_jst = (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1)).replace(
+        hour=14, minute=0, second=0, microsecond=0
+    )
+    t_plus_10 = base_jst + timedelta(minutes=10)
+    t_now = base_jst + timedelta(minutes=1)
+
+    ctx1 = ToolContext(owner, persona, repo, state, recognized_text="Напомни через 10 минут пойти")
+    first = await dispatch(
+        "create_task",
+        {
+            "title": "Пойти",
+            "category": "life",
+            "scheduled_at_iso": t_plus_10.isoformat(),
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx1,
+    )
+    assert not first.is_error
+    first_id = first.payload["task_id"]
+
+    ctx2 = ToolContext(owner, persona, repo, state, recognized_text="выкидывать мусор")
+    second = await dispatch(
+        "create_task",
+        {
+            "title": "Выкидывать мусор",
+            "category": "life",
+            "scheduled_at_iso": t_now.isoformat(),
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx2,
+    )
+    assert not second.is_error
+    assert second.payload["task_id"] == first_id
+    assert second.payload["title"] == "Пойти выкидывать мусор"
+    assert second.payload["merged_with_previous"] is True
+    assert second.payload["deduplicated"] is True
+
+    rows = await conn.fetch(
+        "SELECT id::text, title, scheduled_at, status::text FROM tasks_state_machine WHERE user_id=$1 ORDER BY created_at ASC",
+        owner,
+    )
+    assert len(rows) == 1
+    assert rows[0]["id"] == first_id
+    assert rows[0]["title"] == "Пойти выкидывать мусор"
+    assert rows[0]["status"] == "pending"
+    assert abs((rows[0]["scheduled_at"] - t_plus_10).total_seconds()) < 2
+
+
+@pytest.mark.integration
+async def test_create_task_does_not_merge_cancelled_or_distinct_tasks_in_postgres(
+    database_repo: DatabaseRepo,
+    state: AppState,  # noqa: F811
+) -> None:
+    from datetime import timedelta
+
+    repo, conn = database_repo
+    owner = uuid4()
+    persona, _ = await repo.get_persona_and_active_slice(owner)
+    base_jst = (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1)).replace(
+        hour=14, minute=0, second=0, microsecond=0
+    )
+    t_slot = (base_jst + timedelta(minutes=20)).isoformat()
+
+    ctx1 = ToolContext(owner, persona, repo, state, recognized_text="Напомни пойти")
+    stub = await dispatch(
+        "create_task",
+        {
+            "title": "Пойти",
+            "category": "life",
+            "scheduled_at_iso": t_slot,
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx1,
+    )
+    assert not stub.is_error
+
+    cancelled = await dispatch("cancel_task", {"task_id": stub.payload["task_id"], "reason": "Оговорка"}, ctx1)
+    assert not cancelled.is_error
+
+    ctx2 = ToolContext(owner, persona, repo, state, recognized_text="Купить молоко")
+    milk = await dispatch(
+        "create_task",
+        {
+            "title": "Купить молоко",
+            "category": "life",
+            "scheduled_at_iso": t_slot,
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx2,
+    )
+    assert not milk.is_error
+    assert milk.payload["task_id"] != stub.payload["task_id"]
+
+    ctx3 = ToolContext(owner, persona, repo, state, recognized_text="Проверить почту")
+    mail = await dispatch(
+        "create_task",
+        {
+            "title": "Проверить почту",
+            "category": "life",
+            "scheduled_at_iso": t_slot,
+            "duration_min": 15,
+            "escalation_level": "soft_push",
+        },
+        ctx3,
+    )
+    assert not mail.is_error
+    assert mail.payload["task_id"] != milk.payload["task_id"]
+
+    rows = await conn.fetch(
+        "SELECT title, status::text FROM tasks_state_machine WHERE user_id=$1 ORDER BY created_at ASC",
+        owner,
+    )
+    assert [(r["title"], r["status"]) for r in rows] == [
+        ("Пойти", "cancelled"),
+        ("Купить молоко", "pending"),
+        ("Проверить почту", "pending"),
+    ]
