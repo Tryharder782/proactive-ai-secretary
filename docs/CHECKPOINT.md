@@ -7,38 +7,31 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**P-25, P-13, and P-14 are implemented and verified locally (`main` workspace); GCP API rollout, debug APK update, and owner phone verification checklist are next.**
+**Matched revision `d88a56d6d656138994791529d5a605d5b7039098` is deployed on GCP and installed on `device-serial`; `P-12` phone acceptance passed (`done`), `P-13`/`P-14` core power-button batch verified (`doing` only for explicit HTTP text/screenshot send & `MainActivity`/fallback home smoke), and `P-30` UI/UX overhaul / secretary planning features are next.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
-P-10 is not eligible until P-17 acceptance is done. P-11/P-12/P-29 are open parent/acceptance work,
-not instructions to rewrite their already implemented backend/voice paths.
+P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
-- P-25 backend changes (`backend/app/api/live.py`, `backend/app/services/usage.py`): only `answer_question`
-  runs in an individually cancellable `asyncio.Task`; mutating/receipt/subagent/memory tools retain B-18
-  non-abortable execution and commit fences; `UsageMeter` logs `outcome="cancelled"` and keeps issued
-  requests/unknown counters without inferring refunds.
-- P-13 / P-14 backend + Android + diagnostics changes + `ca6bcd4` phone-batch fixes (`ADR-062`):
-  - Backend: `backend/app/schemas/attachments.py` (`1.5 MB` PNG/JPEG/WEBP validation), multimodal `/api/v1/assistant/question` and `/api/v1/orchestrator/voice-turn` (`synthesize_reply_audio` support, zero `messages` history), MET Norway `api.met.no` fallback on Open-Meteo timeout/network errors + anti-`timezone`-city-inference prompt reinforcement, top-level `readonly_aborted_ids` in `tool_cancelled`, non-PII `assistant_question_*`/`orchestrator_turn_completed`/`live_tool_*` events, and `deploy/gcp/read_diagnostics.py --kind events`.
-  - Android: `AssistantHomeScreen`, `AssistantComposerCard`, `AssistantTurnCoordinator`, `ImageEncoder`, `ScreenshotBlackoutDetector` (`FLAG_SECURE` blacked-out viewport detection), `LiveActionFormatter`, non-looping setup gating (`OnboardingSettings.isCoreSetupComplete`), interactive `QuickAssistOverlayActivity`, full close/reopen state reset (`openGeneration`), neutral `ReadOnlyCancelled`, active `speech_start` interruption, and client event telemetry.
-- Next focus after phone verification of this fixed revision: collect logs (`--kind events`, `--kind timings`, `--kind recognition`), finish `P-13`/`P-14` acceptance, then plan `P-30` UI/UX overhaul and `complete_task` / secretary planning enhancements.
+- Verified in `d88a56d` live GCP + phone batch (`device-serial`, owner confirmed + diagnostics inspected):
+  - **P-12 (`done`)**: `answer_question` answered ordinary voice queries (`is_error=False`), explicit-city weather (`Какая сегодня погода в Кофу?`), and missing-city clarification (`Какая сегодня погода?` -> `для Кофу`) via MET Norway fallback (`weather_statuses=["ok"]`) without timezone guessing.
+  - **Incognito & Reopen**: `assist_screenshot_protected_blackout` (`1440x3200`) replaced the blacked-out viewport with an explicit unavailable notice; closing/reopening cleared prior text, reply, badges, scroll, and `previousInteractionId`.
+  - **Voice interruption**: `speech_start` -> `response_interrupted` interrupted playback without `tool_rejected` errors (10 observed turns on `d88a56d`, 1 interrupted turn excluded, `first_received_to_first_render` p50 `175ms`; one initial transient `APIError 1011` occurred before retry).
+- Remaining gates before moving beyond UI/planning: `P-13` HTTP text-only / attached-screenshot submit & cancellation check and `P-14` `MainActivity` / fallback `QuickAssistOverlayActivity` check (or combine them with `P-30` UI/UX overhaul verification).
 
 ## Verified application/deployment state
 
 | Item | Current verified value |
 |---|---|
-| Application-code commit / deployed API | `8a8177d2d66766a199da3d29c810dbfdc9a668e5` |
-| Last phone-result documentation before this handoff | `91a261a` |
-| Installed APK source revision | `22b4c58e55670d0e725523c31b018bf43aa48cb4` |
-| APK SHA-256 | `67e775cdcad208d3bc97290a4898f93d49f354bb7ccd101b6cc4eb9edc37f315` |
+| Application-code commit / deployed API | `d88a56d6d656138994791529d5a605d5b7039098` |
+| Latest docs/checkpoint update | right after `d88a56d` phone batch |
+| Installed APK source revision | `d88a56d6d656138994791529d5a605d5b7039098` (`SOURCE_DIRTY=false`) |
+| APK SHA-256 | `8F41052F117176C2FCE563548D75C9E6059B99F5BB4A3868157063A577757254` |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
-| Phone | Android 16 test device, Android 16 / API 36 |
+| Phone | Android 16 test device (`device-serial`), Android 16 / API 36 |
 | SDK | `google-genai==2.34.0` |
 | Public API | `https://api.example.com` |
 | Branch/workspace | `main`, `E:\Projects for myself\assistant secretary` |
 
-The API/APK difference is intentional: recent fixes are backend-only, with unchanged Android source
-and protocol. ADR-059 and `deploy/gcp/RELEASE.md` document retaining the verified client rather than
-rebuilding it only for a Git stamp. Phone data, original first-install time and microphone permission
-were preserved. No background job or partially executed command is being handed off.
+Phone data (`firstInstallTime=2026-11-08 01:29:39`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
 
 Last application checks: Ruff + **568 backend tests passed**, including real local PostgreSQL.
 Latest Android verification: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded with **150 JVM unit tests passed** (0 failures, 0 skipped).
@@ -78,9 +71,8 @@ Subsequent real phone questions verified the normal city/food behavior. The app 
   The handoff reader subsequently sees five turn groups (one interrupted), three response proxies with
   median 2559ms/max 6286ms and one manual-button proxy 2983ms. These extra numeric records do not add
   a new owner acceptance statement or an acoustic measurement.
-- P-12 implementation is shipped; its final phone acceptance record is still open. Do not invent a new
-  general-answer/weather subsystem. Review remaining city/source/clarification acceptance instead.
-- P-13 text/screenshot input and P-14 normal home/fallback invocation are implemented locally (`doing`), awaiting matched deploy/install and owner physical phone checklist execution. P-18 detailed token/USD history is a requested later feature; numeric usage logs are not that UI.
+- P-12 is `done` (`d88a56d` live phone + telemetry verified: neutral ordinary answers, explicit-city Kofu weather via MET Norway fallback, and missing-city clarification without timezone guessing).
+- P-13 text/screenshot input and P-14 normal home/fallback invocation are deployed/installed on `d88a56d` (`doing` pending explicit HTTP text/screenshot submit and `MainActivity`/fallback home verification; Incognito blackout and close/reopen reset are already verified). P-18 detailed token/USD history is a requested later feature; numeric usage logs are not that UI.
 - P-26 records slow cold API startup: one Compose wait briefly reported unhealthy, then the same container
   became healthy with zero restarts. Do not confuse this with conversation latency or reset Docker/data.
 

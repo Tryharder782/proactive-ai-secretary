@@ -83,7 +83,7 @@
 | P-27 | Resolve Russian weather city aliases and geocoder duplicates | done | P-12a |
 | P-28 | Owner-authorized recognized speech diagnostics | done | P-09 |
 | P-29 | Recognize rare city names and spelled corrections reliably | doing | P-28 |
-| P-12 | Ordinary Flash questions with grounded current weather | doing | B-04, P-09 |
+| P-12 | Ordinary Flash questions with grounded current weather | done | B-04, P-09 |
 | P-12a | Read-only Flash question API and bounded weather source | done | B-04, P-09 |
 | P-13 | Editable assistant input and screenshot questions | doing | P-12 |
 | P-14 | Working assistant entry points and everyday home screen | doing | A-07, A-09 |
@@ -1141,10 +1141,10 @@ provider VAD settings, transcription receipt, AudioTrack writes or emulator sile
   running and the session service is no longer foreground. No role/AppOps workaround or data reset used.
   Two diagnostic EOS-notice-to-render values are 568/1090ms; these are not acoustic EOS or P-11 acceptance.
 
-### P-12 — Ordinary assistant questions through Flash · doing
-**Initial audit below predates the implemented P-12a/P-12 route. Current remaining work is acceptance.**
+### P-12 — Ordinary assistant questions through Flash · done
+**Initial audit below predates the implemented P-12a/P-12 route. Now verified on GCP + phone (`d88a56d`).**
 - **Implementation split (2026-11-13):** P-12a delivers the separate backend question/weather route;
-  this parent remains open for Live/AppFunctions/UI wiring and physical ordinary-question acceptance.
+  this parent remained open for Live/AppFunctions/UI wiring and physical ordinary-question acceptance.
 The voice overlay only opens the Live task dispatcher. There is no separate ordinary-question Flash UI route,
 and the tool set has no current-weather/web data. The task disciplinarian prompt is also used for general voice.
 - **Phone evidence (2026-11-12):** The correct 42+17 answer included an unsolicited reprimand about needing AI.
@@ -1152,13 +1152,18 @@ and the tool set has no current-weather/web data. The task disciplinarian prompt
 - [x] Route ordinary questions to a supported Flash interaction flow while preserving isolated study/homework rules
 - [x] Provide current weather with an explicit city/location policy, user-local date, source and retrieval time
 - [x] Test ordinary factual questions, tomorrow's weather, missing location/data and tool-versus-answer routing with fakes
-- [ ] Deploy compatible API/APK and verify ordinary voice, explicit-city weather and missing-location clarification on the phone
+- [x] Deploy compatible API/APK and verify ordinary voice, explicit-city weather and missing-location clarification on the phone
 - **Integration implementation (2026-11-13):** New shared answer_question dispatch is available in REST/Live,
   uses the P-12a Flash flow and is exposed as an Android AppFunction with a direct question HTTP path.
   Action/study requests from that AppFunction fall back to the existing confirmed-effects/task flow.
   Default router tone is neutral, ordinary voice questions must use Flash and read its answer. Nested Flash
   usage is included in outer REST turn accounting. No emulator run. Deployment/phone acceptance pending.
   Character-only guards become 1850/3900 (actual char/4=1824/3879); these are not a new measured token baseline.
+- **Phone verification (`d88a56d`, 2026-11-13):** Deployed API and matching debug APK (`device-serial`) verified live:
+  ordinary voice queries (`Сколько будет 22 * 145?`, `Каков первый закон термодинамики?`, `Сколько будет 10 x 25.000?`)
+  completed cleanly via `answer_question` (`is_error=False`); explicit-city weather (`Какая сегодня погода в Кофу?`)
+  and missing-city clarification (`Какая сегодня погода?` -> `для Кофу`) both resolved via MET Norway fallback
+  with `weather_statuses=["ok"]` and no timezone-to-Tokyo guessing.
 
 ### P-25 — Cancel stale read-only work after Live interruption · done
 - **Depends on:** P-12a
@@ -1441,6 +1446,7 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 
 ## Session log
 
+| 2026-11-13 | Owner / Antigravity | Deployed `d88a56d`, verified phone batch & closed `P-12` | Deployed clean `d88a56d6d656138994791529d5a605d5b7039098` to GCP (`proactive_ai_api` healthy, `/healthz` 200, unauth `/internal/diagnostics/recent` 401, live GCP MET Norway Kofu probe `status='ok'`), installed cleanly stamped `app-debug.apk` (`8F41052F...`, preserved `firstInstallTime=2026-11-08 01:29:39` and granted permissions) onto `device-serial`. Owner confirmed all 4 checks passed; diagnostics confirmed `answer_question` factual replies (`is_error=False`), Kofu explicit weather + missing-city clarification via MET Norway (`weather_statuses=["ok"]`), `assist_screenshot_protected_blackout` (`1440x3200`) in Incognito, clean reopen reset, and `speech_start` -> `response_interrupted` without `tool_rejected` errors (aside from one initial `Live voice session failed: APIError 1011`). Marked `P-12` `done`; `P-13`/`P-14` remain `doing` until HTTP text/screenshot submit and `MainActivity`/fallback entry routes are checked, with `P-30` UI/UX overhaul ready next. |
 | 2026-11-13 | Antigravity | First `ca6bcd4` phone batch fixes (weather fallback, FLAG_SECURE blackout, reopen reset, Live speech_start/read-only cancel) | Deployed `ca6bcd4` to GCP and installed APK on owner's Xiaomi `test-device`; owner feedback & logs exposed Open-Meteo `api.open-meteo.com` TLS timeout from GCP `us-west1-b` VM, Chrome Incognito blacked-out non-null composited screenshots (`720x1600` ~13KB), persistent reopen state (`onHide`/`onShow`), false `Rejected` alerts on P-25 read-only cancellations, and UI clutter. Fixed with MET Norway `api.met.no` fallback on Open-Meteo timeout/network errors + explicit no-timezone city guess guard in `QUESTION_SYSTEM_PROMPT`, `ScreenshotBlackoutDetector` pixel + `AssistStructure` blackout detection, full close/reopen UI/session state reset (`openGeneration` counter), top-level `readonly_aborted_ids` + `LiveToolAction.ReadOnlyCancelled`, `speech_start` active-playback interruption without double flush, and logged `P-30` UI/UX overhaul ticket (`ADR-062`). Verified Ruff clean, 568 backend tests passed with local Postgres, Android `assembleDebug`, `compileDebugAndroidTestKotlin`, and 150 Android JVM unit tests (0 failures, 0 skipped). |
 | 2026-11-13 | Antigravity | P-13 + P-14 implementation + diagnostic events | Implemented bounded single-image attachment validation and multimodal Interactions input across backend question and orchestrator turn routes (`synthesize_reply_audio=False` support, zero `messages` history, server `previous_interaction_id` chaining), plus non-PII backend telemetry and `deploy/gcp/read_diagnostics.py --kind events`. Built shared Android composer/home UI (`AssistantComposerCard`, `AssistantHomeScreen`, `AssistantTurnCoordinator`, `ImageEncoder`, `LiveActionFormatter`), updated `MainActivity` and `QuickAssistOverlayActivity` to route granted devices directly to the interactive assistant while preserving `OnboardingTest` and `VoiceSessionLifecycleTest` guards, and added explicit API 37 `onHandleScreenshot`/`onHandleAssist`/`FLAG_SECURE` handling in `ProactivePowerButtonSession` with in-flight HTTP cancellation. Verified Ruff (`All checks passed!`), 567 backend pytest tests with local Postgres, Android `assembleDebug`, and 145 Android JVM unit tests (0 failures, 0 skipped). P-13/P-14 marked `doing` pending GCP deploy, debug APK install, and owner phone checklist. |
 | 2026-11-13 | Antigravity | P-25 read-only question cancellation | Cancelled only idempotent read-only answer_question tasks inside LiveToolQueue on provider tool_call_cancellation, keeping all mutating/receipt/subagent/memory tools non-abortable with existing B-18/P-15a commit fences. Cancelled calls report execution_state="running", suppress stale tool_result/FunctionResponse, unblock the queue immediately for follow-ups, and propagate disconnect cancellation cleanly. UsageMeter logs outcome="cancelled" on CancelledError and continues counting issued requests and unknown counters without inferring refunds. Verified with fake Live/Interactions clients (interrupt-then-question, mutation fence, disconnect, and three-stage usage cancellation); Ruff and full backend pytest with local PostgreSQL pass (550 passed). Deployment and real-device check pending. |
