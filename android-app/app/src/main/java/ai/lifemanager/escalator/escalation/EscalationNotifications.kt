@@ -61,6 +61,13 @@ internal object EscalationNotifications {
         try {
             // System notification delivery decides whether a full-screen activity may open.
             notifications.notify(alarm.taskId, ALERT_ID, builder.build())
+            if (fullScreenLock) {
+                try {
+                    context.startActivity(launch, options)
+                } catch (e: RuntimeException) {
+                    Log.w("Escalation", "Direct full-screen launch blocked; notification remains active", e)
+                }
+            }
             if (audioExists) {
                 try {
                     context.startForegroundService(Intent(context, EscalationForegroundService::class.java)

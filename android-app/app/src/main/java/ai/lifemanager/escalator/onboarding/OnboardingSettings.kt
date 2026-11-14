@@ -28,6 +28,7 @@ class OnboardingSettings(private val context: Context) {
         add(SetupItem(SetupCapability.FULL_SCREEN, status(
             context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent()
         )))
+        add(SetupItem(SetupCapability.OVERLAY, status(Settings.canDrawOverlays(context))))
         val roles = context.getSystemService(RoleManager::class.java)
         add(SetupItem(SetupCapability.ASSISTANT, status(
             if (roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true) roles.isRoleHeld(RoleManager.ROLE_ASSISTANT) else null
@@ -52,6 +53,7 @@ class OnboardingSettings(private val context: Context) {
             .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         SetupCapability.EXACT_ALARMS -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri())
         SetupCapability.FULL_SCREEN -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri())
+        SetupCapability.OVERLAY -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri())
         // Use the system picker; our API 37 image rejects a generic assistant-role request.
         SetupCapability.ASSISTANT -> Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
         // This system list lets the owner choose an exemption without requesting a new privileged permission.

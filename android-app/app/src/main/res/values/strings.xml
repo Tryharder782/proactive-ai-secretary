@@ -29,6 +29,9 @@
     <string name="setup_full_screen">Полноэкранные напоминания</string>
     <string name="setup_full_screen_description">Чтобы важное напоминание могло открыть экран задачи, в том числе поверх блокировки телефона.</string>
     <string name="setup_full_screen_action">Настроить полный экран</string>
+    <string name="setup_overlay">Поверх других окон</string>
+    <string name="setup_overlay_description">Чтобы жёсткий дедлайн сразу открывался на весь экран, даже когда телефон разблокирован.</string>
+    <string name="setup_overlay_action">Разрешить показ</string>
     <string name="setup_assistant">Ассистент по умолчанию</string>
     <string name="setup_assistant_description">Выберите «Ассистент-секретарь» в системном диалоге. Способ вызова, например удержание кнопки питания, зависит от настроек телефона.</string>
     <string name="setup_assistant_action">Выбрать ассистента</string>

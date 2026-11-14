@@ -537,3 +537,34 @@ async def test_create_task_merge_preserves_waking_slot_over_sleep_guess(ctx: Too
     assert second.payload["task_id"] == "44444444-4444-4444-4444-444444444444"
     assert second.payload["title"] == "Пойти выкидывать мусор"
     assert second.payload["scheduled_at"] == tomorrow_jst.isoformat()
+
+
+async def test_create_task_accepts_subminute_fullscreen_lock_task(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    ctx.repo.create_task_record = AsyncMock(return_value="55555555-5555-5555-5555-555555555555")
+    now_jst = datetime.now(ZoneInfo("Asia/Tokyo"))
+    target_iso = (now_jst + timedelta(seconds=15)).isoformat()
+
+    res = await dispatch(
+        "create_task",
+        {
+            "kind": "task",
+            "title": "Срочный дедлайн",
+            "category": "life",
+            "scheduled_at_iso": target_iso,
+            "duration_min": 15,
+            "escalation_level": "fullscreen_lock",
+        },
+        ctx,
+    )
+
+    assert not res.is_error
+    assert res.payload["task_id"] == "55555555-5555-5555-5555-555555555555"
+    assert res.payload["kind"] == "task"
+    assert res.payload["escalation_level"] == "fullscreen_lock"
+    assert res.payload["scheduled_at"] == target_iso
+    saved_args = ctx.repo.create_task_record.await_args.args[1]
+    assert saved_args.escalation_level.value == "fullscreen_lock"

@@ -363,9 +363,9 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "type": "function",
         "name": "create_task",
         "description": (
-            "Creates tasks or ordinary countdowns. For any timer use kind=timer, timer_seconds and category=life, "
-            "even without an associated task. Routine homework: study_routine, delegatable_to_ai=True. "
-            "Exam: study_exam, 45-60 minute live sprint."
+            "Creates tasks or countdowns. Ordinary timer: kind=timer, timer_seconds, category=life. "
+            "Hard deadline or lock reminder (even <1m): kind=task, scheduled_at_iso, fullscreen_lock (never timer). "
+            "Routine HW: study_routine, delegatable_to_ai=True. Exam: study_exam, 45-60m sprint."
         ),
         "parameters": to_function_parameters(CreateTaskArgs)
     },
