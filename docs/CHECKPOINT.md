@@ -7,10 +7,12 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Deployed GCP API `fe489981e7eba754627f0f1128cfbfe0c5c77f0a` (`rollback-P36-fe48998`) + installed signed debug APK `fe489981e7eba754627f0f1128cfbfe0c5c77f0a` (`P-36` sub-minute `fullscreen_lock` routing, immediate `FULLSCREEN_LOCK` `startActivity`, `SetupCapability.OVERLAY`) on `device-serial`, awaiting owner phone verification.**
+**Deployed GCP API `51a806b4221a3e657182e29d4e4fe0e3d7bd91a6` (`rollback-P37-51a806b`) + installed signed debug APK `51a806b4221a3e657182e29d4e4fe0e3d7bd91a6` (forwards `locked_task_id` into Live WebSocket negotiation) on `device-serial`, awaiting owner phone verification.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
+- Verified in `51a806b` live GCP rollout (2026-11-16, no model generation):
+  - **External API**: `/healthz` 200, `/api/v1/system/status` = `51a806b4221a3e657182e29d4e4fe0e3d7bd91a6` (`google_genai_version=2.34.0`), `/internal/diagnostics/recent` 401 unauth / 401 device token / 200 internal token, `/api/v1/persona` = `Алекс`, `/api/v1/schedule/anchors` = `9` anchors, `/api/v1/schedule/plan` & `/briefing` 200 OK; rollback preserved at `rollback-P37-51a806b` (prior `rollback-P36-fe48998` retained).
 - Verified in `fe48998` live GCP rollout (2026-11-14, no model generation):
   - **External API**: `/healthz` 200, `/api/v1/system/status` = `fe489981e7eba754627f0f1128cfbfe0c5c77f0a` (`google_genai_version=2.34.0`), `/internal/diagnostics/recent` 401 unauth / 401 device token / 200 internal token, `/api/v1/persona` = `Алекс`, `/api/v1/schedule/anchors` = `9` anchors, `/api/v1/schedule/plan` & `/briefing` 200 OK; rollback preserved at `rollback-P36-fe48998` (prior `rollback-P35-275e709` retained).
 - Verified in `275e709` live GCP rollout (2026-11-14, no model generation):
@@ -27,10 +29,10 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 
 | Item | Current verified value |
 |---|---|
-| Application-code commit / deployed API | `fe489981e7eba754627f0f1128cfbfe0c5c77f0a` |
-| Latest docs/checkpoint update | right after `P-36` (`fe48998`) GCP rollout + USB `adb install -r` onto `device-serial` |
-| Installed APK source revision | `fe489981e7eba754627f0f1128cfbfe0c5c77f0a` (`SOURCE_DIRTY=false`) |
-| APK SHA-256 | `15750D119BEBA7ECA2CF716053F8FC959DD754B742367402FA1559F0699EF6B7` |
+| Application-code commit / deployed API | `51a806b4221a3e657182e29d4e4fe0e3d7bd91a6` |
+| Latest docs/checkpoint update | right after `51a806b` GCP rollout + USB `adb install -r` onto `device-serial` |
+| Installed APK source revision | `51a806b4221a3e657182e29d4e4fe0e3d7bd91a6` (`SOURCE_DIRTY=false`) |
+| APK SHA-256 | `00A0D0A9D1C93764040546D099E32C5E207DC8B4A624FA834C702CC165E78C65` |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
 | Phone | Android 16 test device (`device-serial`), Android 16 / API 36 |
 | SDK | `google-genai==2.34.0` |
