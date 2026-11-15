@@ -521,3 +521,22 @@ async def test_live_merges_pause_split_create_task_turns_into_single_task(setup_
     assert results[1]["result"]["deduplicated"] is True
     assert results[1]["result"]["alarm_directive"]["task_id"] == TASK_ID
     assert results[1]["result"]["alarm_directive"]["tts_kick_script"] == "Пора: Пойти выкидывать мусор"
+
+
+@pytest.mark.asyncio
+async def test_live_voice_forwards_locked_task_id_context(setup_live: tuple) -> None:
+    state, phone, _, events = setup_live
+    session = FakeLiveSession([[]], events)
+    state.genai_client = FakeLiveClient(session)
+
+    await asyncio.wait_for(
+        live.live_voice_negotiation_ws(phone, USER_ID, state, locked_task_id=TASK_ID),
+        timeout=2,
+    )
+
+    assert state.genai_client.closed
+    session.send_client_content.assert_awaited_once()
+    sent_text = session.send_client_content.await_args.kwargs["turns"].parts[0].text
+    assert 'trigger="lock_screen_negotiation"' in sent_text
+    assert f'<ACTIVE_LOCK_INTERVENTION task_id="{TASK_ID}">' in sent_text
+    assert f'reschedule_task(task_id="{TASK_ID}"' in sent_text

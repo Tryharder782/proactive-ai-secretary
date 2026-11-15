@@ -297,13 +297,22 @@ class LiveToolQueue:
 
 @router.websocket("/ws/v1/live-voice")
 async def live_voice_negotiation_ws(
-    websocket: WebSocket, user_id: UUID = Depends(get_ws_user_id), state: AppState = Depends(get_runtime)
+    websocket: WebSocket,
+    user_id: UUID = Depends(get_ws_user_id),
+    state: AppState = Depends(get_runtime),
+    locked_task_id: str | None = None,
 ) -> None:
     """Stream PCM 16kHz up / 24kHz down and execute commands before confirming them to Android."""
     await websocket.accept()
     setup_started = monotonic()
     jobs: list[asyncio.Task[None]] = []
     reason, close_code = "server_closed", 1000
+    valid_locked_task_id: str | None = None
+    if locked_task_id:
+        try:
+            valid_locked_task_id = str(UUID(locked_task_id.strip()))
+        except ValueError:
+            valid_locked_task_id = None
     try:
         repo = MemoryRepository(state.db_pool)
         persona, active_slice_json = await repo.get_persona_and_active_slice(user_id)
@@ -317,7 +326,8 @@ async def live_voice_negotiation_ws(
             current_time_iso=datetime.now(persona.timezone_info).isoformat(),
             active_tasks_slice_json=active_slice_json,
             user_voice_transcript="",
-            trigger_source="power_button",
+            trigger_source="lock_screen_negotiation" if valid_locked_task_id else "power_button",
+            locked_task_id=valid_locked_task_id,
         )
         async with connect_live(state.genai_client, model=state.settings.model_voice_live, config=config) as session:
             if session.setup_complete is None:

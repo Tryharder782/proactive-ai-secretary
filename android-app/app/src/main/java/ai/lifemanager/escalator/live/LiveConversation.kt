@@ -17,7 +17,7 @@ class LiveConversation(
     private val onTranscript: (String) -> Unit,
     private val onState: (LiveConnectionState) -> Unit,
     private val onAction: (LiveToolAction) -> Unit,
-    private val createConnection: (LiveCallbacks) -> LiveConnection = { LiveClientProvider.create(context, it, recordingAllowed) },
+    private val createConnection: (LiveCallbacks) -> LiveConnection = { LiveClientProvider.create(context, it, recordingAllowed, lockedTaskId) },
     lockedGeneration: String? = null
 ) : LiveConnection {
     private val connection = AtomicReference<LiveConnection?>()

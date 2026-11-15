@@ -33,7 +33,8 @@ class GeminiLiveAudioClient(
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val closeTimeoutMs: Long = 1000,
     private val readyTimeoutMs: Long = 15000,
-    private val nanoTime: () -> Long = System::nanoTime
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val lockedTaskId: String? = null
 ) : LiveConnection {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -322,7 +323,16 @@ class GeminiLiveAudioClient(
             if (retry) "Повторное подключение ($retries/${retryDelaysMs.size})…" else "Подключаю голосовую связь…")
         currentCoroutineContext().ensureActive()
         if (!current(next)) return
-        val request = Request.Builder().url("${backendWsUrl.trimEnd('/')}/ws/v1/live-voice")
+        val wsUrl = buildString {
+            append(backendWsUrl.trimEnd('/'))
+            append("/ws/v1/live-voice")
+            val taskId = lockedTaskId?.takeIf { it.isNotBlank() }
+            if (taskId != null) {
+                append("?locked_task_id=")
+                append(java.net.URLEncoder.encode(taskId, "UTF-8"))
+            }
+        }
+        val request = Request.Builder().url(wsUrl)
             .header("Authorization", "Bearer $deviceToken").build()
         val socket = socketFactory.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {

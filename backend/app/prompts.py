@@ -62,14 +62,24 @@ def build_orchestrator_turn_input(
     current_time_iso: str,
     active_tasks_slice_json: str,
     user_voice_transcript: str,
-    trigger_source: str = "power_button"
+    trigger_source: str = "power_button",
+    locked_task_id: str | None = None,
 ) -> str:
     """
     Constructs the ultra-compact dynamic user turn (~150-300 tokens).
     """
+    lock_block = (
+        f'\n<ACTIVE_LOCK_INTERVENTION task_id="{locked_task_id}">'
+        "Пользователь на экране блокировки договаривается об этой задаче. "
+        f'Для переноса вызови reschedule_task(task_id="{locked_task_id}", new_scheduled_at_iso=..., '
+        'mode="bargain", fallback_action="...", allow_sleep_window=True если перенос на ближайшее время/ночь).'
+        "</ACTIVE_LOCK_INTERVENTION>"
+        if locked_task_id
+        else ""
+    )
     return (
         f"<RUNTIME_STATE now=\"{current_time_iso}\" trigger=\"{trigger_source}\">\n"
-        f"<ACTIVE_TASKS_36H>{active_tasks_slice_json}</ACTIVE_TASKS_36H>\n"
+        f"<ACTIVE_TASKS_36H>{active_tasks_slice_json}</ACTIVE_TASKS_36H>{lock_block}\n"
         f"</RUNTIME_STATE>\n"
         f"<USER_VOICE>{user_voice_transcript}</USER_VOICE>"
     )
