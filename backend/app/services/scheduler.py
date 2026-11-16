@@ -26,6 +26,41 @@ _ROUTINE_KEYWORDS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("поест", "еда", "обед", "ужин", "завтрак", "готов", "meal", "cook"), "meal"),
 )
 
+_HEAVY_TASK_KEYWORDS: tuple[str, ...] = (
+    "midterm",
+    "мидтерм",
+    "экзам",
+    "exam",
+    "final",
+    "курсов",
+    "thesis",
+    "essay",
+    "эссе",
+    "research",
+    "отчёт",
+    "отчет",
+    "report",
+    "ассайнмент",
+    "assignment",
+)
+
+_MODERATE_STUDY_KEYWORDS: tuple[str, ...] = (
+    "homework",
+    "домаш",
+    "лаб",
+    "lab",
+    "реферат",
+    "конспект",
+    "презентац",
+    "risk management",
+    "anthropology",
+)
+
+
+def deadline_safety_buffer_min(duration_min: int) -> int:
+    """Keep 15-120m proportional safety cushion before a deadline based on task duration."""
+    return max(15, min(120, int(duration_min)))
+
 
 def parse_hhmm_window(window_str: str) -> tuple[time, time] | None:
     """Parse 'HH:MM-HH:MM' into naive start/end times; returns None if malformed."""
@@ -110,10 +145,11 @@ def recommend_free_slots(
     tz: ZoneInfo,
     now_local: datetime | None = None,
     exclude_task_id: str | None = None,
+    deadline_local: datetime | None = None,
     limit: int = 3,
     horizon_hours: int = 48,
 ) -> list[dict[str, str]]:
-    """Search forward in 15-min steps for conflict-free awake slots; prefers non-quiet slots first."""
+    """Search forward in 15-min steps for conflict-free awake slots; prefers non-quiet slots safely before deadline."""
     floor = max(anchor_local.astimezone(tz), (now_local or anchor_local).astimezone(tz))
     # Snap up to next 15-minute boundary unless already aligned cleanly.
     minute_mod = floor.minute % 15
@@ -122,29 +158,45 @@ def recommend_free_slots(
     else:
         floor = floor.replace(second=0, microsecond=0)
 
+    local_dl = deadline_local.astimezone(tz) if deadline_local is not None else None
+    hard_latest_start = local_dl - timedelta(minutes=duration_min) if local_dl is not None else None
+    latest_safe_start = (
+        local_dl - timedelta(minutes=duration_min + deadline_safety_buffer_min(duration_min))
+        if local_dl is not None
+        else None
+    )
+
     preferred: list[dict[str, str]] = []
     quiet_fallback: list[dict[str, str]] = []
+    tight_fallback: list[dict[str, str]] = []
     steps = max(1, (horizon_hours * 60) // 15)
     for step in range(steps):
         cand = floor + timedelta(minutes=15 * step)
+        if hard_latest_start is not None and cand > hard_latest_start:
+            break
         if interval_overlaps_daily_window(cand, duration_min, sleep_window):
             continue
         if find_interval_conflicts(cand, duration_min, tasks, tz=tz, exclude_task_id=exclude_task_id):
             continue
         slot_end = cand + timedelta(minutes=duration_min)
         in_quiet = interval_overlaps_any_window(cand, duration_min, quiet_hours)
+        is_tight = latest_safe_start is not None and cand > latest_safe_start
+        note = "впритык к дедлайну" if is_tight else ("тихое окно отдыха" if in_quiet else "свободное окно")
         entry = {
             "start_iso": cand.isoformat(timespec="minutes"),
             "end_iso": slot_end.isoformat(timespec="minutes"),
-            "note": "тихое окно отдыха" if in_quiet else "свободное окно",
+            "note": note,
         }
-        if not in_quiet:
+        if is_tight:
+            if len(tight_fallback) < limit:
+                tight_fallback.append(entry)
+        elif not in_quiet:
             preferred.append(entry)
             if len(preferred) >= limit:
                 return preferred
         elif len(preferred) + len(quiet_fallback) < limit:
             quiet_fallback.append(entry)
-    return (preferred + quiet_fallback)[:limit]
+    return (preferred + quiet_fallback + tight_fallback)[:limit]
 
 
 def _round_to_5(minutes: float) -> int:
@@ -158,7 +210,7 @@ def estimate_task_duration(
     persona: UserPersonaState,
     completed_history: Sequence[Mapping[str, Any]],
 ) -> tuple[int, str]:
-    """Estimate realistic task minutes from past actual durations, routine durations, or category defaults."""
+    """Estimate realistic task minutes from past actual durations, routine durations, complexity keywords, or category."""
     clean_title = (title or "").strip().lower()
     title_tokens = {tok for tok in re.findall(r"[a-zа-яё0-9]+", clean_title) if len(tok) >= 3}
 
@@ -177,6 +229,11 @@ def estimate_task_duration(
             routine_val = persona.daily_routine.typical_durations_min.get(routine_key)
             if routine_val is not None:
                 return max(5, min(240, int(routine_val))), f"routine_profile:{routine_key}"
+
+    if any(word in clean_title for word in _HEAVY_TASK_KEYWORDS):
+        return 90, "complexity_estimate:heavy"
+    if any(word in clean_title for word in _MODERATE_STUDY_KEYWORDS):
+        return 60, "complexity_estimate:study"
 
     cat_matches = [
         int(row["actual_duration_min"])
@@ -199,14 +256,16 @@ def evaluate_schedule_plan(
     duration_min: int | None = None,
     now_local: datetime | None = None,
     exclude_task_id: str | None = None,
+    deadline_local: datetime | None = None,
 ) -> dict[str, Any]:
-    """Compute duration estimate, sleep/quiet checks, conflicts, free slots, and delegation candidates."""
+    """Compute duration estimate, deadline safety buffer, sleep/quiet checks, conflicts, free slots, and delegation."""
     snap = snapshot or {}
     active_tasks = snap.get("active_tasks") or []
     completed_history = snap.get("completed_history") or []
     delegation_rows = snap.get("delegation_candidates") or []
     tz = persona.timezone_info
     local_start = start_local.astimezone(tz)
+    current_local = (now_local or datetime.now(tz)).astimezone(tz)
 
     if duration_min is None:
         estimated_min, duration_source = estimate_task_duration(title, category, persona, completed_history)
@@ -224,15 +283,29 @@ def evaluate_schedule_plan(
         tz=tz,
         exclude_task_id=exclude_task_id,
     )
+    local_dl = deadline_local.astimezone(tz) if deadline_local is not None else None
+    buffer_min = deadline_safety_buffer_min(estimated_min)
+    latest_safe_start = local_dl - timedelta(minutes=estimated_min + buffer_min) if local_dl is not None else None
+    if local_dl is None:
+        deadline_risk = "none"
+    elif local_start + timedelta(minutes=estimated_min) > local_dl:
+        deadline_risk = "too_late"
+    elif latest_safe_start is not None and local_start > latest_safe_start:
+        deadline_risk = "tight"
+    else:
+        deadline_risk = "ok"
+
+    slot_anchor = current_local if deadline_risk in {"tight", "too_late"} else local_start
     recommended = recommend_free_slots(
-        local_start,
+        slot_anchor,
         estimated_min,
         active_tasks,
         sleep_window=sleep_window,
         quiet_hours=quiet_hours,
         tz=tz,
-        now_local=now_local or datetime.now(tz),
+        now_local=current_local,
         exclude_task_id=exclude_task_id,
+        deadline_local=local_dl,
     )
     delegation_candidates = [
         {
@@ -256,4 +329,8 @@ def evaluate_schedule_plan(
         "conflicts": conflicts,
         "recommended_slots": recommended,
         "proactive_delegation_candidates": delegation_candidates,
+        "deadline_local_iso": local_dl.isoformat(timespec="minutes") if local_dl is not None else None,
+        "latest_safe_start_iso": latest_safe_start.isoformat(timespec="minutes") if latest_safe_start is not None else None,
+        "deadline_safety_buffer_min": buffer_min if local_dl is not None else None,
+        "deadline_risk": deadline_risk,
     }

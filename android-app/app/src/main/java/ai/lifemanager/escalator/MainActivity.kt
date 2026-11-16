@@ -10,6 +10,7 @@ import ai.lifemanager.escalator.assist.LiveActionFormatter
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.escalation.FullScreenLockActivity
+import ai.lifemanager.escalator.escalation.TodayTaskAlarmSync
 import ai.lifemanager.escalator.live.LiveClientProvider
 import ai.lifemanager.escalator.live.LiveConnection
 import ai.lifemanager.escalator.live.LiveConnectionState
@@ -313,6 +314,15 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 EscalationAlarmScheduler.restore(applicationContext)
+                if (!showSetup.value && settings.isCoreSetupComplete(items.value)) {
+                    when (val res = restClient().fetchTodayTasks()) {
+                        is BackendResult.Success -> {
+                            todayTasks.value = res.value
+                            TodayTaskAlarmSync.sync(applicationContext, res.value.tasks)
+                        }
+                        is BackendResult.Failure -> Unit
+                    }
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -572,7 +582,10 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             try {
                 when (val res = restClient().fetchTodayTasks()) {
-                    is BackendResult.Success -> todayTasks.value = res.value
+                    is BackendResult.Success -> {
+                        todayTasks.value = res.value
+                        TodayTaskAlarmSync.sync(applicationContext, res.value.tasks)
+                    }
                     is BackendResult.Failure -> message.value = res.message
                 }
                 val briefingRes = restClient().fetchScheduleBriefing()

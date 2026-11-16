@@ -288,3 +288,69 @@ async def test_sleep_protection_conflict_advisories_and_plan_endpoint(
         assert len(body["conflicts"]) == 2
         assert len(body["recommended_slots"]) > 0
         assert any(c["title"] == "Anthropology reflection essay" for c in body["proactive_delegation_candidates"])
+
+
+def test_deadline_risk_complexity_estimation_and_briefing_deadline_alerts() -> None:
+    from app.services.briefing import build_proactive_briefing
+
+    persona = UserPersonaState(
+        user_id="00000000-0000-0000-0000-000000000001",
+        identity_summary={},
+        priority_matrix={},
+        daily_routine={"sleep_window": "00:00-08:00"},
+        energy_and_procrastination_patterns={},
+    )
+    est_midterm, source_midterm = estimate_task_duration("Midterm: Anthropology of Japan", "study_routine", persona, [])
+    est_hw, source_hw = estimate_task_duration("Домашка по Risk Management", "study_routine", persona, [])
+    assert est_midterm == 90 and source_midterm == "complexity_estimate:heavy"
+    assert est_hw == 60 and source_hw == "complexity_estimate:study"
+
+    now_local = datetime(2026, 11, 16, 10, 0, tzinfo=JST)
+    deadline_local = datetime(2026, 11, 16, 23, 59, tzinfo=JST)
+    tight_plan = evaluate_schedule_plan(
+        persona,
+        {"active_tasks": [], "completed_history": [], "delegation_candidates": []},
+        title="Закончить ассайнмент по риск-менеджменту",
+        category="study_routine",
+        start_local=datetime(2026, 11, 16, 22, 0, tzinfo=JST),
+        now_local=now_local,
+        deadline_local=deadline_local,
+    )
+    assert tight_plan["estimated_duration_min"] == 90
+    assert tight_plan["deadline_risk"] == "tight"
+    assert tight_plan["latest_safe_start_iso"].startswith("2026-11-16T20:59")
+    assert all(slot["note"] != "впритык к дедлайну" for slot in tight_plan["recommended_slots"])
+
+    too_late_plan = evaluate_schedule_plan(
+        persona,
+        {"active_tasks": [], "completed_history": [], "delegation_candidates": []},
+        title="Закончить ассайнмент по риск-менеджменту",
+        category="study_routine",
+        start_local=datetime(2026, 11, 16, 23, 0, tzinfo=JST),
+        now_local=now_local,
+        deadline_local=deadline_local,
+    )
+    assert too_late_plan["deadline_risk"] == "too_late"
+
+    briefing = build_proactive_briefing(
+        persona,
+        now_local=datetime(2026, 11, 16, 20, 20, tzinfo=JST),
+        active_tasks=[
+            {
+                "id": str(uuid4()),
+                "title": "Закончить ассайнмент по риск-менеджменту",
+                "category": "study_routine",
+                "status": "delegated",
+                "scheduled_at": datetime(2026, 11, 16, 10, 0, tzinfo=JST),
+                "deadline": deadline_local,
+                "duration_min": 60,
+                "escalation_level": "soft_push",
+                "delegatable_to_ai": True,
+                "homework_ready": False,
+            }
+        ],
+        delegation_candidates=[],
+    )
+    assert len(briefing["deadline_alerts"]) == 1
+    assert "23:59" in briefing["spoken_briefing"]
+    assert "риск-менеджменту" in briefing["spoken_briefing"]

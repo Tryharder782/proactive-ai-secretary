@@ -308,8 +308,10 @@ async def _evaluate_task_slot(
     duration_min: int | None,
     allow_sleep_window: bool,
     exclude_task_id: str | None = None,
+    deadline_dt: datetime | None = None,
 ) -> tuple[dict[str, Any], ToolOutcome | None]:
     snapshot = await _fetch_planning_snapshot(ctx, start_dt.astimezone(timezone.utc))
+    now_local = datetime.now(ctx.persona.timezone_info)
     plan = evaluate_schedule_plan(
         ctx.persona,
         snapshot,
@@ -317,7 +319,9 @@ async def _evaluate_task_slot(
         category=category,
         start_local=start_dt,
         duration_min=duration_min,
+        now_local=now_local,
         exclude_task_id=exclude_task_id,
+        deadline_local=deadline_dt,
     )
     if plan["sleep_window_conflict"] and not allow_sleep_window:
         return plan, ToolOutcome(
@@ -332,6 +336,43 @@ async def _evaluate_task_slot(
             },
             is_error=True,
         )
+    risk = plan.get("deadline_risk")
+    if deadline_dt is not None and risk in {"too_late", "tight"}:
+        latest_safe = plan.get("latest_safe_start_iso")
+        safe_slots = [
+            slot for slot in plan.get("recommended_slots") or [] if slot.get("note") != "впритык к дедлайну"
+        ]
+        if risk == "too_late":
+            return plan, ToolOutcome(
+                {
+                    "error": "deadline_window_insufficient",
+                    "estimated_duration_min": plan["estimated_duration_min"],
+                    "deadline_local_iso": plan["deadline_local_iso"],
+                    "latest_safe_start_iso": latest_safe,
+                    "recommended_slots": plan["recommended_slots"],
+                    "message": (
+                        f"Задача займёт ~{plan['estimated_duration_min']} мин и не успеет до дедлайна "
+                        f"({plan['deadline_local_iso']}). Выбери слот не позже {latest_safe}."
+                    ),
+                },
+                is_error=True,
+            )
+        # If scheduling hours ahead and safe slots before cutoff exist, avoid cutting it to the final buffer.
+        if risk == "tight" and safe_slots and (start_dt.astimezone(ctx.persona.timezone_info) - now_local) > timedelta(hours=2):
+            return plan, ToolOutcome(
+                {
+                    "error": "deadline_too_close_to_cutoff",
+                    "estimated_duration_min": plan["estimated_duration_min"],
+                    "deadline_local_iso": plan["deadline_local_iso"],
+                    "latest_safe_start_iso": latest_safe,
+                    "recommended_slots": safe_slots,
+                    "message": (
+                        f"Слишком близко к дедлайну {plan['deadline_local_iso']}: с учётом ~{plan['estimated_duration_min']} мин "
+                        f"работы и запаса лучше начать до {latest_safe}."
+                    ),
+                },
+                is_error=True,
+            )
     return plan, None
 
 
@@ -341,6 +382,12 @@ def _attach_plan_advisories(payload: dict[str, Any], plan: dict[str, Any]) -> No
         payload["recommended_slots"] = plan["recommended_slots"]
     if plan["quiet_window_overlap"]:
         payload["quiet_window_overlap"] = True
+    if plan.get("deadline_risk") in {"tight", "too_late"}:
+        payload["deadline_risk"] = plan["deadline_risk"]
+        payload["latest_safe_start_iso"] = plan.get("latest_safe_start_iso")
+        payload["estimated_duration_min"] = plan.get("estimated_duration_min")
+        if plan["recommended_slots"] and "recommended_slots" not in payload:
+            payload["recommended_slots"] = plan["recommended_slots"]
     if plan["proactive_delegation_candidates"]:
         payload["proactive_delegation_candidates"] = plan["proactive_delegation_candidates"]
 
@@ -432,6 +479,8 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             updates["deadline_iso"] = normalize_task_time(parsed.deadline_iso, ctx.persona.timezone_info)
         parsed = CreateTaskArgs.model_validate({**parsed.model_dump(), **updates})
         scheduled_dt = datetime.fromisoformat(parsed.scheduled_at_iso)
+        deadline_dt = datetime.fromisoformat(parsed.deadline_iso) if parsed.deadline_iso is not None else None
+        explicit_duration = parsed.duration_min if (isinstance(args, dict) and args.get("duration_min") is not None) else None
 
         plan: dict[str, Any] | None = None
         dedupe_meta: dict[str, Any] = {}
@@ -449,11 +498,14 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                         title=parsed.title,
                         category=parsed.category.value,
                         start_dt=scheduled_dt,
-                        duration_min=parsed.duration_min,
+                        duration_min=explicit_duration,
                         allow_sleep_window=parsed.allow_sleep_window,
+                        deadline_dt=deadline_dt,
                     )
                     if sleep_err is not None:
                         return sleep_err
+                    if explicit_duration is None and plan.get("estimated_duration_min"):
+                        parsed = parsed.model_copy(update={"duration_min": int(plan["estimated_duration_min"])})
                     task_id = await ctx.repo.create_task_record(ctx.user_id, parsed)
                     _record_recent_task(
                         ctx,
@@ -488,18 +540,22 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         }
         if plan is not None:
             _attach_plan_advisories(outcome.payload, plan)
-        if not parsed.delegatable_to_ai:
-            outcome.alarm_directive = AndroidAlarmDirective(
-                task_id=task_id,
-                trigger_at_epoch_ms=int(scheduled_dt.timestamp() * 1000),
-                escalation_level=parsed.escalation_level,
-                tts_kick_script=("Таймер завершён: " if parsed.kind == "timer" else "Пора: ") + parsed.title,
-                auto_open_live_mic=parsed.kind != "timer",
-                timer_seconds=parsed.timer_seconds,
-                category=parsed.category.value,
-            )
-            if parsed.kind == "timer":
-                ctx.created_timers[task_id] = outcome.alarm_directive
+        kick_prefix = (
+            "Таймер завершён: "
+            if parsed.kind == "timer"
+            else ("Пора проверить черновик и доделать: " if parsed.delegatable_to_ai else "Пора: ")
+        )
+        outcome.alarm_directive = AndroidAlarmDirective(
+            task_id=task_id,
+            trigger_at_epoch_ms=int(scheduled_dt.timestamp() * 1000),
+            escalation_level=parsed.escalation_level,
+            tts_kick_script=kick_prefix + parsed.title,
+            auto_open_live_mic=parsed.kind != "timer",
+            timer_seconds=parsed.timer_seconds,
+            category=parsed.category.value,
+        )
+        if parsed.kind == "timer":
+            ctx.created_timers[task_id] = outcome.alarm_directive
 
     elif name == "plan_schedule":
         parsed = PlanScheduleArgs.model_validate(args)
@@ -511,6 +567,11 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             else now_local.isoformat()
         )
         start_dt = datetime.fromisoformat(start_iso)
+        deadline_dt = (
+            datetime.fromisoformat(normalize_task_time(parsed.deadline_iso, tz))
+            if parsed.deadline_iso is not None
+            else None
+        )
         snapshot = await _fetch_planning_snapshot(ctx, start_dt.astimezone(timezone.utc))
         payload = evaluate_schedule_plan(
             ctx.persona,
@@ -519,6 +580,8 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             category=parsed.category.value,
             start_local=start_dt,
             duration_min=parsed.duration_min,
+            now_local=now_local,
+            deadline_local=deadline_dt,
         )
         if parsed.include_briefing or parsed.preferred_start_iso is None:
             brief_fn = _optional_repo_method(ctx.repo, "get_briefing_snapshot")
@@ -594,6 +657,11 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     elif name == "update_task":
         parsed = UpdateTaskArgs.model_validate(args)
         plan: dict[str, Any] | None = None
+        deadline_dt = (
+            datetime.fromisoformat(normalize_task_time(parsed.deadline_iso, ctx.persona.timezone_info))
+            if parsed.deadline_iso is not None
+            else None
+        )
         if parsed.scheduled_at_iso is not None:
             norm_iso = normalize_task_time(parsed.scheduled_at_iso, ctx.persona.timezone_info)
             parsed = parsed.model_copy(update={"scheduled_at_iso": norm_iso})
@@ -605,6 +673,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 duration_min=parsed.duration_min,
                 allow_sleep_window=parsed.allow_sleep_window,
                 exclude_task_id=parsed.task_id,
+                deadline_dt=deadline_dt,
             )
             if sleep_err is not None:
                 return sleep_err
@@ -618,13 +687,14 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         outcome.payload = result
         if plan is not None:
             _attach_plan_advisories(outcome.payload, plan)
-        if result.get("schedule_changed") and not result.get("delegatable_to_ai"):
+        if result.get("schedule_changed"):
             scheduled_dt = datetime.fromisoformat(result["scheduled_at_iso"])
+            kick_prefix = "Пора проверить черновик и доделать: " if result.get("delegatable_to_ai") else "Пора: "
             outcome.alarm_directive = AndroidAlarmDirective(
                 task_id=result["task_id"],
                 trigger_at_epoch_ms=int(scheduled_dt.timestamp() * 1000),
                 escalation_level=EscalationLevelEnum(result["escalation_level"]),
-                tts_kick_script="Пора: " + result["title"],
+                tts_kick_script=kick_prefix + result["title"],
                 auto_open_live_mic=True,
                 timer_seconds=None,
                 category=result.get("category"),

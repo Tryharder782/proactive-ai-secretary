@@ -8,7 +8,12 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.schemas.persona import UserPersonaState
-from app.services.scheduler import interval_overlaps_any_window, interval_overlaps_daily_window, parse_hhmm_window
+from app.services.scheduler import (
+    deadline_safety_buffer_min,
+    interval_overlaps_any_window,
+    interval_overlaps_daily_window,
+    parse_hhmm_window,
+)
 
 
 def _task_local_bounds(task: Mapping[str, Any], tz: ZoneInfo) -> tuple[datetime, datetime, int]:
@@ -21,8 +26,18 @@ def _task_local_bounds(task: Mapping[str, Any], tz: ZoneInfo) -> tuple[datetime,
     return start_local, end_local, duration_min
 
 
+def _task_deadline_local(task: Mapping[str, Any], tz: ZoneInfo) -> datetime | None:
+    raw_deadline = task.get("deadline")
+    if raw_deadline is None:
+        return None
+    if isinstance(raw_deadline, str):
+        raw_deadline = datetime.fromisoformat(raw_deadline)
+    return raw_deadline.astimezone(tz)
+
+
 def _serialize_briefing_item(task: Mapping[str, Any], tz: ZoneInfo) -> dict[str, Any]:
     start_local, end_local, duration_min = _task_local_bounds(task, tz)
+    deadline_local = _task_deadline_local(task, tz)
     return {
         "task_id": str(task["id"]),
         "title": str(task["title"]),
@@ -30,10 +45,13 @@ def _serialize_briefing_item(task: Mapping[str, Any], tz: ZoneInfo) -> dict[str,
         "status": str(task.get("status") or "pending"),
         "scheduled_at_local_iso": start_local.isoformat(timespec="minutes"),
         "ends_at_local_iso": end_local.isoformat(timespec="minutes"),
+        "deadline_local_iso": deadline_local.isoformat(timespec="minutes") if deadline_local is not None else None,
         "duration_min": duration_min,
         "escalation_level": str(task.get("escalation_level") or "soft_push"),
         "criticality": "critical" if task.get("escalation_level") == "fullscreen_lock" else "ordinary",
         "recurrence_rule": task.get("recurrence_rule"),
+        "delegatable_to_ai": bool(task.get("delegatable_to_ai", False)),
+        "homework_ready": bool(task.get("homework_ready", False)),
     }
 
 
@@ -63,13 +81,19 @@ def build_proactive_briefing(
     current_item: dict[str, Any] | None = None
     next_item: dict[str, Any] | None = None
     upcoming_items: list[dict[str, Any]] = []
+    deadline_alerts: list[dict[str, Any]] = []
 
     recent_cutoff = local_now - timedelta(hours=2)
     for task in sorted_tasks:
-        start_local, end_local, _ = _task_local_bounds(task, tz)
+        start_local, end_local, duration_min = _task_local_bounds(task, tz)
+        deadline_local = _task_deadline_local(task, tz)
+        serialized = _serialize_briefing_item(task, tz)
+        if deadline_local is not None and local_now < deadline_local:
+            safe_start = deadline_local - timedelta(minutes=duration_min + deadline_safety_buffer_min(duration_min))
+            if end_local < local_now or local_now >= safe_start:
+                deadline_alerts.append(serialized)
         if end_local < recent_cutoff:
             continue
-        serialized = _serialize_briefing_item(task, tz)
         if start_local <= local_now < end_local or (start_local < local_now and current_item is None):
             if current_item is None:
                 current_item = serialized
@@ -132,6 +156,12 @@ def build_proactive_briefing(
     if next_item is not None:
         next_hhmm = next_item["scheduled_at_local_iso"][11:16]
         parts.append(f"Дальше в {next_hhmm}: {next_item['title']}.")
+    if deadline_alerts:
+        urgent = deadline_alerts[0]
+        dl_hhmm = (urgent.get("deadline_local_iso") or "")[11:16]
+        parts.append(
+            f"Не забудь до дедлайна к {dl_hhmm}: {urgent['title']} (нужно ~{urgent['duration_min']} мин)."
+        )
     if free_window_min is not None and free_window_min >= 45:
         parts.append(f"Свободное окно: ~{free_window_min} мин — можно спокойно закрыть задачу по работе.")
     elif in_sleep and not urgent_critical:
@@ -148,6 +178,7 @@ def build_proactive_briefing(
         "next_task": next_item,
         "free_window_until_next_min": free_window_min,
         "upcoming_tasks": upcoming_items[:6],
+        "deadline_alerts": deadline_alerts[:4],
         "delegation_candidates": candidates,
         "spoken_briefing": " ".join(parts),
     }

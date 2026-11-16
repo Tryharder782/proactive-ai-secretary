@@ -568,3 +568,51 @@ async def test_create_task_accepts_subminute_fullscreen_lock_task(ctx: ToolConte
     assert res.payload["scheduled_at"] == target_iso
     saved_args = ctx.repo.create_task_record.await_args.args[1]
     assert saved_args.escalation_level.value == "fullscreen_lock"
+
+
+async def test_delegated_task_retains_alarm_directive_and_rejects_late_deadline_slot(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    ctx.repo.create_task_record = AsyncMock(return_value="66666666-6666-6666-6666-666666666666")
+    now_jst = datetime.now(ZoneInfo("Asia/Tokyo")).replace(hour=9, minute=0, second=0, microsecond=0)
+    future_day = now_jst + timedelta(days=2)
+    deadline_iso = future_day.replace(hour=20, minute=0).isoformat()
+    late_start_iso = future_day.replace(hour=19, minute=30).isoformat()
+    safe_start_iso = future_day.replace(hour=14, minute=0).isoformat()
+
+    too_late = await dispatch(
+        "create_task",
+        {
+            "title": "Midterm: Anthropology of Japan",
+            "category": "study_routine",
+            "scheduled_at_iso": late_start_iso,
+            "deadline_iso": deadline_iso,
+            "escalation_level": "soft_push",
+            "delegatable_to_ai": True,
+        },
+        ctx,
+    )
+    assert too_late.is_error
+    assert too_late.payload["error"] == "deadline_window_insufficient"
+    assert too_late.payload["estimated_duration_min"] == 90
+    ctx.repo.create_task_record.assert_not_called()
+
+    ok = await dispatch(
+        "create_task",
+        {
+            "title": "Midterm: Anthropology of Japan",
+            "category": "study_routine",
+            "scheduled_at_iso": safe_start_iso,
+            "deadline_iso": deadline_iso,
+            "escalation_level": "soft_push",
+            "delegatable_to_ai": True,
+        },
+        ctx,
+    )
+    assert not ok.is_error
+    assert ok.payload["duration_min"] == 90
+    assert ok.alarm_directive is not None
+    assert ok.alarm_directive.task_id == "66666666-6666-6666-6666-666666666666"
+    assert ok.alarm_directive.tts_kick_script.startswith("Пора проверить черновик")

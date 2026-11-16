@@ -1426,17 +1426,23 @@ class MemoryRepository:
             active_rows = await conn.fetch(
                 """
                 SELECT id::text AS id, title, category::text AS category, status::text AS status,
-                       scheduled_at, duration_min, escalation_level::text AS escalation_level, recurrence_rule
+                       scheduled_at, deadline, duration_min, escalation_level::text AS escalation_level,
+                       recurrence_rule, delegatable_to_ai,
+                       (ai_worker_artifact_url IS NOT NULL) AS homework_ready
                 FROM tasks_state_machine
                 WHERE user_id = $1
                   AND timer_seconds IS NULL
                   AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
-                  AND scheduled_at BETWEEN $2 AND $3
+                  AND (
+                    scheduled_at BETWEEN $2 AND $3
+                    OR (deadline IS NOT NULL AND deadline > $4 AND deadline <= $3)
+                  )
                 ORDER BY scheduled_at ASC, id ASC
                 """,
                 user_id,
                 window_start,
                 window_end,
+                anchor_utc,
             )
             delegation_rows = await conn.fetch(
                 """

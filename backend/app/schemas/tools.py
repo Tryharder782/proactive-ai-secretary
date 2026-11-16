@@ -40,7 +40,7 @@ class CreateTaskArgs(BaseModel):
         default=45,
         ge=1,
         le=240,
-        description="Task duration 5-240m; timer duration is derived from timer_seconds."
+        description="Estimate realistic task min (15-25m trivial, 60-90m HW/assignment, 90-180m midterm/essay); derived for timer."
     )
     deadline_iso: Optional[str] = Field(
         default=None,
@@ -340,6 +340,7 @@ class PlanScheduleArgs(BaseModel):
     category: TaskCategoryEnum = Field(default=TaskCategoryEnum.PROJECT)
     preferred_start_iso: Optional[str] = Field(default=None, description="Candidate ISO start time.")
     duration_min: Optional[StrictInt] = Field(default=None, ge=5, le=240, description="Duration min; omit to estimate from history.")
+    deadline_iso: Optional[str] = Field(default=None, description="Optional deadline ISO time.")
     include_briefing: bool = Field(default=False, description="Include current task, next up, free window & briefing.")
 
 
@@ -407,8 +408,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "type": "function",
         "name": "delegate_homework_worker",
         "description": (
-            "Spawns an asynchronous background worker (gemini-3.8-flash) to complete or draft routine homework "
-            "so the user doesn't waste high-energy hours on low-priority academic chores."
+            "Queues async background worker to draft routine homework while retaining the user's own review reminder."
         ),
         "parameters": to_function_parameters(DelegateHomeworkWorkerArgs)
     },
@@ -416,8 +416,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "type": "function",
         "name": "spawn_study_subagent",
         "description": (
-            "Initializes an isolated, zero-history Interactions API session on 'gemini-4-argon' for live exam preparation. "
-            "Passes ONLY the user's compact learning profile (~100 tokens) and cached study materials (95% Implicit Caching discount)."
+            "Starts an isolated 'gemini-4-argon' study sprint session with compact profile and cached study materials."
         ),
         "parameters": to_function_parameters(SpawnStudySubagentArgs)
     },
@@ -425,8 +424,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "type": "function",
         "name": "sync_android_alarm_state",
         "description": (
-            "Pushes exact alarm payload to the Android 17 client (AlarmManager + FullScreenIntent) with a pre-baked "
-            "supportive/clear TTS kick script (gemini-3.8-flash-tts) and live microphone takeover flag."
+            "Syncs alarm payload to Android (AlarmManager + FullScreenIntent) with TTS kick script and live mic flag."
         ),
         "parameters": to_function_parameters(SyncAndroidAlarmStateArgs)
     },
@@ -434,8 +432,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "type": "function",
         "name": "search_memory",
         "description": (
-            "Queries Layer 3 Cold Archive (pgvector episodic_logs) ONLY when historical context not present in "
-            "today's active task slice is explicitly needed (0 tokens consumed at rest)."
+            "Searches cold episodic_logs (pgvector) when past context outside active tasks is needed."
         ),
         "parameters": to_function_parameters(SearchMemoryArgs)
     }
