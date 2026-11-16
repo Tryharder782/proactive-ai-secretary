@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import ai.lifemanager.escalator.live.LiveCallbacks
 import ai.lifemanager.escalator.live.LiveEvent
 import ai.lifemanager.escalator.live.LiveConnectionState
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
@@ -87,11 +88,10 @@ class VoiceSessionLifecycleTest {
         } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }
     }
 
-    @Test fun manualTurnButtonsFollowReadinessPauseAndResumeWithoutClosingSession() = runBlocking {
+    @Test fun microphoneToggleMutesAndUnmutesWithoutClosingSession() = runBlocking {
         var session: ProactivePowerButtonSession? = null
         val callbacks = AtomicReference<LiveCallbacks>()
-        val finishes = AtomicInteger()
-        val resumes = AtomicInteger()
+        val micChanges = CopyOnWriteArrayList<Boolean>()
         try {
             ActivityScenario.launch<QuickAssistOverlayActivity>(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)).use { scenario ->
                 scenario.onActivity { host ->
@@ -100,8 +100,7 @@ class VoiceSessionLifecycleTest {
                         object : VoiceSessionConnection {
                             override fun start() {}
                             override fun close() {}
-                            override fun finishUserTurn() { finishes.incrementAndGet() }
-                            override fun resumeUserTurn() { resumes.incrementAndGet() }
+                            override fun setMicrophoneEnabled(enabled: Boolean) { micChanges.add(enabled) }
                         }
                     }
                     session!!.onCreate(); host.setContentView(session!!.onCreateContentView()); session!!.onShow(null, 0)
@@ -109,21 +108,17 @@ class VoiceSessionLifecycleTest {
                 waitUntil { callbacks.get() != null }
                 callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Подключение"))
                 instrumentation.waitForIdleSync()
-                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас"))
+                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Выключить микрофон"))
                 callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Слушаю, подключаю модель…", captureStarted = true))
-                waitUntil { clickText(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас") }
-                assertEquals(1, finishes.get())
-                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Фраза сохранена, подключаю модель…", inputPaused = true, captureStarted = true))
-                instrumentation.waitForIdleSync()
-                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Говорить дальше"))
-                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Микрофон включён"))
-                waitUntil { clickText(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас") }
-                assertEquals(2, finishes.get())
-                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Обрабатываю запрос…", inputPaused = true))
-                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Говорить дальше") }
-                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Сказал — ответить сейчас"))
-                assertTrue(clickText(instrumentation.uiAutomation.rootInActiveWindow, "Говорить дальше"))
-                assertEquals(1, resumes.get())
+                waitUntil { clickText(instrumentation.uiAutomation.rootInActiveWindow, "Выключить микрофон") }
+                assertEquals(listOf(false), micChanges)
+                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Микрофон выключен", inputPaused = true, captureStarted = true))
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Включить микрофон") }
+                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Выключить микрофон"))
+                assertTrue(clickText(instrumentation.uiAutomation.rootInActiveWindow, "Включить микрофон"))
+                assertEquals(listOf(false, true), micChanges)
+                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Микрофон включён — можно говорить"))
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Выключить микрофон") }
             }
         } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }
     }

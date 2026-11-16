@@ -254,13 +254,11 @@ class MainActivity : ComponentActivity() {
                     },
                     onStartVoice = ::startVoiceConversation,
                     onStopVoice = ::stopVoiceConversation,
-                    onFinishVoiceTurn = if (voiceState.value.isRunning &&
-                        (voiceState.value.captureStarted || voiceState.value.phase == LiveConnectionState.Phase.CONNECTED) &&
-                        !voiceState.value.inputPaused
-                    ) ({ liveConnection?.finishUserTurn() }) else null,
-                    onResumeVoiceTurn = if (voiceState.value.phase == LiveConnectionState.Phase.CONNECTED &&
-                        voiceState.value.inputPaused
-                    ) ({ liveConnection?.resumeUserTurn() }) else null,
+                    onToggleMicrophone = {
+                        val active = liveConnection
+                        if (active == null) startVoiceConversation()
+                        else active.setMicrophoneEnabled(voiceState.value.inputPaused)
+                    },
                     onOpenStudySprint = ::openStudySprint,
                     onOpenTodayTasks = {
                         message.value = null

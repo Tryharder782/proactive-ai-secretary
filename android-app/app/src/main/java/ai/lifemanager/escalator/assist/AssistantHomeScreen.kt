@@ -83,8 +83,7 @@ fun AssistantHomeScreen(
     onResetTextSession: () -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
-    onFinishVoiceTurn: (() -> Unit)?,
-    onResumeVoiceTurn: (() -> Unit)?,
+    onToggleMicrophone: () -> Unit,
     onOpenStudySprint: (String) -> Unit,
     onOpenTodayTasks: () -> Unit,
     onOpenMaterials: () -> Unit,
@@ -98,8 +97,6 @@ fun AssistantHomeScreen(
         voiceState.phase == LiveConnectionState.Phase.ERROR ||
         voiceRecognizedPhrase != null ||
         voiceToolBadge != null ||
-        onFinishVoiceTurn != null ||
-        onResumeVoiceTurn != null ||
         voiceStudyTaskId != null
     val hasTextPanel = textReply != null || textToolBadge != null || activeStudyTaskId != null || hasActiveTextSession || textBusy
 
@@ -293,18 +290,44 @@ fun AssistantHomeScreen(
                                             flareKey = voiceToolBadge ?: voiceTranscript.takeIf { it.isNotBlank() }
                                         )
 
-                                        VoiceStatusOrb(
-                                            stage = voiceStage,
-                                            size = if (hasTextPanel && !hasVoiceActivity) 78.dp else metrics.orbSize,
-                                            onClick = { if (voiceState.isRunning) onStopVoice() else onStartVoice() }
-                                        )
+                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                            VoiceStatusOrb(
+                                                stage = voiceStage,
+                                                microphoneEnabled = voiceState.isRunning && !voiceState.inputPaused,
+                                                size = if (hasTextPanel && !hasVoiceActivity) 78.dp else metrics.orbSize,
+                                                onClick = { if (voiceState.isRunning) onToggleMicrophone() else onStartVoice() },
+                                                modifier = Modifier.align(Alignment.Center)
+                                            )
+                                            if (voiceState.isRunning) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = AssistantPalette.SurfaceElevated,
+                                                    border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .size(30.dp)
+                                                        .clip(CircleShape)
+                                                        .semantics { contentDescription = "Закрыть голосовой режим" }
+                                                        .clickable(role = Role.Button, onClick = onStopVoice)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = AppIcons.Close,
+                                                            contentDescription = null,
+                                                            tint = AssistantPalette.TextMuted,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
 
                                         TurnStagePill(
                                             stage = voiceStage,
                                             fallbackLabel = if (voiceState.phase == LiveConnectionState.Phase.ERROR) {
                                                 voiceState.message
                                             } else {
-                                                "Нажмите на сферу и говорите"
+                                                "Нажмите, чтобы включить микрофон"
                                             }
                                         )
 
@@ -376,45 +399,15 @@ fun AssistantHomeScreen(
                                             }
                                         }
 
-                                        if (onFinishVoiceTurn != null || onResumeVoiceTurn != null || voiceStudyTaskId != null) {
-                                            Column(
-                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        if (voiceStudyTaskId != null) {
+                                            OutlinedButton(
+                                                onClick = { onOpenStudySprint(voiceStudyTaskId) },
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                                border = BorderStroke(1.dp, AssistantPalette.AccentIris.copy(alpha = 0.55f)),
+                                                colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentIris),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                if (onFinishVoiceTurn != null) {
-                                                    Button(
-                                                        onClick = onFinishVoiceTurn,
-                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                                        colors = ButtonDefaults.buttonColors(
-                                                            containerColor = AssistantPalette.AccentBlue,
-                                                            contentColor = AssistantPalette.Canvas
-                                                        ),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Text("Сказал — ответить", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    }
-                                                } else if (onResumeVoiceTurn != null) {
-                                                    OutlinedButton(
-                                                        onClick = onResumeTurnSafe(onResumeVoiceTurn),
-                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                                        border = BorderStroke(1.dp, AssistantPalette.AccentBlue.copy(alpha = 0.6f)),
-                                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentBlue),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Text("Говорить дальше", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    }
-                                                }
-                                                voiceStudyTaskId?.let { taskId ->
-                                                    OutlinedButton(
-                                                        onClick = { onOpenStudySprint(taskId) },
-                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                                        border = BorderStroke(1.dp, AssistantPalette.AccentIris.copy(alpha = 0.55f)),
-                                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentIris),
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        Text("Открыть учебный спринт", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                    }
-                                                }
+                                                Text("Открыть учебный спринт", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
                                     }
@@ -489,8 +482,6 @@ fun AssistantHomeScreen(
         }
     }
 }
-
-private fun onResumeTurnSafe(block: () -> Unit): () -> Unit = block
 
 @Composable
 private fun NavCircleIcon(

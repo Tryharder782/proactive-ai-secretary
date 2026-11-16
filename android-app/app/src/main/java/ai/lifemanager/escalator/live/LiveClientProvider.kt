@@ -20,7 +20,8 @@ object LiveClientProvider {
             AppConfig.deviceApiToken,
             observed,
             { AndroidLiveAudio(allowed) },
-            lockedTaskId = lockedTaskId
+            lockedTaskId = lockedTaskId,
+            speechGate = SpeechStreamGate()
         )
     }
 

@@ -208,10 +208,9 @@ class FullScreenLockActivity : ComponentActivity() {
                     },
                     onToggleLiveVoiceBargain = {
                         voiceStartJob?.cancel()
-                        if (voiceState.value.isRunning) {
-                            liveAudioClient?.close()
-                            isLiveNegotiatingState.value = false
-                            voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
+                        val activeClient = liveAudioClient
+                        if (voiceState.value.isRunning && activeClient != null) {
+                            activeClient.setMicrophoneEnabled(voiceState.value.inputPaused)
                         } else {
                             startBidirectionalVoiceNegotiation()
                         }
@@ -221,6 +220,7 @@ class FullScreenLockActivity : ComponentActivity() {
                         voiceNotice.value
                     ).joinToString("\n"),
                     isVoiceRequested = voiceState.value.isRunning,
+                    isMicEnabled = voiceState.value.isRunning && !voiceState.value.inputPaused,
                     voiceError = voiceState.value.phase == LiveConnectionState.Phase.ERROR || voiceToolFailed.value,
                     actionsEnabled = !study.busy,
                     taskCategory = active.taskCategory,

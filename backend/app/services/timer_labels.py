@@ -95,3 +95,18 @@ class CurrentRecognition:
 
     def complete_turn(self) -> None:
         self.text, self.finished, self.overflow = "", False, False
+
+
+_NOISE_TAGS = re.compile(r"<[^>]{1,40}>|\[[^\]]{1,40}\]|\([^)]{1,40}\)")
+_WORD_TOKENS = re.compile(r"[0-9A-Za-zА-Яа-яЁё]+")
+
+
+def has_intelligible_words(text: str | None) -> bool:
+    """True only when recognized text includes real words or digits, not noise tags or single breath sounds."""
+    if not text:
+        return False
+    cleaned = _NOISE_TAGS.sub(" ", text).strip()
+    if not cleaned:
+        return False
+    tokens = _WORD_TOKENS.findall(cleaned)
+    return any(len(token) >= 2 or any(ch.isdigit() for ch in token) for token in tokens)

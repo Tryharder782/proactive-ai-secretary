@@ -128,9 +128,10 @@ fun VoiceStatusOrb(
     modifier: Modifier = Modifier,
     size: Dp = 80.dp,
     enabled: Boolean = true,
+    microphoneEnabled: Boolean = stage != VoiceTurnStage.IDLE && stage != VoiceTurnStage.ERROR && stage != VoiceTurnStage.PAUSED,
     contentDescription: String = when {
-        stage == VoiceTurnStage.IDLE || stage == VoiceTurnStage.ERROR -> "Начать голосовой разговор"
-        else -> "Остановить голос"
+        stage == VoiceTurnStage.IDLE || stage == VoiceTurnStage.ERROR || !microphoneEnabled -> "Включить микрофон"
+        else -> "Выключить микрофон"
     }
 ) {
     val flareAlpha = remember { Animatable(0f) }
@@ -212,15 +213,16 @@ fun VoiceStatusOrb(
             }
         }
 
-        val icon = when (stage) {
-            VoiceTurnStage.THINKING, VoiceTurnStage.TOOL_RUNNING -> AppIcons.Sparkle
-            VoiceTurnStage.LISTENING, VoiceTurnStage.CONNECTING, VoiceTurnStage.SPEAKING, VoiceTurnStage.PAUSED -> AppIcons.Stop
-            VoiceTurnStage.IDLE, VoiceTurnStage.ERROR -> AppIcons.Mic
+        val icon = when {
+            stage == VoiceTurnStage.THINKING || stage == VoiceTurnStage.TOOL_RUNNING -> AppIcons.Sparkle
+            stage == VoiceTurnStage.PAUSED || (isActive && !microphoneEnabled) -> AppIcons.MicOff
+            else -> AppIcons.Mic
         }
-        val iconTint = when (stage) {
-            VoiceTurnStage.ERROR -> AssistantPalette.Danger
-            VoiceTurnStage.THINKING, VoiceTurnStage.TOOL_RUNNING, VoiceTurnStage.SPEAKING -> AssistantPalette.AccentBlue
-            VoiceTurnStage.LISTENING -> AssistantPalette.TextPrimary
+        val iconTint = when {
+            stage == VoiceTurnStage.ERROR -> AssistantPalette.Danger
+            stage == VoiceTurnStage.PAUSED || (isActive && !microphoneEnabled) -> AssistantPalette.TextMuted
+            stage == VoiceTurnStage.THINKING || stage == VoiceTurnStage.TOOL_RUNNING || stage == VoiceTurnStage.SPEAKING -> AssistantPalette.AccentBlue
+            stage == VoiceTurnStage.IDLE -> AssistantPalette.TextSecondary
             else -> AssistantPalette.TextPrimary
         }
         Icon(
@@ -243,13 +245,13 @@ fun TurnStagePill(
     modifier: Modifier = Modifier
 ) {
     val label = when (stage) {
-        VoiceTurnStage.IDLE -> fallbackLabel.ifBlank { "Готов к разговору" }
+        VoiceTurnStage.IDLE -> fallbackLabel.ifBlank { "Микрофон выключен" }
         VoiceTurnStage.CONNECTING -> "Подключаю связь…"
-        VoiceTurnStage.LISTENING -> "Слушаю вас…"
-        VoiceTurnStage.THINKING -> "Фраза принята · Думаю…"
+        VoiceTurnStage.LISTENING -> "Микрофон включён · Слушаю…"
+        VoiceTurnStage.THINKING -> "Слова приняты · Думаю…"
         VoiceTurnStage.TOOL_RUNNING -> "Выполняю команду…"
         VoiceTurnStage.SPEAKING -> "Отвечаю голосом…"
-        VoiceTurnStage.PAUSED -> "Пауза · можно говорить дальше"
+        VoiceTurnStage.PAUSED -> "Микрофон выключен"
         VoiceTurnStage.ERROR -> "Связь прервана"
     }
     val dotColor = when (stage) {

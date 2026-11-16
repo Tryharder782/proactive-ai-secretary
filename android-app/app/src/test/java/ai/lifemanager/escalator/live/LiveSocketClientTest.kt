@@ -193,6 +193,46 @@ class LiveSocketClientTest {
         withTimeout(5000) { live.awaitClosed() }
     }
 
+    @Test
+    fun ignoredNoiseKeepsListeningAndMuteWithoutSpeechSkipsAudioStreamEnd() = runBlocking {
+        val socket = arrayOfNulls<WebSocket>(1)
+        val controls = CopyOnWriteArrayList<String>()
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : ReplyingListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { socket[0] = webSocket }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                super.onMessage(webSocket, text)
+                controls.add(text)
+            }
+        }))
+        val live = GeminiLiveAudioClient(
+            server.url("/prefix/").toString(),
+            "test-token",
+            LiveCallbacks(onEvent = { received.add(it) }),
+            { FakeAudio().also(devices::add) },
+            WebSocket.Factory { request, listener -> http.newWebSocket(request, listener).also(sockets::add) },
+            listOf(20, 40),
+            speechGate = SpeechStreamGate()
+        ).also { client = it; it.start() }
+
+        withTimeout(5000) { live.isConnected.first { it } }
+        socket[0]!!.send("""{"type":"turn_state","state":"ignored_noise","source":"provider"}""")
+        await { received.any { it is LiveEvent.TurnState && it.state == "ignored_noise" } }
+        assertEquals(VoiceTurnStage.LISTENING, live.state.value.stage)
+
+        // Mute while idle/quiet must stop input without sending spurious audio_stream_end.
+        live.setMicrophoneEnabled(false)
+        await { live.state.value.inputPaused }
+        assertEquals(VoiceTurnStage.PAUSED, live.state.value.stage)
+        assertFalse(controls.any { it.contains("audio_stream_end") })
+
+        live.setMicrophoneEnabled(true)
+        await { !live.state.value.inputPaused }
+        assertEquals(VoiceTurnStage.LISTENING, live.state.value.stage)
+
+        live.close()
+        withTimeout(5000) { live.awaitClosed() }
+    }
+
     private open class ReplyingListener : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (text.contains("client_capabilities")) webSocket.send("""{"type":"session_ready","protocol":1,"setup_ms":10}""")

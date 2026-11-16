@@ -43,6 +43,7 @@ fun FullScreenEscalationLockScreen(
     actionsEnabled: Boolean = true,
     taskCategory: String = "study_exam",
     voiceTurnStage: VoiceTurnStage = if (isLiveMicOpen) VoiceTurnStage.LISTENING else VoiceTurnStage.IDLE,
+    isMicEnabled: Boolean = isVoiceRequested && voiceTurnStage != VoiceTurnStage.PAUSED,
     actionBusy: Boolean = false,
     onMarkCompleted: (() -> Unit)? = null,
     onDismissSoftReminder: (() -> Unit)? = null
@@ -140,6 +141,7 @@ fun FullScreenEscalationLockScreen(
 
                                 VoiceStatusOrb(
                                     stage = voiceTurnStage,
+                                    microphoneEnabled = isVoiceRequested && isMicEnabled,
                                     size = metrics.overlayOrbSize,
                                     enabled = actionsEnabled && !actionBusy,
                                     onClick = onToggleLiveVoiceBargain
@@ -233,10 +235,10 @@ fun FullScreenEscalationLockScreen(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Text(
-                                text = if (isVoiceRequested) {
-                                    "Остановить голосовой диалог"
-                                } else {
-                                    "Договориться о переносе (Голос)"
+                                text = when {
+                                    isVoiceRequested && isMicEnabled -> "Выключить микрофон"
+                                    isVoiceRequested -> "Включить микрофон"
+                                    else -> "Договориться о переносе (Голос)"
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

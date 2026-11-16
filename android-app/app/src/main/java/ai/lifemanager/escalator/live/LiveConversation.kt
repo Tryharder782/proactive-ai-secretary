@@ -111,6 +111,8 @@ class LiveConversation(
 
     override fun resumeUserTurn() { connection.get()?.resumeUserTurn() }
 
+    override fun setMicrophoneEnabled(enabled: Boolean) { connection.get()?.setMicrophoneEnabled(enabled) }
+
     override fun close() {
         lifetime.close()
         connection.getAndSet(null)?.close()

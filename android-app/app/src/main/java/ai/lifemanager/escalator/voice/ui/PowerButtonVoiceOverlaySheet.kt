@@ -43,10 +43,10 @@ fun PowerButtonVoiceOverlaySheet(
     connectionMessage: String? = null,
     toolFailed: Boolean = false,
     onRetry: (() -> Unit)? = null,
-    onFinishTurn: (() -> Unit)? = null,
+    onToggleMicrophone: (() -> Unit)? = null,
+    isMicrophoneEnabled: Boolean = false,
     onOpenStudySprint: (() -> Unit)? = null,
     recognizedPhrase: String? = null,
-    onResumeTurn: (() -> Unit)? = null,
     textInput: String = "",
     onTextInputChange: (String) -> Unit = {},
     availableScreenshot: AttachedImagePayload? = null,
@@ -176,11 +176,11 @@ fun PowerButtonVoiceOverlaySheet(
 
                             VoiceStatusOrb(
                                 stage = effectiveStage,
+                                microphoneEnabled = isVoiceActive && isMicrophoneEnabled,
                                 size = metrics.overlayOrbSize,
                                 onClick = {
                                     when {
-                                        onFinishTurn != null -> onFinishTurn()
-                                        onResumeTurn != null -> onResumeTurn()
+                                        onToggleMicrophone != null -> onToggleMicrophone()
                                         onRetry != null -> onRetry()
                                     }
                                 }
@@ -249,37 +249,27 @@ fun PowerButtonVoiceOverlaySheet(
                                 }
                             }
 
-                            if (onFinishTurn != null || onResumeTurn != null || (onRetry != null && !isVoiceActive)) {
+                            if (onToggleMicrophone != null || (onRetry != null && !isVoiceActive)) {
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    if (onFinishTurn != null) {
-                                        Button(
-                                            onClick = onFinishTurn,
+                                    if (onToggleMicrophone != null) {
+                                        OutlinedButton(
+                                            onClick = onToggleMicrophone,
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = AssistantPalette.AccentBlue,
-                                                contentColor = AssistantPalette.Canvas
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isMicrophoneEnabled) AssistantPalette.AccentBlue.copy(alpha = 0.6f)
+                                                else AssistantPalette.BorderStrong
+                                            ),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = if (isMicrophoneEnabled) AssistantPalette.TextPrimary else AssistantPalette.TextSecondary
                                             ),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
-                                                text = "Сказал — ответить сейчас",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    } else if (onResumeTurn != null) {
-                                        OutlinedButton(
-                                            onClick = onResumeTurn,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                            border = BorderStroke(1.dp, AssistantPalette.AccentBlue.copy(alpha = 0.6f)),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentBlue),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = "Говорить дальше",
+                                                text = if (isMicrophoneEnabled) "Выключить микрофон" else "Включить микрофон",
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )

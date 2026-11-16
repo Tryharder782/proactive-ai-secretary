@@ -540,3 +540,68 @@ async def test_live_voice_forwards_locked_task_id_context(setup_live: tuple) -> 
     assert 'trigger="lock_screen_negotiation"' in sent_text
     assert f'<ACTIVE_LOCK_INTERVENTION task_id="{TASK_ID}">' in sent_text
     assert f'reschedule_task(task_id="{TASK_ID}"' in sent_text
+
+
+async def test_live_ignores_noise_turn_without_intelligible_words_after_audio(setup_live: tuple) -> None:
+    _, phone, repo, _ = setup_live
+    phone.incoming.put_nowait({"type": "websocket.receive", "bytes": b"\x10\x02" * 40})
+    session = await run_bridge(
+        setup_live,
+        [
+            [
+                {"voice_activity": {"voice_activity_type": "ACTIVITY_START"}},
+                {"server_content": {"input_transcription": {"text": "<noise>", "finished": True}}},
+                {"voice_activity": {"voice_activity_type": "ACTIVITY_END"}},
+                tool_message("create_task", "noise-call", ARGS["create_task"]),
+                {
+                    "server_content": {
+                        "model_turn": {
+                            "parts": [
+                                {"inline_data": {"data": b"reply-audio", "mime_type": "audio/pcm;rate=24000"}, "text": "Повторите"}
+                            ]
+                        },
+                        "output_transcription": {"text": "Повторите", "finished": True},
+                        "turn_complete": True,
+                    }
+                },
+            ],
+            [],
+        ],
+    )
+
+    assert phone.audio == []
+    repo.create_task_record.assert_not_called()
+    assert all(msg.get("type") != "tool_result" for msg in phone.json)
+    assert all(msg.get("state") not in {"input_ended", "tool_running", "complete"} for msg in phone.json)
+    assert {"type": "turn_state", "state": "ignored_noise", "source": "provider"} in phone.json
+    assert session.responses[0][0].response["error"] == "unrecognized_speech"
+
+
+async def test_live_releases_deferred_input_ended_once_intelligible_words_arrive(setup_live: tuple) -> None:
+    _, phone, _, _ = setup_live
+    phone.incoming.put_nowait({"type": "websocket.receive", "bytes": b"\x20\x05" * 40})
+    await run_bridge(
+        setup_live,
+        [
+            [
+                {"voice_activity": {"voice_activity_type": "ACTIVITY_START"}},
+                {"voice_activity": {"voice_activity_type": "ACTIVITY_END"}},
+                {"server_content": {"input_transcription": {"text": "Привет", "finished": True}}},
+                {
+                    "server_content": {
+                        "model_turn": {
+                            "parts": [
+                                {"inline_data": {"data": b"ok-audio", "mime_type": "audio/pcm;rate=24000"}, "text": "Привет!"}
+                            ]
+                        },
+                        "turn_complete": True,
+                    }
+                },
+            ],
+            [],
+        ],
+    )
+
+    assert phone.audio == [b"ok-audio"]
+    assert {"type": "turn_state", "state": "input_ended", "source": "provider"} in phone.json
+    assert {"type": "turn_state", "state": "complete", "source": "provider"} in phone.json

@@ -113,10 +113,12 @@ class ProactivePowerButtonSession(
                     connectionMessage = connectionState.value.message,
                     toolFailed = toolFailed.value,
                     onRetry = if (!connectionState.value.isRunning) ({ closeConnection(); startConnection() }) else null,
-                    onFinishTurn = if (connectionState.value.isRunning && (connectionState.value.captureStarted || connectionState.value.phase == LiveConnectionState.Phase.CONNECTED) && !connectionState.value.inputPaused) ({ liveConnection?.finishUserTurn() }) else null,
+                    onToggleMicrophone = if (connectionState.value.isRunning &&
+                        (connectionState.value.captureStarted || connectionState.value.phase == LiveConnectionState.Phase.CONNECTED)
+                    ) ({ liveConnection?.setMicrophoneEnabled(connectionState.value.inputPaused) }) else null,
+                    isMicrophoneEnabled = connectionState.value.isRunning && !connectionState.value.inputPaused,
                     onOpenStudySprint = studyTaskId?.let { taskId -> { openStudySprint(taskId) } },
                     recognizedPhrase = recognizedPhraseState.value,
-                    onResumeTurn = if (connectionState.value.phase == LiveConnectionState.Phase.CONNECTED && connectionState.value.inputPaused) ({ liveConnection?.resumeUserTurn() }) else null,
                     textInput = textInputState.value,
                     onTextInputChange = { textInputState.value = it },
                     availableScreenshot = availableScreenshotState.value,

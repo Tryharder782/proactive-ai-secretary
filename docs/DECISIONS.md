@@ -664,3 +664,18 @@
 - **Decisions:**
   - **Backend `create_task` schema guidance (`backend/app/schemas/tools.py`):** Instruct the model concisely within `full_char_div_4 <= 5650` (`test_usage.py`) to use `kind="task"` + `scheduled_at_iso` + `escalation_level="fullscreen_lock"` (never `kind="timer"`) for hard deadlines or lock reminders, even when `< 1m` ahead. Verified `tools.py` accepts sub-minute `scheduled_at_iso` for `kind="task"`.
   - **Android immediate `fullscreen_lock` opening & `OVERLAY` setup (`EscalationNotifications.kt`, `SetupCapability.kt`, `OnboardingSettings.kt`, `strings.xml`):** When `stage.level == EscalationLevel.FULLSCREEN_LOCK`, after `notifications.notify(...)`, call `context.startActivity(launch, options)` inside a guarded `try/catch (RuntimeException)` so the heads-up/full-screen-intent notification still posts if the OS blocks background activity launch. Add `SetupCapability.OVERLAY` (`Settings.canDrawOverlays(context)` -> `Settings.ACTION_MANAGE_OVERLAY_PERMISSION`) to the setup checklist while keeping `isCoreSetupComplete()` restricted to `MICROPHONE`, `NOTIFICATIONS`, and `EXACT_ALARMS` so existing onboarding/test guarantees stay intact.
+
+---
+
+## ADR-065 — Lock-screen Live context, toggleable microphone UX, and two-stage speech acceptance (P-37)
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Evidence:**
+  1. Owner phone test of `fullscreen_lock` (`fe48998`) showed `"Договориться о переносе (Голос)"` launched a blank Live session because `lockedTaskId` remained client-only in `LiveConversation`/`LiveToolHandler` and was never sent to `/ws/v1/live-voice`.
+  2. Owner requested replacing the manual Stop / `"Сказал — ответить"` / `"Говорить дальше"` controls with a standard Gemini/chatbot-style microphone toggle button while recording continuously and accepting turns only when both audio activity and intelligible words are present.
+- **Decisions:**
+  - **Lock-screen context (`51a806b`):** `GeminiLiveAudioClient` appends `?locked_task_id=<id>` when started from `FullScreenLockActivity`, and `backend/app/api/live.py` + `prompts.py` inject `trigger="lock_screen_negotiation"` + `<ACTIVE_LOCK_INTERVENTION>` into dynamic turn input (never system prompt) so voice rescheduling targets the locked task directly.
+  - **Continuous recording + two-stage gate (`SpeechStreamGate.kt`, `backend/app/services/timer_labels.py`, `backend/app/api/live.py`):**
+    - On Android (`SpeechStreamGate`), `AudioRecord` runs continuously while mic is enabled; idle room noise is held in a 400 ms circular pre-roll buffer and flushed without clipping the first syllable once RMS speech crosses threshold (plus 1.4 s hangover so provider VAD sees clean end-of-speech).
+    - On backend, `has_intelligible_words(text)` strips noise tags (`<noise>`, `[music]`) and requires real word/digit tokens before releasing deferred `input_ended` (`THINKING`), forwarding `model_turn` audio/text, or dispatching `tool_call`s; noise-only turns after client audio emit `{"type": "turn_state", "state": "ignored_noise"}` so the client remains calmly listening.
+  - **Gemini-style microphone toggle (`AppIcons.MicOff`, `GeminiMotion.kt`, `LiveConnection.setMicrophoneEnabled`):** Remove `"Сказал — ответить"`, `"Говорить дальше"`, and `Stop` square icon on the voice orb. Tapping the mic toggles `setMicrophoneEnabled(enabled)` (stopping/restarting `AudioRecord` without sending spurious `audio_stream_end` when muted silently and without tearing down the active session).

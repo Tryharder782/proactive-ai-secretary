@@ -34,6 +34,33 @@ object AppIcons {
         }
     }
 
+    val MicOff: ImageVector by lazy {
+        strokeIcon("MicOff") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 3f)
+                arcTo(3f, 3f, 0f, false, false, 9f, 6f)
+                verticalLineTo(11f)
+                arcTo(3f, 3f, 0f, false, false, 15f, 11f)
+                verticalLineTo(6f)
+                arcTo(3f, 3f, 0f, false, false, 12f, 3f)
+                close()
+                moveTo(5.5f, 11f)
+                arcTo(6.5f, 6.5f, 0f, false, false, 18.5f, 11f)
+                moveTo(12f, 17.5f)
+                verticalLineTo(21f)
+                moveTo(8.5f, 21f)
+                horizontalLineTo(15.5f)
+                moveTo(4f, 4f)
+                lineTo(20f, 20f)
+            }
+        }
+    }
+
     val Stop: ImageVector by lazy {
         fillIcon("Stop") {
             path(fill = SolidColor(Color.White)) {

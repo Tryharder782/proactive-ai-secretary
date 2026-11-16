@@ -27,9 +27,9 @@ enum class VoiceTurnStage {
             LiveConnectionState.Phase.RECONNECTING -> CONNECTING
             LiveConnectionState.Phase.CONNECTED -> when {
                 "Выполняю" in message -> TOOL_RUNNING
-                "Обрабатываю" in message || "Фраза сохранена" in message || "Результат получен" in message -> THINKING
+                "Обрабатываю" in message || "Фраза сохранена" in message || "Результат получен" in message || "Слова приняты" in message -> THINKING
                 "Отвечаю" in message || "Озвучиваю" in message -> SPEAKING
-                inputPaused -> PAUSED
+                inputPaused || "Микрофон выключен" in message -> PAUSED
                 captureStarted -> LISTENING
                 else -> CONNECTING
             }

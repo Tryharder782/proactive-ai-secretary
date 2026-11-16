@@ -173,22 +173,17 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                if (voiceState.value.isRunning) {
-                                    OutlinedButton(onClick = ::stopVoice, modifier = Modifier.weight(1f)) {
-                                        Text("Стоп голос")
-                                    }
-                                    if (voiceState.value.captureStarted || voiceState.value.phase == LiveConnectionState.Phase.CONNECTED) {
-                                        Button(
-                                            onClick = { liveConnection?.finishUserTurn() },
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text("Ответить")
-                                        }
-                                    }
-                                } else {
-                                    Button(onClick = ::startVoice, modifier = Modifier.weight(1f)) {
-                                        Text("Голосом")
-                                    }
+                                val micRunning = voiceState.value.isRunning
+                                val micEnabled = micRunning && !voiceState.value.inputPaused
+                                Button(
+                                    onClick = {
+                                        val active = liveConnection
+                                        if (!micRunning || active == null) startVoice()
+                                        else active.setMicrophoneEnabled(voiceState.value.inputPaused)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (micEnabled) "Выкл. микрофон" else "Вкл. микрофон")
                                 }
                                 OutlinedButton(onClick = ::openMainActivity, modifier = Modifier.weight(1f)) {
                                     Text(if (coreSetupComplete.value) "Открыть приложение" else stringResource(R.string.assist_open_settings))

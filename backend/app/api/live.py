@@ -23,7 +23,7 @@ from app.services.llm import connect_live
 from app.services.device_feedback import DeviceReceipt
 from app.services.tools import BackgroundJob, ToolContext, ToolOutcome, dispatch
 from app.build_info import get_build_info
-from app.services.timer_labels import CurrentRecognition
+from app.services.timer_labels import CurrentRecognition, has_intelligible_words
 
 logger = logging.getLogger("proactive_ai_backend")
 router = APIRouter()
@@ -342,8 +342,10 @@ async def live_voice_negotiation_ws(
             })
 
             executor = LiveToolQueue(session, websocket, ctx, jobs)
+            turn_audio_received = False
 
             async def client_to_gemini() -> str:
+                nonlocal turn_audio_received
                 while True:
                     message = await websocket.receive()
                     if message["type"] == "websocket.disconnect":
@@ -351,6 +353,7 @@ async def live_voice_negotiation_ws(
                     audio = message.get("bytes")
                     if audio is not None:
                         if audio:
+                            turn_audio_received = True
                             await session.send_realtime_input(
                                 audio=types.Blob(data=audio, mime_type="audio/pcm;rate=16000")
                             )
@@ -375,10 +378,24 @@ async def live_voice_negotiation_ws(
                         raise ValueError("Unsupported Live control frame")
 
             async def gemini_to_client() -> str:
+                nonlocal turn_audio_received
                 recognition = CurrentRecognition()
                 diagnostic_connection = str(uuid4())
                 diagnostic_revision = get_build_info().revision
                 diagnostic_sequence, diagnostic_turn = 0, 1
+                pending_input_ended = False
+                turn_saw_transcript = False
+
+                def turn_speech_allowed() -> bool:
+                    requires_words = turn_audio_received or turn_saw_transcript
+                    return (not requires_words) or has_intelligible_words(recognition.text)
+
+                async def flush_pending_input_ended() -> None:
+                    nonlocal pending_input_ended
+                    if pending_input_ended:
+                        pending_input_ended = False
+                        await websocket.send_json({"type": "turn_state", "state": "input_ended", "source": "provider"})
+
                 while True:
                     received = False
                     # SDK receive() stops at each completed model turn; keep listening for later turns.
@@ -388,16 +405,29 @@ async def live_voice_negotiation_ws(
                         if activity and activity.voice_activity_type in {
                             types.VoiceActivityType.ACTIVITY_START, types.VoiceActivityType.ACTIVITY_END,
                         }:
-                            await websocket.send_json({
-                                "type": "turn_state",
-                                "state": "speech_start" if activity.voice_activity_type == types.VoiceActivityType.ACTIVITY_START
-                                else "input_ended",
-                                "source": "provider",
-                            })
+                            if activity.voice_activity_type == types.VoiceActivityType.ACTIVITY_START:
+                                await websocket.send_json({
+                                    "type": "turn_state",
+                                    "state": "speech_start",
+                                    "source": "provider",
+                                })
+                            elif turn_speech_allowed():
+                                pending_input_ended = False
+                                await websocket.send_json({
+                                    "type": "turn_state",
+                                    "state": "input_ended",
+                                    "source": "provider",
+                                })
+                            else:
+                                # Hold THINKING state until actual intelligible words are recognized.
+                                pending_input_ended = True
                         content = response.server_content
                         if content is not None:
                             if content.input_transcription is not None:
+                                turn_saw_transcript = True
                                 recognition.append(content.input_transcription.text, content.input_transcription.finished)
+                                if pending_input_ended and has_intelligible_words(recognition.text):
+                                    await flush_pending_input_ended()
                                 if user_id in state.settings.voice_diagnostic_users and (
                                     content.input_transcription.text or content.input_transcription.finished
                                 ):
@@ -409,42 +439,84 @@ async def live_voice_negotiation_ws(
                                         finished=content.input_transcription.finished, truncated=recognition.overflow,
                                         model=state.settings.model_voice_live, api_revision=diagnostic_revision,
                                     )
-                            if content.model_turn:
-                                for part in content.model_turn.parts or []:
-                                    if part.inline_data and part.inline_data.data:
-                                        await websocket.send_bytes(part.inline_data.data)
-                                    if part.text and not getattr(part, "thought", False):
+                            speech_allowed = turn_speech_allowed()
+                            if speech_allowed:
+                                if pending_input_ended:
+                                    await flush_pending_input_ended()
+                                if content.model_turn:
+                                    for part in content.model_turn.parts or []:
+                                        if part.inline_data and part.inline_data.data:
+                                            await websocket.send_bytes(part.inline_data.data)
+                                        if part.text and not getattr(part, "thought", False):
+                                            await websocket.send_json(
+                                                {"type": "transcript", "source": "assistant", "text": part.text}
+                                            )
+                                for source, transcription in (
+                                    ("user", content.input_transcription),
+                                    ("assistant", content.output_transcription),
+                                ):
+                                    if transcription and transcription.text:
                                         await websocket.send_json(
-                                            {"type": "transcript", "source": "assistant", "text": part.text}
+                                            {
+                                                "type": "transcript",
+                                                "source": source,
+                                                "text": transcription.text,
+                                                "finished": bool(transcription.finished),
+                                            }
                                         )
-                            for source, transcription in (
-                                ("user", content.input_transcription),
-                                ("assistant", content.output_transcription),
-                            ):
-                                if transcription and transcription.text:
+                                if content.interrupted:
                                     await websocket.send_json(
-                                        {
-                                            "type": "transcript",
-                                            "source": source,
-                                            "text": transcription.text,
-                                            "finished": bool(transcription.finished),
-                                        }
+                                        {"type": "transcript", "source": "assistant", "text": "", "interrupted": True}
                                     )
-                            if content.interrupted:
+                            elif content.input_transcription and content.input_transcription.text and has_intelligible_words(
+                                content.input_transcription.text
+                            ):
                                 await websocket.send_json(
-                                    {"type": "transcript", "source": "assistant", "text": "", "interrupted": True}
+                                    {
+                                        "type": "transcript",
+                                        "source": "user",
+                                        "text": content.input_transcription.text,
+                                        "finished": bool(content.input_transcription.finished),
+                                    }
                                 )
                             if content.turn_complete:
                                 executor.rounds = 0
-                                await websocket.send_json({"type": "turn_state", "state": "complete", "source": "provider"})
+                                if turn_speech_allowed():
+                                    await websocket.send_json(
+                                        {"type": "turn_state", "state": "complete", "source": "provider"}
+                                    )
+                                else:
+                                    await websocket.send_json(
+                                        {"type": "turn_state", "state": "ignored_noise", "source": "provider"}
+                                    )
                         if response.tool_call_cancellation is not None:
                             await executor.cancel(response.tool_call_cancellation.ids or [])
                         calls = response.tool_call.function_calls if response.tool_call else []
                         if calls:
-                            await websocket.send_json({"type": "turn_state", "state": "tool_running", "source": "provider"})
-                            executor.enqueue(calls, recognition.snapshot(), recognition.complete_phrase())
+                            if turn_speech_allowed():
+                                await flush_pending_input_ended()
+                                await websocket.send_json({"type": "turn_state", "state": "tool_running", "source": "provider"})
+                                executor.enqueue(calls, recognition.snapshot(), recognition.complete_phrase())
+                            else:
+                                responses = [
+                                    types.FunctionResponse(
+                                        id=call.id,
+                                        name=call.name,
+                                        response={
+                                            "error": "unrecognized_speech",
+                                            "message": "No intelligible words recognized; do not act or speak.",
+                                        },
+                                    )
+                                    for call in calls
+                                    if call.id
+                                ]
+                                if responses:
+                                    await session.send_tool_response(function_responses=responses)
                         if content is not None and content.turn_complete:
                             recognition.complete_turn()
+                            pending_input_ended = False
+                            turn_saw_transcript = False
+                            turn_audio_received = False
                             diagnostic_turn += 1
                         if response.go_away is not None:
                             await executor.queue.join()

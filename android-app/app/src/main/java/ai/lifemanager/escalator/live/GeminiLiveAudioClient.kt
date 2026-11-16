@@ -34,7 +34,8 @@ class GeminiLiveAudioClient(
     private val closeTimeoutMs: Long = 1000,
     private val readyTimeoutMs: Long = 15000,
     private val nanoTime: () -> Long = System::nanoTime,
-    private val lockedTaskId: String? = null
+    private val lockedTaskId: String? = null,
+    private val speechGate: SpeechStreamGate? = null
 ) : LiveConnection {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -160,18 +161,29 @@ class GeminiLiveAudioClient(
                                         signal.attempt.turnComplete.set(true)
                                         milestone(signal.attempt, "model_turn_complete", event.source)
                                         val isSpeaking = signal.attempt.audio()?.device?.isPlaybackIdle() == false
+                                        val paused = signal.attempt.inputPaused.get()
                                         val nextStage = when {
                                             isSpeaking -> VoiceTurnStage.SPEAKING
-                                            signal.attempt.inputPaused.get() -> VoiceTurnStage.PAUSED
+                                            paused -> VoiceTurnStage.PAUSED
                                             else -> VoiceTurnStage.LISTENING
                                         }
                                         publish(
                                             signal.attempt,
                                             LiveConnectionState.Phase.CONNECTED,
                                             if (isSpeaking) "Озвучиваю ответ…"
-                                            else if (signal.attempt.inputPaused.get()) "Ответ завершён. Можно говорить дальше."
+                                            else if (paused) "Микрофон выключен"
                                             else "Микрофон включён — можно говорить",
                                             stage = nextStage
+                                        )
+                                    }
+                                    "ignored_noise" -> {
+                                        signal.attempt.turnComplete.set(true)
+                                        val paused = signal.attempt.inputPaused.get()
+                                        publish(
+                                            signal.attempt,
+                                            LiveConnectionState.Phase.CONNECTED,
+                                            if (paused) "Микрофон выключен" else "Микрофон включён — можно говорить",
+                                            stage = if (paused) VoiceTurnStage.PAUSED else VoiceTurnStage.LISTENING
                                         )
                                     }
                                 }
@@ -229,7 +241,7 @@ class GeminiLiveAudioClient(
                         }
                         if (signal.event.kind == AudioOutputEvent.Kind.DRAINED && signal.attempt.turnComplete.get()) {
                             publish(signal.attempt, LiveConnectionState.Phase.CONNECTED,
-                                if (signal.attempt.inputPaused.get()) "Ответ завершён. Можно говорить дальше." else "Микрофон включён — можно говорить")
+                                if (signal.attempt.inputPaused.get()) "Микрофон выключен" else "Микрофон включён — можно говорить")
                         }
                     }
                     is Signal.Overflow -> end(LiveConnectionState.Phase.ERROR, "Связь не успевает передавать данные. Подключитесь снова.")
@@ -246,8 +258,8 @@ class GeminiLiveAudioClient(
         val phase = if (owner.ready.get() && owner.captureStarted.get()) LiveConnectionState.Phase.CONNECTED else LiveConnectionState.Phase.CONNECTING
         val repeatNotice = if (owner.restarted && owner.turn.get() == 1 && !owner.sawRecognition.get()) "Связь прерывалась — повторите фразу. " else ""
         publish(owner, phase, repeatNotice + when {
-            owner.inputPaused.get() && !owner.ready.get() -> "Фраза сохранена, подключаю модель…"
-            owner.inputPaused.get() -> "Обрабатываю запрос…"
+            owner.inputPaused.get() && !owner.ready.get() -> "Микрофон выключен"
+            owner.inputPaused.get() -> "Микрофон выключен"
             owner.captureStarted.get() && !owner.ready.get() -> "Слушаю, подключаю модель…"
             owner.captureStarted.get() -> "Микрофон включён — можно говорить"
             else -> "Включаю микрофон…"
@@ -263,9 +275,16 @@ class GeminiLiveAudioClient(
             audio.device.start({ pcm -> synchronized(lock) {
                 if (isCurrent(owner) && !owner.inputPaused.get()) {
                     try {
-                        if (!owner.input.isStartup && owner.socketQueuedBytes() + owner.input.queuedBytes + pcm.size > 32000) {
-                            offer(Signal.Overflow(owner))
-                        } else owner.input.add(pcm, nanoTime())
+                        val now = nanoTime()
+                        val frames = speechGate?.process(pcm, now) ?: listOf(pcm)
+                        for (frame in frames) {
+                            if (!owner.input.isStartup && owner.socketQueuedBytes() + owner.input.queuedBytes + frame.size > 32000) {
+                                offer(Signal.Overflow(owner))
+                                break
+                            } else {
+                                owner.input.add(frame, now)
+                            }
+                        }
                     } catch (_: Exception) { offer(Signal.InputExpired(owner)) }
                 }
             } }, {
@@ -457,6 +476,28 @@ class GeminiLiveAudioClient(
         owner.audio()?.device?.setInputEnabled(true)
         milestone(owner, "input_resume_requested", "client")
         offer(Signal.InputMode(owner, false))
+    }
+
+    override fun setMicrophoneEnabled(enabled: Boolean) {
+        if (enabled) {
+            speechGate?.reset()
+            resumeUserTurn()
+            return
+        }
+        val owner = synchronized(lock) {
+            val value = attempt ?: return
+            if (!isCurrent(value) || value.inputPaused.getAndSet(true)) return
+            val activeSpeech = speechGate?.isSpeakingOrHangover == true
+            if (activeSpeech && value.captureStarted.get()) {
+                value.beginTurn()
+                milestone(value, "manual_input_end", "client")
+                try { value.input.end(nanoTime()) } catch (_: Exception) { offer(Signal.InputExpired(value)) }
+            }
+            speechGate?.reset()
+            value
+        }
+        owner.audio()?.device?.setInputEnabled(false)
+        offer(Signal.InputMode(owner, true))
     }
 
     override fun sendDeviceReceipt(receipt: DeviceEffectReceipt) {
