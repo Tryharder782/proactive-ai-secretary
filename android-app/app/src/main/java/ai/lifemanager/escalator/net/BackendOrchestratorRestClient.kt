@@ -181,6 +181,32 @@ class BackendOrchestratorRestClient(
         return post("/api/v1/tasks/$trimmed/complete", payload)
     }
 
+    suspend fun startTask(
+        taskId: String,
+        checkInAfterMin: Int? = null
+    ): BackendResult<TaskLifecycleResponse> {
+        val trimmed = taskId.trim()
+        if (trimmed.isEmpty()) return invalidResponse()
+        val payload = buildJsonObject {
+            checkInAfterMin?.let { put("check_in_after_min", it) }
+        }.toString()
+        return post("/api/v1/tasks/$trimmed/start", payload)
+    }
+
+    suspend fun snoozeTask(
+        taskId: String,
+        minutes: Int = 15,
+        reason: String? = null
+    ): BackendResult<TaskLifecycleResponse> {
+        val trimmed = taskId.trim()
+        if (trimmed.isEmpty()) return invalidResponse()
+        val payload = buildJsonObject {
+            put("minutes", minutes)
+            reason?.trim()?.takeIf { it.isNotEmpty() }?.let { put("reason", it) }
+        }.toString()
+        return post("/api/v1/tasks/$trimmed/snooze", payload)
+    }
+
     suspend fun cancelTask(
         taskId: String,
         reason: String? = null

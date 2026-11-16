@@ -15,7 +15,10 @@ data class LockIntervention(
     val autoOpenMic: Boolean = true,
     val playbackKey: String? = null,
     val requiresStoredAlarm: Boolean = generation != null,
-    val taskCategory: String = DEFAULT_TASK_CATEGORY
+    val taskCategory: String = DEFAULT_TASK_CATEGORY,
+    val durationMin: Int = 45,
+    val hasDeadline: Boolean = false,
+    val taskStatus: String = "pending"
 ) {
     val isHardLock: Boolean
         get() = escalationLevel.equals("fullscreen_lock", ignoreCase = true)
@@ -23,12 +26,38 @@ data class LockIntervention(
     val isStudyExam: Boolean
         get() = taskCategory.equals(DEFAULT_TASK_CATEGORY, ignoreCase = true)
 
+    val isCheckIn: Boolean
+        get() = taskStatus.equals("in_progress", ignoreCase = true)
+
+    val requiresStartBeforeComplete: Boolean
+        get() = !isCheckIn && (hasDeadline || durationMin >= 20)
+
+    val checkInIntervalMin: Int
+        get() = (durationMin / 2).coerceIn(15, 30)
+
     fun syncWith(stored: StoredAlarm): LockIntervention {
         if (stored.generation != generation) return this
         val activeStage = stored.stages().firstOrNull { it.index == stored.completedStage }
         val resolvedCategory = stored.directive.category?.takeIf { it.isNotBlank() } ?: taskCategory
+        val resolvedDuration = stored.directive.durationMin
+        val resolvedHasDeadline = stored.directive.hasDeadline
+        val resolvedStatus = stored.directive.taskStatus.takeIf { it.isNotBlank() } ?: taskStatus
         if (activeStage == null || activeStage.index <= stage) {
-            return if (resolvedCategory != taskCategory) copy(taskCategory = resolvedCategory) else this
+            return if (
+                resolvedCategory != taskCategory ||
+                resolvedDuration != durationMin ||
+                resolvedHasDeadline != hasDeadline ||
+                resolvedStatus != taskStatus
+            ) {
+                copy(
+                    taskCategory = resolvedCategory,
+                    durationMin = resolvedDuration,
+                    hasDeadline = resolvedHasDeadline,
+                    taskStatus = resolvedStatus
+                )
+            } else {
+                this
+            }
         }
         val upgradedKey = if (stored.audioFileName != null) "${stored.generation}:${activeStage.index}" else null
         return copy(
@@ -36,7 +65,10 @@ data class LockIntervention(
             escalationLevel = levelName(activeStage.level),
             ttsKickScript = stageScript(stored, activeStage),
             playbackKey = upgradedKey ?: playbackKey,
-            taskCategory = resolvedCategory
+            taskCategory = resolvedCategory,
+            durationMin = resolvedDuration,
+            hasDeadline = resolvedHasDeadline,
+            taskStatus = resolvedStatus
         )
     }
 
@@ -68,6 +100,10 @@ data class LockIntervention(
             val playbackKey = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_PLAYBACK_KEY)
             val taskCategory = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TASK_CATEGORY)
                 ?.takeIf { it.isNotBlank() } ?: DEFAULT_TASK_CATEGORY
+            val durationMin = intent.getIntExtra(EscalationAlarmScheduler.EXTRA_DURATION_MIN, 45).coerceAtLeast(1)
+            val hasDeadline = intent.getBooleanExtra(EscalationAlarmScheduler.EXTRA_HAS_DEADLINE, false)
+            val taskStatus = intent.getStringExtra(EscalationAlarmScheduler.EXTRA_TASK_STATUS)
+                ?.takeIf { it.isNotBlank() } ?: "pending"
             return LockIntervention(
                 taskId = taskId,
                 generation = generation,
@@ -78,7 +114,10 @@ data class LockIntervention(
                 autoOpenMic = autoOpenMic,
                 playbackKey = playbackKey,
                 requiresStoredAlarm = generation != null || data != null,
-                taskCategory = taskCategory
+                taskCategory = taskCategory,
+                durationMin = durationMin,
+                hasDeadline = hasDeadline,
+                taskStatus = taskStatus
             )
         }
 

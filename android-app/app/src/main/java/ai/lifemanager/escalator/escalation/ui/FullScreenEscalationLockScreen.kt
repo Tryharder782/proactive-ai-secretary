@@ -18,6 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -45,15 +49,28 @@ fun FullScreenEscalationLockScreen(
     voiceTurnStage: VoiceTurnStage = if (isLiveMicOpen) VoiceTurnStage.LISTENING else VoiceTurnStage.IDLE,
     isMicEnabled: Boolean = isVoiceRequested && voiceTurnStage != VoiceTurnStage.PAUSED,
     actionBusy: Boolean = false,
-    onMarkCompleted: (() -> Unit)? = null,
+    durationMin: Int = 45,
+    hasDeadline: Boolean = false,
+    taskStatus: String = "pending",
+    onStartTask: (() -> Unit)? = null,
+    onDelayCheckIn: ((Int) -> Unit)? = null,
+    onSnooze15Min: (() -> Unit)? = null,
+    onMarkCompleted: ((String?) -> Unit)? = null,
     onDismissSoftReminder: (() -> Unit)? = null
 ) {
     val isHardLock = escalationLevel.equals("fullscreen_lock", ignoreCase = true)
     val isStudyExam = taskCategory.equals("study_exam", ignoreCase = true)
+    val isCheckIn = taskStatus.equals("in_progress", ignoreCase = true)
+    val requiresStart = !isCheckIn && (hasDeadline || durationMin >= 20)
+    val checkInIntervalMin = (durationMin / 2).coerceIn(15, 30)
+    var awaitingDeadlineVerify by rememberSaveable(taskStatus, aiMessage) { mutableStateOf(false) }
+    var completionNote by rememberSaveable(taskStatus, aiMessage) { mutableStateOf("") }
     val headerIcon = if (isHardLock) AppIcons.Lock else AppIcons.Alarm
-    val headerLabel = when (escalationLevel.lowercase()) {
-        "fullscreen_lock" -> "Критично · Экран заблокирован"
-        "voice_nag" -> "Настойчивое напоминание"
+    val headerLabel = when {
+        isCheckIn && isHardLock -> "Критично · Проверка выполнения"
+        isCheckIn -> "Проверка выполнения"
+        escalationLevel.equals("fullscreen_lock", ignoreCase = true) -> "Критично · Экран заблокирован"
+        escalationLevel.equals("voice_nag", ignoreCase = true) -> "Настойчивое напоминание"
         else -> "Мягкое напоминание"
     }
     val accentBorder = if (isHardLock) {
@@ -206,18 +223,143 @@ fun FullScreenEscalationLockScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        } else if (onMarkCompleted != null) {
+                        } else if (isCheckIn) {
+                            if (awaitingDeadlineVerify) {
+                                ObsidianCard(borderColor = AssistantPalette.Success.copy(alpha = 0.55f)) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            text = if (hasDeadline) {
+                                                "Точно выполнено и сдано к дедлайну?"
+                                            } else {
+                                                "Точно выполнено полностью?"
+                                            },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = AssistantPalette.TextPrimary
+                                        )
+                                        OutlinedTextField(
+                                            value = completionNote,
+                                            onValueChange = { completionNote = it.take(160) },
+                                            singleLine = true,
+                                            placeholder = { Text("Коротко: что сделано / где сдано (необязательно)") },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = {
+                                                    awaitingDeadlineVerify = false
+                                                    onMarkCompleted?.invoke(completionNote.trim().takeIf { it.isNotEmpty() })
+                                                },
+                                                enabled = actionsEnabled && !actionBusy && onMarkCompleted != null,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = AssistantPalette.Success,
+                                                    contentColor = AssistantPalette.Canvas
+                                                ),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("Да, сдано", maxLines = 1)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { awaitingDeadlineVerify = false },
+                                                enabled = !actionBusy,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("Ещё делаю", maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (onMarkCompleted != null) {
+                                Button(
+                                    onClick = {
+                                        if (hasDeadline) {
+                                            awaitingDeadlineVerify = true
+                                        } else {
+                                            onMarkCompleted(null)
+                                        }
+                                    },
+                                    enabled = actionsEnabled && !actionBusy,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AssistantPalette.Success,
+                                        contentColor = AssistantPalette.Canvas
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+                                ) {
+                                    Text("Сделал", maxLines = 1, softWrap = false)
+                                }
+                            }
+
+                            if (onDelayCheckIn != null) {
+                                OutlinedButton(
+                                    onClick = { onDelayCheckIn(checkInIntervalMin) },
+                                    enabled = actionsEnabled && !actionBusy,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                ) {
+                                    Text(
+                                        text = "Ещё нет — спросить через $checkInIntervalMin мин",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else if (requiresStart && onStartTask != null) {
                             Button(
-                                onClick = onMarkCompleted,
+                                onClick = onStartTask,
                                 enabled = actionsEnabled && !actionBusy,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = AssistantPalette.Success,
+                                    containerColor = AssistantPalette.AccentBlue,
                                     contentColor = AssistantPalette.Canvas
                                 ),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                             ) {
-                                Text("Выполнено", maxLines = 1, softWrap = false)
+                                Text("Начал", maxLines = 1, softWrap = false)
+                            }
+
+                            if (onSnooze15Min != null) {
+                                OutlinedButton(
+                                    onClick = onSnooze15Min,
+                                    enabled = actionsEnabled && !actionBusy,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                ) {
+                                    Text("Перенести на 15 минут", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        } else {
+                            if (onMarkCompleted != null) {
+                                Button(
+                                    onClick = { onMarkCompleted(null) },
+                                    enabled = actionsEnabled && !actionBusy,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = AssistantPalette.Success,
+                                        contentColor = AssistantPalette.Canvas
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
+                                ) {
+                                    Text("Выполнено", maxLines = 1, softWrap = false)
+                                }
+                            }
+                            if (onSnooze15Min != null) {
+                                OutlinedButton(
+                                    onClick = onSnooze15Min,
+                                    enabled = actionsEnabled && !actionBusy,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                ) {
+                                    Text("Перенести на 15 минут", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
 
@@ -238,7 +380,9 @@ fun FullScreenEscalationLockScreen(
                                 text = when {
                                     isVoiceRequested && isMicEnabled -> "Выключить микрофон"
                                     isVoiceRequested -> "Включить микрофон"
-                                    else -> "Договориться о переносе (Голос)"
+                                    isCheckIn -> "Ещё даже не начал — перенести голосом"
+                                    isStudyExam && isHardLock -> "Договориться о переносе (Голос)"
+                                    else -> "Перенести голосом"
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

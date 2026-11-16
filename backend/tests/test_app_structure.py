@@ -67,6 +67,9 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert timer_field["anyOf"][0] == {"type": "integer", "maximum": 14400, "minimum": 1}
     category_field = actual["components"]["schemas"]["AndroidAlarmDirective"]["properties"].pop("category")
     assert category_field["anyOf"][0] == {"type": "string"}
+    assert actual["components"]["schemas"]["AndroidAlarmDirective"]["properties"].pop("duration_min")["type"] == "integer"
+    assert actual["components"]["schemas"]["AndroidAlarmDirective"]["properties"].pop("has_deadline")["type"] == "boolean"
+    assert actual["components"]["schemas"]["AndroidAlarmDirective"]["properties"].pop("task_status")["type"] == "string"
     health = actual["paths"].pop("/healthz")["get"]
     assert "security" not in health
     artifact = actual["paths"].pop("/api/v1/tasks/{task_id}/artifact")["get"]
@@ -145,12 +148,18 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         actual["components"]["schemas"].pop(schema_name)
     complete_route = actual["paths"].pop("/api/v1/tasks/{task_id}/complete")["post"]
     assert complete_route["security"] == [{"HTTPBearer": []}]
+    start_route = actual["paths"].pop("/api/v1/tasks/{task_id}/start")["post"]
+    assert start_route["security"] == [{"HTTPBearer": []}]
+    snooze_route = actual["paths"].pop("/api/v1/tasks/{task_id}/snooze")["post"]
+    assert snooze_route["security"] == [{"HTTPBearer": []}]
     patch_route = actual["paths"].pop("/api/v1/tasks/{task_id}")["patch"]
     assert patch_route["security"] == [{"HTTPBearer": []}]
     cancel_route = actual["paths"].pop("/api/v1/tasks/{task_id}/cancel")["post"]
     assert cancel_route["security"] == [{"HTTPBearer": []}]
     for schema_name in (
         "CompleteTaskRequest",
+        "StartTaskRequest",
+        "SnoozeTaskRequest",
         "UpdateTaskRequest",
         "CancelTaskRequest",
         "TaskLifecycleResponse",

@@ -588,4 +588,61 @@ class BackendOrchestratorRestClientTest {
         deferred.cancelAndJoin()
         assertTrue(deferred.isCancelled)
     }
+
+    @Test
+    fun startTaskAndSnoozeTaskDecodeFollowUpAlarmDirectives() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                    "task_id":"task-hw",
+                    "title":"Риск-менеджмент",
+                    "status":"in_progress",
+                    "alarm_directive":{
+                        "task_id":"task-hw",
+                        "trigger_at_epoch_ms":1800001800000,
+                        "escalation_level":"fullscreen_lock",
+                        "tts_kick_script":"Проверка выполнения: удалось закончить?",
+                        "category":"study_routine",
+                        "duration_min":60,
+                        "has_deadline":true,
+                        "task_status":"in_progress"
+                    }
+                }"""
+            )
+        )
+        val started = client.startTask("task-hw", checkInAfterMin = 25) as BackendResult.Success
+        assertEquals("in_progress", started.value.status)
+        assertEquals("in_progress", started.value.alarmDirective?.taskStatus)
+        assertEquals(60, started.value.alarmDirective?.durationMin)
+        assertEquals(true, started.value.alarmDirective?.hasDeadline)
+        val startReq = server.takeRequest()
+        assertEquals("/prefix/api/v1/tasks/task-hw/start", startReq.path)
+        assertEquals("25", kotlinx.serialization.json.Json.parseToJsonElement(startReq.body.readUtf8()).jsonObject["check_in_after_min"]?.jsonPrimitive?.content)
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                    "task_id":"task-hw",
+                    "title":"Риск-менеджмент",
+                    "status":"snoozed",
+                    "alarm_directive":{
+                        "task_id":"task-hw",
+                        "trigger_at_epoch_ms":1800000900000,
+                        "escalation_level":"fullscreen_lock",
+                        "tts_kick_script":"Пора: Риск-менеджмент",
+                        "category":"study_routine",
+                        "duration_min":60,
+                        "has_deadline":true,
+                        "task_status":"snoozed"
+                    }
+                }"""
+            )
+        )
+        val snoozed = client.snoozeTask("task-hw", minutes = 15) as BackendResult.Success
+        assertEquals("snoozed", snoozed.value.status)
+        assertEquals("snoozed", snoozed.value.alarmDirective?.taskStatus)
+        val snoozeReq = server.takeRequest()
+        assertEquals("/prefix/api/v1/tasks/task-hw/snooze", snoozeReq.path)
+        assertEquals("15", kotlinx.serialization.json.Json.parseToJsonElement(snoozeReq.body.readUtf8()).jsonObject["minutes"]?.jsonPrimitive?.content)
+    }
 }

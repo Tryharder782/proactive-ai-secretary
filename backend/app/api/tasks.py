@@ -14,6 +14,8 @@ from app.api.contracts import (
     ScheduleBriefingResponse,
     SchedulePlanResponse,
     SeedAnchorsResponse,
+    SnoozeTaskRequest,
+    StartTaskRequest,
     TaskLifecycleResponse,
     TodayTasksResponse,
     UpdateTaskRequest,
@@ -63,6 +65,47 @@ async def handle_complete_task(
             actual_duration_min=body.actual_duration_min,
             completion_note=body.completion_note,
         ),
+    )
+    if "error" in result:
+        _raise_task_error(result)
+    return TaskLifecycleResponse.model_validate(result)
+
+
+@router.post("/api/v1/tasks/{task_id}/start", response_model=TaskLifecycleResponse)
+async def handle_start_task(
+    task_id: UUID,
+    request: StartTaskRequest | None = Body(default=None),
+    pool: asyncpg.Pool = Depends(get_db),
+    user_id: UUID = Depends(get_user_id),
+) -> TaskLifecycleResponse:
+    """Marks a non-timer task `in_progress` and returns a follow-up check-in alarm directive."""
+    repo = MemoryRepository(pool)
+    body = request or StartTaskRequest()
+    result = await repo.start_task_record(
+        user_id,
+        str(task_id),
+        check_in_after_min=body.check_in_after_min,
+    )
+    if "error" in result:
+        _raise_task_error(result)
+    return TaskLifecycleResponse.model_validate(result)
+
+
+@router.post("/api/v1/tasks/{task_id}/snooze", response_model=TaskLifecycleResponse)
+async def handle_snooze_task(
+    task_id: UUID,
+    request: SnoozeTaskRequest | None = Body(default=None),
+    pool: asyncpg.Pool = Depends(get_db),
+    user_id: UUID = Depends(get_user_id),
+) -> TaskLifecycleResponse:
+    """Quickly shifts an active non-timer task forward and returns an updated alarm directive."""
+    repo = MemoryRepository(pool)
+    body = request or SnoozeTaskRequest()
+    result = await repo.snooze_task_record(
+        user_id,
+        str(task_id),
+        minutes=body.minutes,
+        reason=body.reason,
     )
     if "error" in result:
         _raise_task_error(result)

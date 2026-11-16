@@ -690,3 +690,19 @@
   - **Alarms always issued (`tools.py`):** Remove the `not parsed.delegatable_to_ai` gate in `create_task` and `update_task`; delegated tasks emit `AndroidAlarmDirective` (`"Пора проверить черновик и доделать: <title>"`) so background drafting never silences human submission reminders.
   - **Complexity duration + deadline buffer (`scheduler.py`, `schemas/tools.py`, `tools.py`, `prompts.py`):** Estimate complex assignments/midterms/essays at `60–90m` (unless overridden by `history_title`/`routine_profile` or explicit `duration_min`), enforce proportional deadline buffers (`max(15, min(120, duration_min))`), reject `too_late` slots (`deadline_window_insufficient`) and long-range `tight` slots (`deadline_too_close_to_cutoff`) with early `recommended_slots`, while staying within `full_char_div_4 <= 5650` and `prompt_char_div_4 <= 1850`.
   - **Proactive deadline alerts & Android sync (`repository.py`, `briefing.py`, `TodayTaskAlarmSync.kt`, `MainActivity.kt`):** Retain active tasks with open future deadlines in `get_briefing_snapshot` / `deadline_alerts` / `spoken_briefing`, sync future `TodayTaskItem` schedules into `EscalationAlarmScheduler` on resume/refresh, and post a single one-time notification when `homework_ready=true`.
+
+---
+
+## ADR-067 — Two-stage Start -> Check-in execution and deadline-verified completion (P-39)
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Problem:** Non-trivial tasks (`duration_min >= 20` or having a `deadline`, such as homework assignments) showed an immediate `"Выполнено"` button on first reminder trigger, inviting premature dismissal before real work happened or before submission was actually verified at a deadline.
+- **Decisions:**
+  - **Extended alarm directive metadata & lifecycle routes (`contracts.py`, `repository.py`, `tasks.py`, `tools.py`, Android DTOs/`EscalationAlarmScheduler`):** Extend `AndroidAlarmDirective` backward-compatibly with `duration_min`, `has_deadline`, and `task_status`; add `alarm_directive` to `TaskLifecycleResponse`; and expose `POST /api/v1/tasks/{task_id}/start` (`start_task_record`) and `POST /api/v1/tasks/{task_id}/snooze` (`snooze_task_record`) using existing `in_progress`/`snoozed` PostgreSQL enum states without schema changes.
+  - **Deadline-clamped check-in scheduling (`MemoryRepository.compute_checkin_at`):** Transitioning a task to `in_progress` schedules a check-in reminder after `min(45, max(15, round(duration_min / 2)))` min (or caller-specified `check_in_after_min`, e.g. `clamp(duration_min / 2, 15, 30)` on `"Ещё нет"`), clamped safely before `deadline` so follow-up verification always fires with time left to finish.
+  - **Stage-aware Android lock/reminder controls & deadline confirmation (`FullScreenEscalationLockScreen.kt`, `FullScreenLockActivity.kt`, `TodayTasksScreen.kt`):**
+    - `study_exam` + `fullscreen_lock` retains its mandatory express/blitz sprint lock unchanged.
+    - Sustained or deadline tasks (`hasDeadline || durationMin >= 20`) on first reminder show `"Начал"`, `"Перенести на 15 минут"`, and `"Перенести голосом"`.
+    - Check-in alarms (`task_status == "in_progress"`) show `"Сделал"`, `"Ещё нет — спросить через N мин"`, and `"Ещё даже не начал — перенести голосом"`.
+    - Completing a deadline task (either during check-in or in `TodayTasksScreen`) requires explicit verification (`"Точно выполнено и сдано к дедлайну?"` with optional single-line `completion_note`), and Today tasks without `in_progress` also offer `"Начать сейчас"`.
+    - Short non-deadline tasks (`< 20m`) retain immediate `"Выполнено"`, `"Перенести на 15 минут"`, and `"Перенести голосом"`.

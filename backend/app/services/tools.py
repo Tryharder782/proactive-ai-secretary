@@ -553,6 +553,9 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             auto_open_live_mic=parsed.kind != "timer",
             timer_seconds=parsed.timer_seconds,
             category=parsed.category.value,
+            duration_min=parsed.duration_min,
+            has_deadline=parsed.deadline_iso is not None,
+            task_status="delegated" if parsed.delegatable_to_ai else "pending",
         )
         if parsed.kind == "timer":
             ctx.created_timers[task_id] = outcome.alarm_directive
@@ -698,6 +701,9 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 auto_open_live_mic=True,
                 timer_seconds=None,
                 category=result.get("category"),
+                duration_min=int(result.get("duration_min") or 45),
+                has_deadline=bool(result.get("has_deadline", False)),
+                task_status=str(result.get("status") or "pending"),
             )
 
     elif name == "cancel_task":

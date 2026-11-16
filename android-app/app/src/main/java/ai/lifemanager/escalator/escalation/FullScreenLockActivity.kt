@@ -226,6 +226,12 @@ class FullScreenLockActivity : ComponentActivity() {
                     taskCategory = active.taskCategory,
                     voiceTurnStage = voiceState.value.stage,
                     actionBusy = actionBusyState.value,
+                    durationMin = active.durationMin,
+                    hasDeadline = active.hasDeadline,
+                    taskStatus = active.taskStatus,
+                    onStartTask = { startCurrentTaskFromIntervention(checkInAfterMin = null) },
+                    onDelayCheckIn = { minutes -> startCurrentTaskFromIntervention(checkInAfterMin = minutes) },
+                    onSnooze15Min = ::snoozeCurrentTask15Min,
                     onMarkCompleted = ::completeCurrentTaskFromIntervention,
                     onDismissSoftReminder = if (!active.isHardLock) {
                         { releaseLockAndFinish(cancelActiveAlarm = false) }
@@ -664,7 +670,7 @@ class FullScreenLockActivity : ComponentActivity() {
         }
     }
 
-    private fun completeCurrentTaskFromIntervention() {
+    private fun startCurrentTaskFromIntervention(checkInAfterMin: Int?) {
         val active = activeInterventionState.value ?: return
         if (actionBusyState.value) return
         if (active.isHardLock && active.isStudyExam) return
@@ -677,7 +683,73 @@ class FullScreenLockActivity : ComponentActivity() {
                     baseUrl = AppConfig.backendBaseUrl,
                     deviceToken = AppConfig.deviceApiToken
                 )
-                when (val res = client.completeTask(active.taskId)) {
+                when (val res = client.startTask(active.taskId, checkInAfterMin)) {
+                    is BackendResult.Success -> {
+                        val directive = res.value.alarmDirective
+                        if (directive != null) {
+                            EscalationAlarmScheduler.scheduleFromDirective(applicationContext, directive)
+                        }
+                        voiceNotice.value = if (checkInAfterMin == null) "Задача начата" else "Проверка через $checkInAfterMin мин"
+                        releaseLockAndFinish(cancelActiveAlarm = directive == null)
+                    }
+                    is BackendResult.Failure -> {
+                        voiceToolFailed.value = true
+                        voiceNotice.value = res.message
+                    }
+                }
+            } finally {
+                actionBusyState.value = false
+            }
+        }
+    }
+
+    private fun snoozeCurrentTask15Min() {
+        val active = activeInterventionState.value ?: return
+        if (actionBusyState.value) return
+        if (active.isHardLock && active.isStudyExam) return
+        actionBusyState.value = true
+        voiceNotice.value = null
+        voiceToolFailed.value = false
+        activityScope.launch {
+            try {
+                val client = BackendOrchestratorRestClient(
+                    baseUrl = AppConfig.backendBaseUrl,
+                    deviceToken = AppConfig.deviceApiToken
+                )
+                when (val res = client.snoozeTask(active.taskId, minutes = 15)) {
+                    is BackendResult.Success -> {
+                        val directive = res.value.alarmDirective
+                        if (directive != null) {
+                            EscalationAlarmScheduler.scheduleFromDirective(applicationContext, directive)
+                        }
+                        voiceNotice.value = "Перенесено на 15 минут"
+                        releaseLockAndFinish(cancelActiveAlarm = directive == null)
+                    }
+                    is BackendResult.Failure -> {
+                        voiceToolFailed.value = true
+                        voiceNotice.value = res.message
+                    }
+                }
+            } finally {
+                actionBusyState.value = false
+            }
+        }
+    }
+
+    private fun completeCurrentTaskFromIntervention(completionNote: String? = null) {
+        val active = activeInterventionState.value ?: return
+        if (actionBusyState.value) return
+        if (active.isHardLock && active.isStudyExam) return
+        actionBusyState.value = true
+        voiceNotice.value = null
+        voiceToolFailed.value = false
+        activityScope.launch {
+            try {
+                val client = BackendOrchestratorRestClient(
+                    baseUrl = AppConfig.backendBaseUrl,
+                    deviceToken = AppConfig.deviceApiToken
+                )
+                when (val res = client.completeTask(active.taskId, completionNote = completionNote)) {
                     is BackendResult.Success -> {
                         voiceNotice.value = "Выполнено"
                         releaseLockAndFinish(cancelActiveAlarm = true)

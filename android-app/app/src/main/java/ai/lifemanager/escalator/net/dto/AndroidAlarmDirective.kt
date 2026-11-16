@@ -12,7 +12,10 @@ data class AndroidAlarmDirective(
     @SerialName("tts_audio_base64") val ttsAudioBase64: String? = null,
     @SerialName("auto_open_live_mic") val autoOpenLiveMic: Boolean = true,
     @SerialName("timer_seconds") val timerSeconds: Int? = null,
-    @SerialName("category") val category: String? = null
+    @SerialName("category") val category: String? = null,
+    @SerialName("duration_min") val durationMin: Int = 45,
+    @SerialName("has_deadline") val hasDeadline: Boolean = false,
+    @SerialName("task_status") val taskStatus: String = "pending"
 ) {
     init {
         require(taskId.isNotBlank())

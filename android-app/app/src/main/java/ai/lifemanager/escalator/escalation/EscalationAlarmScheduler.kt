@@ -38,6 +38,9 @@ object EscalationAlarmScheduler {
     const val EXTRA_AUTO_OPEN_MIC = "extra_auto_open_mic"
     const val EXTRA_PLAYBACK_KEY = "extra_playback_key"
     const val EXTRA_TASK_CATEGORY = "extra_task_category"
+    const val EXTRA_DURATION_MIN = "extra_duration_min"
+    const val EXTRA_HAS_DEADLINE = "extra_has_deadline"
+    const val EXTRA_TASK_STATUS = "extra_task_status"
 
     private val storageMutex = Mutex()
     @Volatile private var coordinator: AlarmCoordinator? = null

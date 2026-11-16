@@ -10,6 +10,7 @@ import asyncpg
 
 from app.api.contracts import (
     IMPLICIT_CACHE_MIN_TOKENS,
+    AndroidAlarmDirective,
     canonicalize_study_material_content,
     normalize_material_header,
 )
@@ -19,6 +20,7 @@ from app.schemas.tools import (
     CompleteTaskArgs,
     CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
+    EscalationLevelEnum,
     RescheduleTaskArgs,
     UpdatePersonaProfileArgs,
     UpdateTaskArgs,
@@ -1169,7 +1171,7 @@ class MemoryRepository:
                     updated_at = NOW()
                 WHERE id = $1 AND user_id = $2
                 RETURNING title, category::text AS category, status::text AS status, scheduled_at,
-                    escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
+                    deadline, escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
                 """,
                 row["id"],
                 user_id,
@@ -1199,12 +1201,226 @@ class MemoryRepository:
                 "title": updated["title"],
                 "category": updated["category"],
                 "scheduled_at_iso": updated["scheduled_at"].astimezone(owner_timezone).isoformat(),
-                "duration_min": new_duration,
+                "duration_min": int(new_duration),
+                "has_deadline": updated["deadline"] is not None,
                 "escalation_level": updated["escalation_level"],
                 "delegatable_to_ai": bool(updated["delegatable_to_ai"]),
                 "recurrence_rule": updated["recurrence_rule"],
                 "changed_fields": sorted(changed.keys()),
                 "schedule_changed": new_scheduled_dt is not None or args.escalation_level is not None,
+            }
+
+    @staticmethod
+    def compute_checkin_at(
+        now_utc: datetime,
+        duration_min: int,
+        deadline: datetime | None,
+        requested_min: int | None = None,
+    ) -> tuple[datetime, int]:
+        """Calculates the next check-in timestamp while clamping safely before any deadline."""
+        interval_min = (
+            requested_min
+            if requested_min is not None
+            else min(45, max(15, round(max(1, duration_min) / 2)))
+        )
+        candidate = now_utc + timedelta(minutes=interval_min)
+        if deadline is not None:
+            deadline_utc = deadline.astimezone(timezone.utc)
+            if deadline_utc > now_utc:
+                margin_min = max(5, min(15, max(1, duration_min) // 4))
+                latest_safe = deadline_utc - timedelta(minutes=margin_min)
+                if latest_safe <= now_utc + timedelta(minutes=2):
+                    if deadline_utc > now_utc + timedelta(minutes=2):
+                        target = min(deadline_utc, now_utc + timedelta(minutes=5))
+                    else:
+                        target = now_utc + timedelta(minutes=2)
+                else:
+                    target = min(candidate, latest_safe)
+            else:
+                target = now_utc + timedelta(minutes=min(interval_min, 15))
+        else:
+            target = candidate
+        effective_min = max(1, int(round((target - now_utc).total_seconds() / 60)))
+        return target, effective_min
+
+    async def start_task_record(
+        self,
+        user_id: UUID,
+        task_id: str,
+        *,
+        check_in_after_min: int | None = None,
+    ) -> dict[str, Any]:
+        """Transitions an active task into `in_progress` and arms a check-in reminder."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row, err = await self._resolve_non_timer_task(conn, user_id, task_id, None)
+            if err:
+                return err
+            assert row is not None
+            if row["status"] in {"completed", "cancelled", "failed_abandoned"}:
+                return {"error": "task_already_closed", "message": f"Задача уже закрыта ({row['status']})."}
+
+            now_utc = datetime.now(timezone.utc)
+            duration_min = int(row["duration_min"])
+            check_in_utc, effective_min = self.compute_checkin_at(
+                now_utc, duration_min, row["deadline"], check_in_after_min
+            )
+            raw_tz = await conn.fetchval(
+                "SELECT persona_payload#>>'{identity_summary,timezone}' FROM user_persona_state WHERE user_id = $1",
+                user_id,
+            )
+            tz = resolve_timezone(raw_tz)
+            already_started = row["status"] == "in_progress"
+            updated = await conn.fetchrow(
+                """
+                UPDATE tasks_state_machine
+                SET status = 'in_progress'::task_status,
+                    scheduled_at = $3,
+                    updated_at = NOW()
+                WHERE id = $1 AND user_id = $2
+                RETURNING id::text AS task_id_text, title, category::text AS category,
+                    status::text AS status, scheduled_at, deadline, duration_min,
+                    escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
+                """,
+                row["id"],
+                user_id,
+                check_in_utc,
+            )
+            event_type = "task_checkin_scheduled" if already_started else "task_started"
+            raw_transcript = (
+                f"Повторная проверка задачи через {effective_min} мин: {updated['title']}"
+                if already_started
+                else f"Начата задача «{updated['title']}», проверка через {effective_min} мин"
+            )
+            await conn.execute(
+                """
+                INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
+                VALUES ($1, $2, $3, $4, $5::jsonb)
+                """,
+                user_id,
+                row["id"],
+                event_type,
+                raw_transcript,
+                json.dumps(
+                    {
+                        "tool": "api_start_task",
+                        "check_in_after_min": effective_min,
+                        "check_in_at": check_in_utc.isoformat(),
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+            directive = AndroidAlarmDirective(
+                task_id=updated["task_id_text"],
+                trigger_at_epoch_ms=int(check_in_utc.timestamp() * 1000),
+                escalation_level=EscalationLevelEnum(updated["escalation_level"]),
+                tts_kick_script=f"Проверка выполнения: удалось закончить «{updated['title']}»?",
+                auto_open_live_mic=True,
+                timer_seconds=None,
+                category=updated["category"],
+                duration_min=int(updated["duration_min"]),
+                has_deadline=updated["deadline"] is not None,
+                task_status="in_progress",
+            )
+            return {
+                "task_id": updated["task_id_text"],
+                "title": updated["title"],
+                "status": updated["status"],
+                "scheduled_at_iso": updated["scheduled_at"].astimezone(tz).isoformat(),
+                "escalation_level": updated["escalation_level"],
+                "delegatable_to_ai": bool(updated["delegatable_to_ai"]),
+                "recurrence_rule": updated["recurrence_rule"],
+                "already_terminal": False,
+                "alarm_directive": directive.model_dump(),
+            }
+
+    async def snooze_task_record(
+        self,
+        user_id: UUID,
+        task_id: str,
+        *,
+        minutes: int = 15,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Quickly shifts an active non-timer task forward and returns a re-armed alarm directive."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row, err = await self._resolve_non_timer_task(conn, user_id, task_id, None)
+            if err:
+                return err
+            assert row is not None
+            if row["status"] in {"completed", "cancelled", "failed_abandoned"}:
+                return {"error": "task_already_closed", "message": f"Задача уже закрыта ({row['status']})."}
+
+            now_utc = datetime.now(timezone.utc)
+            target_utc = now_utc + timedelta(minutes=minutes)
+            if row["deadline"] is not None:
+                deadline_utc = row["deadline"].astimezone(timezone.utc)
+                if deadline_utc > now_utc + timedelta(minutes=2) and target_utc >= deadline_utc:
+                    target_utc = max(now_utc + timedelta(minutes=2), deadline_utc - timedelta(minutes=2))
+
+            raw_tz = await conn.fetchval(
+                "SELECT persona_payload#>>'{identity_summary,timezone}' FROM user_persona_state WHERE user_id = $1",
+                user_id,
+            )
+            tz = resolve_timezone(raw_tz)
+            updated = await conn.fetchrow(
+                """
+                UPDATE tasks_state_machine
+                SET scheduled_at = $3,
+                    status = CASE
+                        WHEN status = 'delegated'::task_status THEN 'delegated'::task_status
+                        ELSE 'snoozed'::task_status
+                    END,
+                    snooze_count = snooze_count + 1,
+                    updated_at = NOW()
+                WHERE id = $1 AND user_id = $2
+                RETURNING id::text AS task_id_text, title, category::text AS category,
+                    status::text AS status, scheduled_at, deadline, duration_min,
+                    escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
+                """,
+                row["id"],
+                user_id,
+                target_utc,
+            )
+            await conn.execute(
+                """
+                INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
+                VALUES ($1, $2, 'task_snoozed_quick', $3, $4::jsonb)
+                """,
+                user_id,
+                row["id"],
+                reason or f"Быстрый перенос на {minutes} мин: {updated['title']}",
+                json.dumps(
+                    {
+                        "tool": "api_snooze_task",
+                        "minutes": minutes,
+                        "new_scheduled_at": target_utc.isoformat(),
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+            kick_prefix = "Пора проверить черновик и доделать: " if updated["delegatable_to_ai"] else "Пора: "
+            directive = AndroidAlarmDirective(
+                task_id=updated["task_id_text"],
+                trigger_at_epoch_ms=int(target_utc.timestamp() * 1000),
+                escalation_level=EscalationLevelEnum(updated["escalation_level"]),
+                tts_kick_script=kick_prefix + updated["title"],
+                auto_open_live_mic=True,
+                timer_seconds=None,
+                category=updated["category"],
+                duration_min=int(updated["duration_min"]),
+                has_deadline=updated["deadline"] is not None,
+                task_status=updated["status"],
+            )
+            return {
+                "task_id": updated["task_id_text"],
+                "title": updated["title"],
+                "status": updated["status"],
+                "scheduled_at_iso": updated["scheduled_at"].astimezone(tz).isoformat(),
+                "escalation_level": updated["escalation_level"],
+                "delegatable_to_ai": bool(updated["delegatable_to_ai"]),
+                "recurrence_rule": updated["recurrence_rule"],
+                "already_terminal": False,
+                "alarm_directive": directive.model_dump(),
             }
 
     async def cancel_task_record(self, user_id: UUID, args: CancelTaskArgs) -> dict[str, Any]:

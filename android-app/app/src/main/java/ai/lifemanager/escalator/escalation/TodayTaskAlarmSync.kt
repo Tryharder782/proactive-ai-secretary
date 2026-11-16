@@ -37,14 +37,21 @@ object TodayTaskAlarmSync {
                 }.getOrNull()
                 if (triggerEpochMs != null && triggerEpochMs > nowMs) {
                     val existing = EscalationAlarmScheduler.current(appContext, task.id)
+                    val hasDeadline = task.deadlineLocalIso != null
                     val matchesExisting = existing != null &&
                         abs(existing.directive.triggerAtEpochMs - triggerEpochMs) <= 60_000L &&
-                        existing.directive.escalationLevel == task.escalationLevel
+                        existing.directive.escalationLevel == task.escalationLevel &&
+                        existing.directive.durationMin == task.durationMin &&
+                        existing.directive.hasDeadline == hasDeadline &&
+                        existing.directive.taskStatus == task.status
                     if (!matchesExisting) {
-                        val kickPrefix = if (task.delegatableToAi) {
-                            "Пора проверить черновик и доделать: "
-                        } else {
-                            "Пора: "
+                        val kickScript = when {
+                            task.status == "in_progress" ->
+                                "Проверка выполнения: удалось закончить «${task.title}»?"
+                            task.delegatableToAi ->
+                                "Пора проверить черновик и доделать: ${task.title}"
+                            else ->
+                                "Пора: ${task.title}"
                         }
                         EscalationAlarmScheduler.scheduleFromDirective(
                             appContext,
@@ -52,9 +59,12 @@ object TodayTaskAlarmSync {
                                 taskId = task.id,
                                 triggerAtEpochMs = triggerEpochMs,
                                 escalationLevel = task.escalationLevel,
-                                ttsKickScript = kickPrefix + task.title,
+                                ttsKickScript = kickScript,
                                 autoOpenLiveMic = true,
-                                category = task.category
+                                category = task.category,
+                                durationMin = task.durationMin,
+                                hasDeadline = hasDeadline,
+                                taskStatus = task.status
                             )
                         )
                     }

@@ -35,19 +35,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,11 +75,14 @@ fun TodayTasksScreen(
     onOpenHomeworkDraft: (TodayTaskItem) -> Unit = {},
     onMarkHomeworkReviewed: () -> Unit = {},
     onCloseHomeworkDraft: () -> Unit = {},
-    onCompleteTask: (TodayTaskItem) -> Unit = {},
+    onStartTask: (TodayTaskItem) -> Unit = {},
+    onCompleteTask: (TodayTaskItem, String?) -> Unit = { _, _ -> },
     onCancelTask: (TodayTaskItem) -> Unit = {},
     onBack: () -> Unit
 ) {
     val snackbar = remember { SnackbarHostState() }
+    var confirmingTask by remember { mutableStateOf<TodayTaskItem?>(null) }
+    var confirmNote by remember { mutableStateOf("") }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
 
     AssistantTheme {
@@ -284,7 +293,14 @@ fun TodayTasksScreen(
                             task = task,
                             busy = busy,
                             onOpenDraft = { onOpenHomeworkDraft(task) },
-                            onComplete = { onCompleteTask(task) },
+                            onComplete = {
+                                if (task.deadlineLocalIso != null || (task.status != "in_progress" && task.durationMin >= 20)) {
+                                    confirmNote = ""
+                                    confirmingTask = task
+                                } else {
+                                    onCompleteTask(task, null)
+                                }
+                            },
                             onCancel = { onCancelTask(task) }
                         )
                     }
@@ -292,6 +308,80 @@ fun TodayTasksScreen(
             }
             }
         }
+    }
+
+    confirmingTask?.let { pending ->
+        val hasDeadline = pending.deadlineLocalIso != null
+        val canStartFirst = pending.status != "in_progress" && (hasDeadline || pending.durationMin >= 20)
+        AlertDialog(
+            onDismissRequest = { if (!busy) confirmingTask = null },
+            containerColor = AssistantPalette.SurfaceElevated,
+            titleContentColor = AssistantPalette.TextPrimary,
+            textContentColor = AssistantPalette.TextSecondary,
+            title = {
+                Text(
+                    if (hasDeadline) "Точно выполнено и сдано к дедлайну?"
+                    else "Задача действительно завершена?"
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = buildString {
+                            append("«${pending.title}»")
+                            pending.deadlineLocalIso?.let { append("\nДедлайн: ${formatLocalTime(it)}") }
+                            if (pending.status != "in_progress") {
+                                append("\nОценка по времени: ~${pending.durationMin} мин.")
+                            }
+                        }
+                    )
+                    OutlinedTextField(
+                        value = confirmNote,
+                        onValueChange = { confirmNote = it.take(160) },
+                        singleLine = true,
+                        placeholder = { Text("Что сделано / где сдано (необязательно)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val note = confirmNote.trim().takeIf { it.isNotEmpty() }
+                        confirmingTask = null
+                        onCompleteTask(pending, note)
+                    },
+                    enabled = !busy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AssistantPalette.Success,
+                        contentColor = AssistantPalette.Canvas
+                    )
+                ) {
+                    Text("Да, выполнено")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (canStartFirst) {
+                        TextButton(
+                            onClick = {
+                                confirmingTask = null
+                                onStartTask(pending)
+                            },
+                            enabled = !busy
+                        ) {
+                            Text("Начать сейчас")
+                        }
+                    }
+                    TextButton(
+                        onClick = { confirmingTask = null },
+                        enabled = !busy
+                    ) {
+                        Text("Отмена")
+                    }
+                }
+            }
+        )
     }
 }
 
@@ -344,6 +434,7 @@ private fun TaskRowCard(
                 Text(
                     text = listOfNotNull(
                         formatLocalTime(task.scheduledAtLocalIso),
+                        task.deadlineLocalIso?.let { "дедлайн ${formatLocalTime(it)}" },
                         "${task.durationMin} мин",
                         categoryLabel(task.category),
                         task.recurrenceRule?.takeIf { it.isNotBlank() }?.let { "↻ $it" }

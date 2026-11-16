@@ -212,4 +212,50 @@ class LockInterventionQueueTest {
         assertFalse(synced.isHardLock)
         assertFalse(synced.isStudyExam)
     }
+
+    @Test
+    fun interventionSupportsStartThenCheckInLifecycleFlags() {
+        val sustainedTask = LockIntervention(
+            taskId = "task-hw",
+            escalationLevel = "fullscreen_lock",
+            taskCategory = "study_routine",
+            durationMin = 60,
+            hasDeadline = true,
+            taskStatus = "pending"
+        )
+        assertTrue(sustainedTask.requiresStartBeforeComplete)
+        assertFalse(sustainedTask.isCheckIn)
+        assertEquals(30, sustainedTask.checkInIntervalMin)
+
+        val quickTask = LockIntervention(
+            taskId = "task-quick",
+            escalationLevel = "soft_push",
+            taskCategory = "life",
+            durationMin = 10,
+            hasDeadline = false,
+            taskStatus = "pending"
+        )
+        assertFalse(quickTask.requiresStartBeforeComplete)
+        assertEquals(15, quickTask.checkInIntervalMin)
+
+        val gen = UUID.randomUUID().toString()
+        val checkInAlarm = StoredAlarm(
+            directive = AndroidAlarmDirective(
+                taskId = "task-hw",
+                triggerAtEpochMs = 2_000L,
+                escalationLevel = EscalationLevel.FULLSCREEN_LOCK,
+                ttsKickScript = "Проверка выполнения: удалось закончить?",
+                autoOpenLiveMic = true,
+                category = "study_routine",
+                durationMin = 60,
+                hasDeadline = true,
+                taskStatus = "in_progress"
+            ),
+            generation = gen
+        )
+        val syncedCheckIn = sustainedTask.copy(generation = gen).syncWith(checkInAlarm)
+        assertTrue(syncedCheckIn.isCheckIn)
+        assertFalse(syncedCheckIn.requiresStartBeforeComplete)
+        assertTrue(syncedCheckIn.hasDeadline)
+    }
 }

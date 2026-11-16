@@ -42,6 +42,9 @@ internal object EscalationNotifications {
             .putExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, alarm.directive.autoOpenLiveMic)
             .putExtra(EscalationAlarmScheduler.EXTRA_PLAYBACK_KEY, if (audioExists) playbackKey else null)
             .putExtra(EscalationAlarmScheduler.EXTRA_TASK_CATEGORY, alarm.directive.category)
+            .putExtra(EscalationAlarmScheduler.EXTRA_DURATION_MIN, alarm.directive.durationMin)
+            .putExtra(EscalationAlarmScheduler.EXTRA_HAS_DEADLINE, alarm.directive.hasDeadline)
+            .putExtra(EscalationAlarmScheduler.EXTRA_TASK_STATUS, alarm.directive.taskStatus)
         val options = if (Build.VERSION.SDK_INT >= 36) ActivityOptions.makeBasic()
             .setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS).toBundle()
             else if (Build.VERSION.SDK_INT >= 35) ActivityOptions.makeBasic()
@@ -49,9 +52,17 @@ internal object EscalationNotifications {
         val pending = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE, options)
         val fullScreenLock = stage.level == EscalationLevel.FULLSCREEN_LOCK
         val urgent = stage.level != EscalationLevel.SOFT_PUSH
+        val isCheckIn = alarm.directive.taskStatus.equals("in_progress", ignoreCase = true)
         val builder = Notification.Builder(context, if (urgent) URGENT_CHANNEL else SOFT_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(if (fullScreenLock) "Критично: пора заняться задачей" else if (urgent) "Мягкое напоминание: пора начать" else "Напоминание о задаче")
+            .setContentTitle(
+                when {
+                    isCheckIn -> "Проверка выполнения задачи"
+                    fullScreenLock -> "Критично: пора заняться задачей"
+                    urgent -> "Мягкое напоминание: пора начать"
+                    else -> "Напоминание о задаче"
+                }
+            )
             .setContentText(script(alarm, stage)).setStyle(Notification.BigTextStyle().bigText(script(alarm, stage)))
             .setCategory(if (fullScreenLock) Notification.CATEGORY_ALARM else Notification.CATEGORY_REMINDER)
             .setVisibility(Notification.VISIBILITY_PRIVATE)

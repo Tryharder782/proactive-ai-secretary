@@ -344,3 +344,117 @@ async def test_create_task_does_not_merge_cancelled_or_distinct_tasks_in_postgre
         ("Купить молоко", "pending"),
         ("Проверить почту", "pending"),
     ]
+
+
+def test_compute_checkin_at_scales_with_duration_and_clamps_before_deadline() -> None:
+    from datetime import timedelta, timezone
+
+    now = datetime(2026, 11, 16, 10, 0, tzinfo=timezone.utc)
+    target_60, min_60 = MemoryRepository.compute_checkin_at(now, 60, None)
+    assert min_60 == 30
+    assert target_60 == now + timedelta(minutes=30)
+
+    _, min_90 = MemoryRepository.compute_checkin_at(now, 90, None)
+    assert min_90 == 45
+
+    _, min_20 = MemoryRepository.compute_checkin_at(now, 20, None)
+    assert min_20 == 15
+
+    # Deadline in 25 min with margin 15 min -> clamped to 10 min from now
+    deadline_close = now + timedelta(minutes=25)
+    target_close, min_close = MemoryRepository.compute_checkin_at(now, 60, deadline_close)
+    assert min_close == 10
+    assert target_close == now + timedelta(minutes=10)
+
+    # Very tight deadline in 8 min -> short check-in 5 min <= deadline
+    deadline_tight = now + timedelta(minutes=8)
+    target_tight, min_tight = MemoryRepository.compute_checkin_at(now, 60, deadline_tight)
+    assert min_tight == 5
+    assert target_tight <= deadline_tight
+
+    # Explicit requested check-in interval
+    target_custom, min_custom = MemoryRepository.compute_checkin_at(now, 60, None, requested_min=22)
+    assert min_custom == 22
+    assert target_custom == now + timedelta(minutes=22)
+
+
+async def test_start_and_snooze_task_endpoints_return_updated_alarm_directives(
+    state: AppState,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock, Mock
+
+    from app.api import tasks
+    from tests.test_interactions import USER_ID
+
+    task_id = "00000000-0000-0000-0000-000000000077"
+    start_payload = {
+        "task_id": task_id,
+        "title": "Риск-менеджмент: домашка",
+        "status": "in_progress",
+        "scheduled_at_iso": "2026-11-16T21:30:00+09:00",
+        "escalation_level": "fullscreen_lock",
+        "delegatable_to_ai": False,
+        "recurrence_rule": None,
+        "already_terminal": False,
+        "alarm_directive": {
+            "task_id": task_id,
+            "trigger_at_epoch_ms": 1794832200000,
+            "escalation_level": "fullscreen_lock",
+            "tts_kick_script": "Проверка выполнения: удалось закончить «Риск-менеджмент: домашка»?",
+            "auto_open_live_mic": True,
+            "category": "study_routine",
+            "duration_min": 60,
+            "has_deadline": True,
+            "task_status": "in_progress",
+        },
+    }
+    snooze_payload = {
+        "task_id": task_id,
+        "title": "Риск-менеджмент: домашка",
+        "status": "snoozed",
+        "scheduled_at_iso": "2026-11-16T21:15:00+09:00",
+        "escalation_level": "fullscreen_lock",
+        "delegatable_to_ai": False,
+        "recurrence_rule": None,
+        "already_terminal": False,
+        "alarm_directive": {
+            "task_id": task_id,
+            "trigger_at_epoch_ms": 1794831300000,
+            "escalation_level": "fullscreen_lock",
+            "tts_kick_script": "Пора: Риск-менеджмент: домашка",
+            "auto_open_live_mic": True,
+            "category": "study_routine",
+            "duration_min": 60,
+            "has_deadline": True,
+            "task_status": "snoozed",
+        },
+    }
+    repo = Mock(
+        start_task_record=AsyncMock(return_value=start_payload),
+        snooze_task_record=AsyncMock(return_value=snooze_payload),
+    )
+    monkeypatch.setattr(tasks, "MemoryRepository", Mock(return_value=repo))
+
+    app = create_app()
+    app.state.runtime = state
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": "Bearer test-device-token"},
+    ) as http:
+        start_res = await http.post(f"/api/v1/tasks/{task_id}/start", json={"check_in_after_min": 30})
+        assert start_res.status_code == 200
+        start_body = start_res.json()
+        assert start_body["status"] == "in_progress"
+        assert start_body["alarm_directive"]["task_status"] == "in_progress"
+        assert start_body["alarm_directive"]["has_deadline"] is True
+        repo.start_task_record.assert_awaited_once_with(USER_ID, task_id, check_in_after_min=30)
+
+        snooze_res = await http.post(f"/api/v1/tasks/{task_id}/snooze", json={"minutes": 15})
+        assert snooze_res.status_code == 200
+        snooze_body = snooze_res.json()
+        assert snooze_body["status"] == "snoozed"
+        assert snooze_body["alarm_directive"]["task_status"] == "snoozed"
+        repo.snooze_task_record.assert_awaited_once_with(USER_ID, task_id, minutes=15, reason=None)

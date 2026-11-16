@@ -85,6 +85,9 @@ class AndroidAlarmDirective(BaseModel):
     auto_open_live_mic: bool = True
     timer_seconds: Optional[int] = Field(default=None, ge=1, le=14400)
     category: Optional[str] = None
+    duration_min: int = Field(default=45, ge=1, le=480)
+    has_deadline: bool = False
+    task_status: str = "pending"
 
 
 class TimerCancellation(BaseModel):
@@ -255,6 +258,17 @@ class CompleteTaskRequest(BaseModel):
     completion_note: Optional[str] = Field(default=None, max_length=500)
 
 
+class StartTaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    check_in_after_min: Optional[int] = Field(default=None, ge=5, le=180)
+
+
+class SnoozeTaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    minutes: int = Field(default=15, ge=1, le=240)
+    reason: Optional[str] = Field(default=None, max_length=200)
+
+
 class UpdateTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: Optional[str] = Field(default=None, min_length=1, max_length=255)
@@ -306,6 +320,7 @@ class TaskLifecycleResponse(BaseModel):
     already_terminal: bool = False
     next_occurrence_id: Optional[str] = None
     next_scheduled_at_iso: Optional[str] = None
+    alarm_directive: Optional[AndroidAlarmDirective] = None
 
 
 class ScheduleConflictItem(BaseModel):

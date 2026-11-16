@@ -178,6 +178,7 @@ class MainActivity : ComponentActivity() {
                     onOpenHomeworkDraft = ::openHomeworkDraft,
                     onMarkHomeworkReviewed = ::markHomeworkReviewed,
                     onCloseHomeworkDraft = ::closeHomeworkDraft,
+                    onStartTask = ::startTodayTask,
                     onCompleteTask = ::completeTodayTask,
                     onCancelTask = ::cancelTodayTask,
                     onBack = {
@@ -645,13 +646,33 @@ class MainActivity : ComponentActivity() {
         activeDraftMarkdown.value = null
     }
 
-    private fun completeTodayTask(task: TodayTaskItem) {
+    private fun startTodayTask(task: TodayTaskItem) {
         if (busy.value) return
         busy.value = true
         message.value = null
         lifecycleScope.launch {
             try {
-                when (val res = restClient().completeTask(task.id)) {
+                when (val res = restClient().startTask(task.id)) {
+                    is BackendResult.Success -> {
+                        res.value.alarmDirective?.let { EscalationAlarmScheduler.scheduleFromDirective(applicationContext, it) }
+                        refreshTodayTasks()
+                        message.value = "В работе: ${task.title} (напомню проверить)"
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun completeTodayTask(task: TodayTaskItem, completionNote: String? = null) {
+        if (busy.value) return
+        busy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().completeTask(task.id, completionNote = completionNote)) {
                     is BackendResult.Success -> {
                         runCatching { EscalationAlarmScheduler.cancelForTask(applicationContext, task.id) }
                         removeTodayTask(task.id)
