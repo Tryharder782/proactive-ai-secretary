@@ -7,7 +7,7 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Deployed GCP API `a916f20bd3f64c2955f0711c7c839ae4b0404265` (`rollback-P38-a916f20`) + built signed debug APK `a916f20bd3f64c2955f0711c7c839ae4b0404265` (`P-37` Gemini-style mic toggle, `SpeechStreamGate` pre-roll acoustic gate + server `has_intelligible_words` turn gating). Phone `device-serial` was not attached via USB at rollout time (`51a806b` remains installed until `adb install -r` runs).**
+**Deployed GCP API `a916f20bd3f64c2955f0711c7c839ae4b0404265` (`rollback-P38-a916f20`) + installed signed debug APK `a916f20bd3f64c2955f0711c7c839ae4b0404265` (`P-37` Gemini-style mic toggle, `SpeechStreamGate` pre-roll acoustic gate + server `has_intelligible_words` turn gating) on `device-serial`, awaiting owner phone verification.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
@@ -32,10 +32,9 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 | Item | Current verified value |
 |---|---|
 | Application-code commit / deployed API | `a916f20bd3f64c2955f0711c7c839ae4b0404265` |
-| Latest docs/checkpoint update | right after `P-37` (`a916f20`) GCP rollout + APK build (`51a806b` stays on `device-serial` until USB install) |
-| Built APK source revision (pending USB install) | `a916f20bd3f64c2955f0711c7c839ae4b0404265` (`SOURCE_DIRTY=false`) |
-| Built APK SHA-256 | `26A4CDE7999CB8BD9933BE6ACC2FF2B04D1495851D25E6F9B1A69C499A2F7BEB` |
-| Installed APK on `device-serial` | `51a806b4221a3e657182e29d4e4fe0e3d7bd91a6` (SHA-256 `00A0D0A9D1C93764040546D099E32C5E207DC8B4A624FA834C702CC165E78C65`) |
+| Latest docs/checkpoint update | right after `P-37` (`a916f20`) GCP rollout + USB `adb install -r` onto `device-serial` |
+| Installed APK source revision | `a916f20bd3f64c2955f0711c7c839ae4b0404265` (`SOURCE_DIRTY=false`) |
+| APK SHA-256 | `26A4CDE7999CB8BD9933BE6ACC2FF2B04D1495851D25E6F9B1A69C499A2F7BEB` |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
 | Phone | Android 16 test device (`device-serial`), Android 16 / API 36 |
 | SDK | `google-genai==2.34.0` |
@@ -45,7 +44,7 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 Phone data (`firstInstallTime=2026-11-08 01:29:39`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
 
 Last local application checks (`P-37`): Ruff clean (`All checks passed!`), non-DB backend `pytest -q` **443 passed, 143 skipped** (`tests/test_live.py` 25 passed; local Docker Postgres stopped).
-Latest Android verification (`P-37`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`, **157** JVM unit tests passed including `SpeechStreamGateTest` and `LiveSocketClientTest`), and cleanly stamped `a916f20` debug APK (`app-debug.apk`) verified with `apksigner` (`75c1ed91...`). Pending USB phone install & live owner verification.
+Latest Android verification (`P-37`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`, **157** JVM unit tests passed including `SpeechStreamGateTest` and `LiveSocketClientTest`), and cleanly stamped `a916f20` debug APK (`app-debug.apk`) verified with `apksigner` (`75c1ed91...`) and installed on `device-serial` (`adb install -r`, `firstInstallTime=2026-11-08 01:29:39` preserved). Live owner verification pending.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.
