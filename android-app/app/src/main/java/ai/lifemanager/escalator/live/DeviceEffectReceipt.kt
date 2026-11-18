@@ -19,7 +19,8 @@ data class DeviceEffectReceipt(
                 is LiveToolAction.TaskCreated -> if (action.generation != null) "armed" else "not_requested"
                 is LiveToolAction.TaskUpdated -> if (action.generation != null) "armed" else "not_requested"
                 is LiveToolAction.AlarmSynced -> if (action.generation != null) "armed" else "failed"
-                is LiveToolAction.Rescheduled -> "armed"
+                is LiveToolAction.Rescheduled,
+                is LiveToolAction.TaskShifted -> "armed"
                 is LiveToolAction.Rejected -> "failed"
                 else -> "not_requested"
             }

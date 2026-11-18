@@ -61,18 +61,11 @@ class LiveToolHandler private constructor(
                     action.copy(generation = updated?.generation)
                 }
                 is LiveToolAction.Rescheduled -> {
-                    val confirmation = action.confirmation
-                    val existingCategory = EscalationAlarmScheduler.current(context, confirmation.taskId)?.directive?.category
-                    val directive = AndroidAlarmDirective(
-                        confirmation.taskId,
-                        confirmation.triggerAtEpochMs,
-                        confirmation.nextEscalationLevel,
-                        kickScript,
-                        autoOpenLiveMic = true,
-                        category = existingCategory
-                    )
-                    // Persist a text-capable reminder before unlocking, even if a subsequent TTS sync never arrives.
-                    replace(directive)
+                    applyRescheduledAlarm(action.confirmation)
+                    action
+                }
+                is LiveToolAction.TaskShifted -> {
+                    applyRescheduledAlarm(action.confirmation)
                     action
                 }
                 is LiveToolAction.AlarmSynced -> {
@@ -106,6 +99,23 @@ class LiveToolHandler private constructor(
     suspend fun receiptFor(event: LiveEvent.ToolResult, action: LiveToolAction): DeviceEffectReceipt = mutex.withLock {
         val key = event.callId ?: "${event.name}:${event.result}"
         applied[key] ?: DeviceEffectReceipt.from(event.callId ?: key, action)
+    }
+
+    private suspend fun applyRescheduledAlarm(confirmation: RescheduleConfirmation) {
+        val existing = EscalationAlarmScheduler.current(context, confirmation.taskId)?.directive
+        val directive = AndroidAlarmDirective(
+            confirmation.taskId,
+            confirmation.triggerAtEpochMs,
+            confirmation.nextEscalationLevel,
+            kickScript,
+            autoOpenLiveMic = true,
+            category = existing?.category,
+            durationMin = existing?.durationMin ?: 45,
+            hasDeadline = existing?.hasDeadline ?: false,
+            taskStatus = if (confirmation.isShift) "pending" else "snoozed"
+        )
+        // Persist a text-capable reminder before unlocking, even if a subsequent TTS sync never arrives.
+        replace(directive)
     }
 
     private suspend fun replace(directive: AndroidAlarmDirective): StoredAlarm {

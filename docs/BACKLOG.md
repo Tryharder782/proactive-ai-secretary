@@ -1541,7 +1541,15 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Clarify `create_task` & `prompts.py` so chore/errand alarms (`+N min` стирка/магазин) use `kind="task"` instead of pure `kind="timer"`
 - **Verification (2026-11-18):** `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **449 passed, 143 skipped**; Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`).
 
+### P-43 — Accept `reschedule_task` `mode="shift"` in Android Live client · done
+- **Depends on:** P-42
+- [x] Accept `status="shifted"` with `snooze_count >= 0` and nullable `fallback_action` via `LiveToolAction.TaskShifted` when `lockedTaskId == null`, keeping `"shifted"` rejected when `lockedTaskId != null` (`RescheduleConfirmation.kt`, `LiveToolAction.kt`, `LiveProtocolTest.kt`)
+- [x] Update local `AlarmManager` alarm via shared `applyRescheduledAlarm` helper preserving `category`, `durationMin`, and `hasDeadline`, emit `"armed"` `DeviceEffectReceipt`, and display `"Задача перенесена"` in `LiveActionFormatter.kt` (plus `FullScreenLockActivity` exhaustive `when`)
+- **Verification (2026-11-18):** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`).
+
 ## Session log
+
+| 2026-11-18 | Antigravity | P-43 Accept Live `mode="shift"` task reschedules | Investigated `19:56–19:57` JST `tool_rejected` screenshot (`"Забрать вещи со стирки"`): server `reschedule_task(mode="shift")` succeeded (`20:04`), returning `status="shifted"`, `snooze_count=0`, `fallback_action=null`, which Android `LiveToolAction.parse`/`RescheduleConfirmation` rejected because it only accepted `status="rescheduled"` + non-blank `fallback_action`. Added `LiveToolAction.TaskShifted` (only when `lockedTaskId == null`, preserving lock-screen bargain enforcement `ADR-071`), extracted `LiveToolHandler.applyRescheduledAlarm` to update `AlarmManager` while preserving `category`/`durationMin`/`hasDeadline`, updated `DeviceEffectReceipt`/`LiveActionFormatter`/`FullScreenLockActivity`, and added `LiveProtocolTest` cases. Verified Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (`BUILD SUCCESSFUL`). |
 
 | 2026-11-18 | Antigravity | P-42 Unified Start -> Check-in lifecycle for all tasks & timers | Applied `"Начал -> перепроверка -> выполнил"` + `+15m`/voice snooze across both short non-deadline tasks (`LockIntervention.kt`, `compute_checkin_at`) and ringing timers (`TimerExpiryActivity.kt` with atomic timer->follow-up task promotion in `repository.py` preserving `AlarmCoordinator` timer immutability, `ADR-070`), plus clearer prompt routing so chore alarms (`+N min` laundry/shopping) create `kind="task"` rather than countdown-only timers. Verified Ruff clean, 449 non-DB backend tests, and Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (`BUILD SUCCESSFUL`). |
 

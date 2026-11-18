@@ -1,5 +1,6 @@
 package ai.lifemanager.escalator.live
 
+import ai.lifemanager.escalator.assist.LiveActionFormatter
 import ai.lifemanager.escalator.net.BackendJson
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
@@ -45,6 +46,30 @@ class LiveProtocolTest {
             reschedule.replace("\"snooze_count\":1", "\"snooze_count\":-1"),
             reschedule.replace("\"fallback_action\":\"15 минут учёбы\"", "\"fallback_action\":true")
         )) assertTrue(bad, LiveToolAction.parse(event(bad), task) is LiveToolAction.Rejected)
+    }
+
+    @Test
+    fun shiftWithoutFallbackIsAcceptedOutsideLockScreenAndRejectedOnLockScreen() {
+        val shifted = """{"status":"shifted","mode":"shift","task_id":"$task","new_scheduled_at":"2030-01-01T12:00:00+09:00","snooze_count":0,"next_escalation_level":"soft_push","fallback_action":null}"""
+        val action = LiveToolAction.parse(event(shifted), lockedTaskId = null) as LiveToolAction.TaskShifted
+        assertTrue(action.confirmation.isShift)
+        assertNull(action.confirmation.fallbackAction)
+        assertEquals(1893466800000L, action.confirmation.triggerAtEpochMs)
+        assertEquals("armed", DeviceEffectReceipt.from("shift-1", action).reminderStatus)
+        assertEquals("Задача перенесена", LiveActionFormatter.formatBadge(action))
+        assertTrue(LiveToolAction.parse(event(shifted), lockedTaskId = task) is LiveToolAction.Rejected)
+        assertTrue(
+            LiveToolAction.parse(
+                event(shifted.replace("\"fallback_action\":null", "\"fallback_action\":true")),
+                lockedTaskId = null
+            ) is LiveToolAction.Rejected
+        )
+        assertTrue(
+            LiveToolAction.parse(
+                event(shifted.replace("\"snooze_count\":0", "\"snooze_count\":-1")),
+                lockedTaskId = null
+            ) is LiveToolAction.Rejected
+        )
     }
 
     @Test

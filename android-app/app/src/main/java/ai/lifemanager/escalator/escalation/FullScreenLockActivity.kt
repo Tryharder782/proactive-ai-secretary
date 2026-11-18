@@ -541,11 +541,12 @@ class FullScreenLockActivity : ComponentActivity() {
                 when (action) {
                     is LiveToolAction.TimerCancelled -> voiceNotice.value = "Отдельный таймер остановлен. Учебная задача остаётся активной."
                     is LiveToolAction.Rescheduled -> {
-                        voiceNotice.value = "Перенос подтверждён. Минимум: ${action.confirmation.fallbackAction}"
+                        voiceNotice.value = "Перенос подтверждён. Минимум: ${action.confirmation.fallbackAction.orEmpty()}"
                         // User successfully negotiated a snooze with fallback_action -> release screen lock.
                         // LiveToolHandler has already persisted the server-confirmed replacement reminder.
                         releaseLockAndFinish(cancelActiveAlarm = false)
                     }
+                    is LiveToolAction.TaskShifted -> voiceNotice.value = "Для снятия блокировки укажите минимальный шаг."
                     is LiveToolAction.AlarmSynced -> {
                         if (action.generation != null) {
                             val current = activeInterventionState.value

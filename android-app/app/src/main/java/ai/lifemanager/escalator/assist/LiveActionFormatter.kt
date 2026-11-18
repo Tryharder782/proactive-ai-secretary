@@ -26,7 +26,8 @@ object LiveActionFormatter {
         } else {
             "Задача обновлена: ${action.title}"
         }
-        is LiveToolAction.Rescheduled -> "Перенос подтверждён: ${action.confirmation.fallbackAction}"
+        is LiveToolAction.Rescheduled -> "Перенос подтверждён: ${action.confirmation.fallbackAction.orEmpty()}"
+        is LiveToolAction.TaskShifted -> "Задача перенесена"
         is LiveToolAction.AlarmSynced -> "Будильник сохранён на телефоне"
         is LiveToolAction.StudyStarted -> action.session.openingQuestion
         is LiveToolAction.Other -> "Команда подтверждена сервером"

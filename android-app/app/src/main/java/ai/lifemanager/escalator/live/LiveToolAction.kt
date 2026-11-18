@@ -6,6 +6,7 @@ import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import ai.lifemanager.escalator.net.dto.EscalationLevel
 import ai.lifemanager.escalator.net.dto.TimerCancellation
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -30,6 +31,7 @@ sealed interface LiveToolAction {
         val generation: String? = null
     ) : LiveToolAction
     data class Rescheduled(val confirmation: RescheduleConfirmation) : LiveToolAction
+    data class TaskShifted(val confirmation: RescheduleConfirmation) : LiveToolAction
     data class AlarmSynced(val directive: AndroidAlarmDirective, val generation: String? = null) : LiveToolAction
     data class TimerCancelled(val cancellation: TimerCancellation) : LiveToolAction
     data class StudyStarted(val session: ActiveSubagentSession) : LiveToolAction
@@ -127,11 +129,18 @@ sealed interface LiveToolAction {
                         TaskUpdated(taskId = taskId, title = title, directive = directive)
                     }
                     "reschedule_task" -> {
-                        strings(event.result, "status", "task_id", "new_scheduled_at", "next_escalation_level", "fallback_action")
+                        strings(event.result, "status", "task_id", "new_scheduled_at", "next_escalation_level")
+                        optionalStringOrNull(event.result, "fallback_action")
                         require((event.result["snooze_count"] as? JsonPrimitive)?.isString == false)
                         val confirmation = BackendJson.format.decodeFromJsonElement<RescheduleConfirmation>(event.result)
                         require(lockedTaskId == null || confirmation.taskId == lockedTaskId)
-                        Rescheduled(confirmation)
+                        if (confirmation.isShift) {
+                            require(lockedTaskId == null)
+                            TaskShifted(confirmation)
+                        } else {
+                            require(!confirmation.fallbackAction.isNullOrBlank())
+                            Rescheduled(confirmation)
+                        }
                     }
                     "sync_android_alarm_state" -> {
                         strings(event.result, "status")
@@ -161,6 +170,11 @@ sealed interface LiveToolAction {
 
         private fun strings(json: JsonObject, vararg fields: String) {
             require(fields.all { (json[it] as? JsonPrimitive)?.isString == true })
+        }
+
+        private fun optionalStringOrNull(json: JsonObject, field: String) {
+            val value = json[field] ?: return
+            require(value is JsonNull || (value as? JsonPrimitive)?.isString == true)
         }
     }
 }

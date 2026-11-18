@@ -12,11 +12,17 @@ data class RescheduleConfirmation(
     @SerialName("new_scheduled_at") val newScheduledAt: String,
     @SerialName("snooze_count") val snoozeCount: Int,
     @SerialName("next_escalation_level") val nextEscalationLevel: EscalationLevel,
-    @SerialName("fallback_action") val fallbackAction: String
+    @SerialName("fallback_action") val fallbackAction: String? = null
 ) {
     init {
-        require(status == "rescheduled" && taskId.isNotBlank() && fallbackAction.isNotBlank() && snoozeCount >= 1)
+        require(taskId.isNotBlank())
+        require(
+            (status == "rescheduled" && !fallbackAction.isNullOrBlank() && snoozeCount >= 1) ||
+                (status == "shifted" && snoozeCount >= 0)
+        )
         require(OffsetDateTime.parse(newScheduledAt).toInstant().toEpochMilli() > 0)
     }
+
+    val isShift: Boolean get() = status == "shifted"
     val triggerAtEpochMs: Long get() = OffsetDateTime.parse(newScheduledAt).toInstant().toEpochMilli()
 }
