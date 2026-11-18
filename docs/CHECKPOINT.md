@@ -7,10 +7,12 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Deployed GCP API `3558a66676534139566d9e324a539f28b450f8ee` (`rollback-P41-3558a66`) + installed signed debug APK `3558a66676534139566d9e324a539f28b450f8ee` (`P-40` mandatory exam `fullscreen_lock`, advance exam scheduling guard, `VOICE_NAG -> FULLSCREEN_LOCK` escalation & Live command logging) on `device-serial`, awaiting owner verification.**
+**Deployed GCP API `47f6ee60f93ad867b383adc6cbba6febeed8e5a4` (`rollback-P42-47f6ee6`) + installed signed debug APK `47f6ee60f93ad867b383adc6cbba6febeed8e5a4` (`P-41` focused beta scope: removed sprint/blitz tutor buttons, materials nav, and homework drafts; upgraded `soft_push` nudge to `IMPORTANCE_HIGH` heads-up banner; retained scheduler, AI duration estimation, and `answer_question`/weather) on `device-serial`, awaiting owner verification.**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
 
+- Verified in `47f6ee6` live GCP rollout (2026-11-18, no model generation):
+  - **External API**: `/healthz` 200, `/api/v1/system/status` = `47f6ee60f93ad867b383adc6cbba6febeed8e5a4` (`google_genai_version=2.34.0`), `/internal/diagnostics/recent` 401 unauth / 401 device token / 200 internal token, `/api/v1/persona` = `Алекс`, `/api/v1/schedule/anchors` = `9` anchors, `/api/v1/schedule/plan` & `/briefing` 200 OK; rollback preserved at `rollback-P42-47f6ee6` (prior `rollback-P41-3558a66` retained).
 - Verified in `3558a66` live GCP rollout (2026-11-18, no model generation):
   - **External API**: `/healthz` 200, `/api/v1/system/status` = `3558a66676534139566d9e324a539f28b450f8ee` (`google_genai_version=2.34.0`), `/internal/diagnostics/recent` 401 unauth / 401 device token / 200 internal token, `/api/v1/persona` = `Алекс`, `/api/v1/schedule/anchors` = `9` anchors, `/api/v1/schedule/plan` & `/briefing` 200 OK; rollback preserved at `rollback-P41-3558a66` (prior `rollback-P40-1d9979c` retained).
 - Verified in `1d9979c` live GCP rollout (2026-11-16, no model generation):
@@ -37,20 +39,20 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 
 | Item | Current verified value |
 |---|---|
-| Application-code commit / deployed API | `3558a66676534139566d9e324a539f28b450f8ee` |
-| Latest docs/checkpoint update | right after `P-40` (`3558a66`) GCP rollout + USB `adb install -r` onto `device-serial` |
-| Installed APK source revision | `3558a66676534139566d9e324a539f28b450f8ee` (`SOURCE_DIRTY=false`) |
-| APK SHA-256 | `86352AECED7021A9635C3727A5F85F87B79831369B92095F21DDC4FC755E67C7` |
+| Application-code commit / deployed API | `47f6ee60f93ad867b383adc6cbba6febeed8e5a4` |
+| Latest docs/checkpoint update | right after `P-41` (`47f6ee6`) GCP rollout + USB `adb install -r` onto `device-serial` |
+| Installed APK source revision | `47f6ee60f93ad867b383adc6cbba6febeed8e5a4` (`SOURCE_DIRTY=false`) |
+| APK SHA-256 | `EEA2E339AE1BC33ADC330360614F22007BA77E3588986BBB889ABD989AF4AEB6` |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
 | Phone | Android 16 test device (`device-serial`), Android 16 / API 36 |
 | SDK | `google-genai==2.34.0` |
 | Public API | `https://api.example.com` |
 | Branch/workspace | `main`, `E:\Projects for myself\assistant secretary` |
 
-Phone data (`firstInstallTime=2026-11-08 01:29:39`, `lastUpdateTime=2026-11-18 18:49:34`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
+Phone data (`firstInstallTime=2026-11-08 01:29:39`, `lastUpdateTime=2026-11-18 19:11:11`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
 
-Last local application checks (`P-40`): Ruff clean (`All checks passed!`), non-DB backend `pytest -q` **449 passed, 143 skipped** (local Docker Postgres stopped).
-Latest Android verification (`P-40`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`), and cleanly stamped `3558a66` debug APK (`app-debug.apk`, SHA-256 `86352AEC...`) verified with `apksigner` (`75c1ed91...`) and installed on `device-serial` (`adb install -r`). Live owner verification pending.
+Last local application checks (`P-41`): Ruff clean (`All checks passed!`), non-DB backend `pytest -q` **449 passed, 143 skipped** (local Docker Postgres stopped).
+Latest Android verification (`P-41`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`), and cleanly stamped `47f6ee6` debug APK (`app-debug.apk`, SHA-256 `EEA2E339...`) verified with `apksigner` (`75c1ed91...`) and installed on `device-serial` (`adb install -r`). Live owner verification pending.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.
