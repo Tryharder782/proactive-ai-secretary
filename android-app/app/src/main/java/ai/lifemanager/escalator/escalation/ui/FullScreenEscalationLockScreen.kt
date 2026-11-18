@@ -61,8 +61,8 @@ fun FullScreenEscalationLockScreen(
     val isHardLock = escalationLevel.equals("fullscreen_lock", ignoreCase = true)
     val isStudyExam = taskCategory.equals("study_exam", ignoreCase = true)
     val isCheckIn = taskStatus.equals("in_progress", ignoreCase = true)
-    val requiresStart = !isCheckIn && (hasDeadline || durationMin >= 20)
-    val checkInIntervalMin = (durationMin / 2).coerceIn(15, 30)
+    val requiresStart = !isCheckIn
+    val checkInIntervalMin = if (durationMin < 20) durationMin.coerceIn(5, 15) else (durationMin / 2).coerceIn(15, 30)
     var awaitingDeadlineVerify by rememberSaveable(taskStatus, aiMessage) { mutableStateOf(false) }
     var completionNote by rememberSaveable(taskStatus, aiMessage) { mutableStateOf("") }
     val headerIcon = if (isHardLock) AppIcons.Lock else AppIcons.Alarm

@@ -1534,7 +1534,16 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Remove `spawn_study_subagent` & `delegate_homework_worker` from `ORCHESTRATOR_TOOL_DECLARATIONS` (`schemas/tools.py`) and focus `prompts.py` on planning, duration estimation, urgency tiers, and `answer_question`/weather (`tool_characters` down to `13087`, `full_char_div_4 = 5080`)
 - **Verification (2026-11-18):** `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **449 passed, 143 skipped**; Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`).
 
+### P-42 — Unified Start -> Check-in lifecycle for all tasks & ringing timers/alarms · done
+- **Depends on:** P-41
+- [x] Require `"Начал" -> check-in -> "Сделал"` + snooze on ALL task reminders (`LockIntervention.kt`, `FullScreenEscalationLockScreen.kt`) and tune short-task check-ins (`compute_checkin_at` in `repository.py`: `max(5, duration_min)` for `< 20m`)
+- [x] Add `"Начал"`, `"Перенести на 15 минут"`, `"Перенести голосом"` (and quiet `"Просто выключить сигнал"`) to `TimerExpiryActivity.kt`, backed by timer->follow-up task promotion in `MemoryRepository._resolve_lifecycle_target` / `start_task_record` / `snooze_task_record`
+- [x] Clarify `create_task` & `prompts.py` so chore/errand alarms (`+N min` стирка/магазин) use `kind="task"` instead of pure `kind="timer"`
+- **Verification (2026-11-18):** `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **449 passed, 143 skipped**; Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`).
+
 ## Session log
+
+| 2026-11-18 | Antigravity | P-42 Unified Start -> Check-in lifecycle for all tasks & timers | Applied `"Начал -> перепроверка -> выполнил"` + `+15m`/voice snooze across both short non-deadline tasks (`LockIntervention.kt`, `compute_checkin_at`) and ringing timers (`TimerExpiryActivity.kt` with atomic timer->follow-up task promotion in `repository.py` preserving `AlarmCoordinator` timer immutability, `ADR-070`), plus clearer prompt routing so chore alarms (`+N min` laundry/shopping) create `kind="task"` rather than countdown-only timers. Verified Ruff clean, 449 non-DB backend tests, and Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (`BUILD SUCCESSFUL`). |
 
 | 2026-11-18 | Antigravity | P-41 Beta focus cleanup & heads-up `soft_push` nudge banner | Focused the beta around core scheduling, AI duration estimation, urgency escalation, and general Q&A/weather (`ADR-069`): upgraded `SOFT_CHANNEL` (`task_reminders_v3`) to `IMPORTANCE_HIGH` for real heads-up nudge banners, removed sprint/blitz tutor buttons from `FullScreenEscalationLockScreen`, hid `"Конспекты"` and homework draft UI/notifications, dropped `spawn_study_subagent` & `delegate_homework_worker` from `ORCHESTRATOR_TOOL_DECLARATIONS` (`tool_characters: 14957 -> 13087`, `full_char_div_4: 5080`), and streamlined `prompts.py`/`briefing.py`. Verified Ruff clean, 449 non-DB backend tests, and Android debug/unit/androidTest builds (`BUILD SUCCESSFUL`). |
 

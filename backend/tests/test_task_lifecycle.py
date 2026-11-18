@@ -360,6 +360,12 @@ def test_compute_checkin_at_scales_with_duration_and_clamps_before_deadline() ->
     _, min_20 = MemoryRepository.compute_checkin_at(now, 20, None)
     assert min_20 == 15
 
+    _, min_10 = MemoryRepository.compute_checkin_at(now, 10, None)
+    assert min_10 == 10
+
+    _, min_2 = MemoryRepository.compute_checkin_at(now, 2, None)
+    assert min_2 == 5
+
     # Deadline in 25 min with margin 15 min -> clamped to 10 min from now
     deadline_close = now + timedelta(minutes=25)
     target_close, min_close = MemoryRepository.compute_checkin_at(now, 60, deadline_close)

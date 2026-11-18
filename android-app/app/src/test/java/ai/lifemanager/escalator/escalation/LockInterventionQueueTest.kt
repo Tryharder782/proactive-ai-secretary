@@ -235,8 +235,8 @@ class LockInterventionQueueTest {
             hasDeadline = false,
             taskStatus = "pending"
         )
-        assertFalse(quickTask.requiresStartBeforeComplete)
-        assertEquals(15, quickTask.checkInIntervalMin)
+        assertTrue(quickTask.requiresStartBeforeComplete)
+        assertEquals(10, quickTask.checkInIntervalMin)
 
         val gen = UUID.randomUUID().toString()
         val checkInAlarm = StoredAlarm(

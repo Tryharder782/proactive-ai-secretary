@@ -364,8 +364,8 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "type": "function",
         "name": "create_task",
         "description": (
-            "Creates tasks or countdowns. Ordinary timer: kind=timer, timer_seconds, category=life. "
-            "Hard deadline or lock reminder (even <1m): kind=task, scheduled_at_iso, fullscreen_lock (never timer). "
+            "Creates tasks or countdowns. Pure kitchen/wait timer without follow-up action: kind=timer, timer_seconds, category=life. "
+            "Action reminder/alarm (laundry, chore, errand, even <1m or +N min): kind=task, scheduled_at_iso (with fullscreen_lock for hard locks). "
             "Exam/test: study_exam, fullscreen_lock, deadline_iso=exam time, start eve before."
         ),
         "parameters": to_function_parameters(CreateTaskArgs)

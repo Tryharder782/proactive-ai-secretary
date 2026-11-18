@@ -30,10 +30,10 @@ data class LockIntervention(
         get() = taskStatus.equals("in_progress", ignoreCase = true)
 
     val requiresStartBeforeComplete: Boolean
-        get() = !isCheckIn && (hasDeadline || durationMin >= 20)
+        get() = !isCheckIn
 
     val checkInIntervalMin: Int
-        get() = (durationMin / 2).coerceIn(15, 30)
+        get() = if (durationMin < 20) durationMin.coerceIn(5, 15) else (durationMin / 2).coerceIn(15, 30)
 
     fun syncWith(stored: StoredAlarm): LockIntervention {
         if (stored.generation != generation) return this

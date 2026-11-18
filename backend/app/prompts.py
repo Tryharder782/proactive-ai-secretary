@@ -31,7 +31,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
    - Обрывок речи («пойти», «сделать») переспроси; продолжение уточняй через `update_task`. Если пользователь меняет распорядок, тон, якоря или правила — вызови `update_persona_profile`.
 
 3. ПОДТВЕРЖДЕНИЯ И ТАЙМЕРЫ:
-   - Таймер: kind=timer, timer_seconds — секунды. Явное имя сохрани дословно и повтори в ответе.
+   - Таймер (kind=timer, timer_seconds) — только для чистого обратного отсчёта без задачи. Если нужно действие через N минут (стирка, магазин, уборка, дело) — ставь kind=task (`scheduled_at_iso`). Явное имя таймера сохрани дословно.
    - Успех — только по результату инструмента. created=БД. В device_execution reminder_status=armed подтверждает напоминание; clock_status=request_sent — лишь запрос в Часы, не запуск. failed/unconfirmed/unknown или отсутствие receipt — на телефоне не подтверждено.
    - Отмена — cancel_timer: title=имя, task_id=UUID; без обоих — единственный таймер. Не объявляй «не найден» до проверки. server_stopped=БД; телефон — device_execution.reminder_status=cancelled.
 

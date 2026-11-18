@@ -1218,11 +1218,12 @@ class MemoryRepository:
         requested_min: int | None = None,
     ) -> tuple[datetime, int]:
         """Calculates the next check-in timestamp while clamping safely before any deadline."""
-        interval_min = (
-            requested_min
-            if requested_min is not None
+        default_min = (
+            max(5, int(duration_min))
+            if duration_min < 20
             else min(45, max(15, round(max(1, duration_min) / 2)))
         )
+        interval_min = requested_min if requested_min is not None else default_min
         candidate = now_utc + timedelta(minutes=interval_min)
         if deadline is not None:
             deadline_utc = deadline.astimezone(timezone.utc)
@@ -1243,6 +1244,30 @@ class MemoryRepository:
         effective_min = max(1, int(round((target - now_utc).total_seconds() / 60)))
         return target, effective_min
 
+    async def _resolve_lifecycle_target(
+        self, conn: asyncpg.Connection, user_id: UUID, task_id: str
+    ) -> tuple[asyncpg.Record | None, dict[str, Any] | None]:
+        """Resolves an owned task or ring-finished timer by UUID for start/snooze actions."""
+        try:
+            parsed_id = UUID(task_id)
+        except ValueError:
+            return None, {"error": "task_not_found", "message": "Укажите корректный task_id."}
+        row = await conn.fetchrow(
+            """
+            SELECT id, id::text AS task_id_text, title, category::text AS category, status::text AS status,
+                duration_min, snooze_count, scheduled_at, deadline, escalation_level::text AS escalation_level,
+                delegatable_to_ai, fallback_action, recurrence_rule, timer_seconds
+            FROM tasks_state_machine
+            WHERE id = $1 AND user_id = $2
+            FOR UPDATE
+            """,
+            parsed_id,
+            user_id,
+        )
+        if row is None:
+            return None, {"error": "task_not_found", "message": "Задача или будильник не найден."}
+        return row, None
+
     async def start_task_record(
         self,
         user_id: UUID,
@@ -1250,17 +1275,20 @@ class MemoryRepository:
         *,
         check_in_after_min: int | None = None,
     ) -> dict[str, Any]:
-        """Transitions an active task into `in_progress` and arms a check-in reminder."""
+        """Transitions an active task (or promotes a ringing timer) into `in_progress` and arms a check-in."""
         async with self.pool.acquire() as conn, conn.transaction():
-            row, err = await self._resolve_non_timer_task(conn, user_id, task_id, None)
+            row, err = await self._resolve_lifecycle_target(conn, user_id, task_id)
             if err:
                 return err
             assert row is not None
-            if row["status"] in {"completed", "cancelled", "failed_abandoned"}:
+            is_timer = row["timer_seconds"] is not None
+            if (is_timer and row["status"] in {"cancelled", "failed_abandoned"}) or (
+                not is_timer and row["status"] in {"completed", "cancelled", "failed_abandoned"}
+            ):
                 return {"error": "task_already_closed", "message": f"Задача уже закрыта ({row['status']})."}
 
             now_utc = datetime.now(timezone.utc)
-            duration_min = int(row["duration_min"])
+            duration_min = 15 if is_timer else int(row["duration_min"])
             check_in_utc, effective_min = self.compute_checkin_at(
                 now_utc, duration_min, row["deadline"], check_in_after_min
             )
@@ -1269,22 +1297,55 @@ class MemoryRepository:
                 user_id,
             )
             tz = resolve_timezone(raw_tz)
-            already_started = row["status"] == "in_progress"
-            updated = await conn.fetchrow(
-                """
-                UPDATE tasks_state_machine
-                SET status = 'in_progress'::task_status,
-                    scheduled_at = $3,
-                    updated_at = NOW()
-                WHERE id = $1 AND user_id = $2
-                RETURNING id::text AS task_id_text, title, category::text AS category,
-                    status::text AS status, scheduled_at, deadline, duration_min,
-                    escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
-                """,
-                row["id"],
-                user_id,
-                check_in_utc,
-            )
+            already_started = (not is_timer) and row["status"] == "in_progress"
+            if is_timer:
+                await conn.execute(
+                    """
+                    UPDATE tasks_state_machine
+                    SET status = 'completed'::task_status,
+                        completed_at = COALESCE(completed_at, NOW()),
+                        updated_at = NOW()
+                    WHERE id = $1 AND user_id = $2
+                    """,
+                    row["id"],
+                    user_id,
+                )
+                updated = await conn.fetchrow(
+                    """
+                    INSERT INTO tasks_state_machine (
+                        user_id, title, category, status, scheduled_at, deadline,
+                        duration_min, escalation_level, delegatable_to_ai, fallback_action
+                    )
+                    VALUES ($1, $2, $3::task_category, 'in_progress'::task_status, $4, $5, $6, $7::escalation_level, FALSE, $8)
+                    RETURNING id::text AS task_id_text, title, category::text AS category,
+                        status::text AS status, scheduled_at, deadline, duration_min,
+                        escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
+                    """,
+                    user_id,
+                    row["title"],
+                    row["category"],
+                    check_in_utc,
+                    row["deadline"],
+                    duration_min,
+                    row["escalation_level"],
+                    row["fallback_action"],
+                )
+            else:
+                updated = await conn.fetchrow(
+                    """
+                    UPDATE tasks_state_machine
+                    SET status = 'in_progress'::task_status,
+                        scheduled_at = $3,
+                        updated_at = NOW()
+                    WHERE id = $1 AND user_id = $2
+                    RETURNING id::text AS task_id_text, title, category::text AS category,
+                        status::text AS status, scheduled_at, deadline, duration_min,
+                        escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
+                    """,
+                    row["id"],
+                    user_id,
+                    check_in_utc,
+                )
             event_type = "task_checkin_scheduled" if already_started else "task_started"
             raw_transcript = (
                 f"Повторная проверка задачи через {effective_min} мин: {updated['title']}"
@@ -1294,15 +1355,16 @@ class MemoryRepository:
             await conn.execute(
                 """
                 INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
-                VALUES ($1, $2, $3, $4, $5::jsonb)
+                VALUES ($1, $2::uuid, $3, $4, $5::jsonb)
                 """,
                 user_id,
-                row["id"],
+                updated["task_id_text"],
                 event_type,
                 raw_transcript,
                 json.dumps(
                     {
                         "tool": "api_start_task",
+                        "promoted_from_timer": str(row["id"]) if is_timer else None,
                         "check_in_after_min": effective_min,
                         "check_in_at": check_in_utc.isoformat(),
                     },
@@ -1341,13 +1403,16 @@ class MemoryRepository:
         minutes: int = 15,
         reason: str | None = None,
     ) -> dict[str, Any]:
-        """Quickly shifts an active non-timer task forward and returns a re-armed alarm directive."""
+        """Quickly shifts an active task (or promotes a timer) forward and returns a re-armed alarm directive."""
         async with self.pool.acquire() as conn, conn.transaction():
-            row, err = await self._resolve_non_timer_task(conn, user_id, task_id, None)
+            row, err = await self._resolve_lifecycle_target(conn, user_id, task_id)
             if err:
                 return err
             assert row is not None
-            if row["status"] in {"completed", "cancelled", "failed_abandoned"}:
+            is_timer = row["timer_seconds"] is not None
+            if (is_timer and row["status"] in {"cancelled", "failed_abandoned"}) or (
+                not is_timer and row["status"] in {"completed", "cancelled", "failed_abandoned"}
+            ):
                 return {"error": "task_already_closed", "message": f"Задача уже закрыта ({row['status']})."}
 
             now_utc = datetime.now(timezone.utc)
@@ -1362,48 +1427,81 @@ class MemoryRepository:
                 user_id,
             )
             tz = resolve_timezone(raw_tz)
-            updated = await conn.fetchrow(
-                """
-                UPDATE tasks_state_machine
-                SET scheduled_at = $3,
-                    status = CASE
-                        WHEN status = 'delegated'::task_status THEN 'delegated'::task_status
-                        ELSE 'snoozed'::task_status
-                    END,
-                    snooze_count = snooze_count + 1,
-                    updated_at = NOW()
-                WHERE id = $1 AND user_id = $2
-                RETURNING id::text AS task_id_text, title, category::text AS category,
-                    status::text AS status, scheduled_at, deadline, duration_min,
-                    escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
-                """,
-                row["id"],
-                user_id,
-                target_utc,
-            )
+            if is_timer:
+                await conn.execute(
+                    """
+                    UPDATE tasks_state_machine
+                    SET status = 'completed'::task_status,
+                        completed_at = COALESCE(completed_at, NOW()),
+                        updated_at = NOW()
+                    WHERE id = $1 AND user_id = $2
+                    """,
+                    row["id"],
+                    user_id,
+                )
+                updated = await conn.fetchrow(
+                    """
+                    INSERT INTO tasks_state_machine (
+                        user_id, title, category, status, scheduled_at, deadline,
+                        duration_min, escalation_level, delegatable_to_ai, fallback_action, snooze_count
+                    )
+                    VALUES ($1, $2, $3::task_category, 'snoozed'::task_status, $4, $5, $6, $7::escalation_level, FALSE, $8, 1)
+                    RETURNING id::text AS task_id_text, title, category::text AS category,
+                        status::text AS status, scheduled_at, deadline, duration_min,
+                        escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
+                    """,
+                    user_id,
+                    row["title"],
+                    row["category"],
+                    target_utc,
+                    row["deadline"],
+                    15,
+                    row["escalation_level"],
+                    row["fallback_action"],
+                )
+            else:
+                updated = await conn.fetchrow(
+                    """
+                    UPDATE tasks_state_machine
+                    SET scheduled_at = $3,
+                        status = CASE
+                            WHEN status = 'delegated'::task_status THEN 'delegated'::task_status
+                            ELSE 'snoozed'::task_status
+                        END,
+                        snooze_count = snooze_count + 1,
+                        updated_at = NOW()
+                    WHERE id = $1 AND user_id = $2
+                    RETURNING id::text AS task_id_text, title, category::text AS category,
+                        status::text AS status, scheduled_at, deadline, duration_min,
+                        escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
+                    """,
+                    row["id"],
+                    user_id,
+                    target_utc,
+                )
             await conn.execute(
                 """
                 INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
-                VALUES ($1, $2, 'task_snoozed_quick', $3, $4::jsonb)
+                VALUES ($1, $2::uuid, 'task_snoozed_quick', $3, $4::jsonb)
                 """,
                 user_id,
-                row["id"],
+                updated["task_id_text"],
                 reason or f"Быстрый перенос на {minutes} мин: {updated['title']}",
                 json.dumps(
                     {
                         "tool": "api_snooze_task",
+                        "promoted_from_timer": str(row["id"]) if is_timer else None,
                         "minutes": minutes,
                         "new_scheduled_at": target_utc.isoformat(),
                     },
                     ensure_ascii=False,
                 ),
             )
-            kick_prefix = "Пора проверить черновик и доделать: " if updated["delegatable_to_ai"] else "Пора: "
             directive = AndroidAlarmDirective(
                 task_id=updated["task_id_text"],
                 trigger_at_epoch_ms=int(target_utc.timestamp() * 1000),
                 escalation_level=EscalationLevelEnum(updated["escalation_level"]),
-                tts_kick_script=kick_prefix + updated["title"],
+                tts_kick_script="Пора: " + updated["title"],
                 auto_open_live_mic=True,
                 timer_seconds=None,
                 category=updated["category"],
