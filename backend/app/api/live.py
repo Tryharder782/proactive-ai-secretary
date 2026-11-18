@@ -21,7 +21,7 @@ from app.runtime import AppState, get_runtime
 from app.schemas.tools import ORCHESTRATOR_TOOL_DECLARATIONS
 from app.services.llm import connect_live
 from app.services.device_feedback import DeviceReceipt
-from app.services.tools import BackgroundJob, ToolContext, ToolOutcome, dispatch
+from app.services.tools import BackgroundJob, ToolContext, ToolOutcome, _optional_repo_method, dispatch
 from app.build_info import get_build_info
 from app.services.timer_labels import CurrentRecognition, has_intelligible_words
 
@@ -88,6 +88,39 @@ async def _run_background_job(job: BackgroundJob) -> None:
         await job.function(*job.args, **job.kwargs)
     except Exception:
         logger.warning("Live background job failed")
+
+
+async def _log_live_tool_turn(
+    ctx: ToolContext,
+    recognized_text: str,
+    actions: list[dict[str, Any]],
+    task_id: str | None,
+) -> None:
+    append_log = _optional_repo_method(ctx.repo, "append_episodic_log")
+    if append_log is None or not actions:
+        return
+    valid_task_id: str | None = None
+    if task_id:
+        try:
+            valid_task_id = str(UUID(str(task_id)))
+        except ValueError:
+            valid_task_id = None
+    event_type = (
+        "task_snoozed"
+        if any(a.get("tool") == "reschedule_task" for a in actions)
+        else "voice_command"
+    )
+    transcript = recognized_text.strip() or ", ".join(str(a.get("tool")) for a in actions)
+    try:
+        await append_log(
+            user_id=ctx.user_id,
+            event_type=event_type,
+            raw_transcript=transcript,
+            system_action={"actions": actions, "source": "live_voice"},
+            task_id=valid_task_id,
+        )
+    except Exception:
+        logger.warning("Live episodic log write failed")
 
 
 class LiveToolQueue:
@@ -282,6 +315,21 @@ class LiveToolQueue:
                         responses.append(types.FunctionResponse(id=call.id, name=call.name, response=jsonable_encoder(payload)))
                 if responses:
                     await self.session.send_tool_response(function_responses=responses)
+                actions = [outcome.action for _, outcome in outcomes if outcome.action is not None]
+                if actions:
+                    first_task_id = next(
+                        (
+                            str(outcome.payload["task_id"])
+                            for _, outcome in outcomes
+                            if isinstance(outcome.payload, dict) and outcome.payload.get("task_id")
+                        ),
+                        None,
+                    )
+                    self.jobs.append(
+                        asyncio.create_task(
+                            _log_live_tool_turn(self.ctx, recognized_text, actions, first_task_id)
+                        )
+                    )
                 if capped and outcomes:
                     await self.websocket.send_json(
                         {

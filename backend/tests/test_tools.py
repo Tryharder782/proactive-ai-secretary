@@ -616,3 +616,61 @@ async def test_delegated_task_retains_alarm_directive_and_rejects_late_deadline_
     assert ok.alarm_directive is not None
     assert ok.alarm_directive.task_id == "66666666-6666-6666-6666-666666666666"
     assert ok.alarm_directive.tts_kick_script.startswith("Пора проверить черновик")
+
+
+async def test_exam_prep_enforces_fullscreen_lock_and_rejects_same_morning_slot(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    ctx.repo.create_task_record = AsyncMock(return_value="77777777-7777-7777-7777-777777777777")
+    now_jst = datetime.now(ZoneInfo("Asia/Tokyo"))
+    tomorrow = now_jst + timedelta(days=2)
+    exam_dl = tomorrow.replace(hour=10, minute=25, second=0, microsecond=0).isoformat()
+    same_morning = tomorrow.replace(hour=9, minute=0, second=0, microsecond=0).isoformat()
+    evening_before = (tomorrow - timedelta(days=1)).replace(hour=19, minute=0, second=0, microsecond=0).isoformat()
+
+    too_late = await dispatch(
+        "create_task",
+        {
+            "title": "Подготовка к экзамену: Derivatives",
+            "category": "study_exam",
+            "scheduled_at_iso": same_morning,
+            "deadline_iso": exam_dl,
+            "escalation_level": "voice_nag",
+        },
+        ctx,
+    )
+    assert too_late.is_error
+    assert too_late.payload["error"] == "exam_prep_too_close_to_exam"
+    ctx.repo.create_task_record.assert_not_called()
+
+    created = await dispatch(
+        "create_task",
+        {
+            "title": "Подготовка к экзамену: Derivatives",
+            "category": "study_exam",
+            "scheduled_at_iso": evening_before,
+            "deadline_iso": exam_dl,
+            "escalation_level": "voice_nag",
+        },
+        ctx,
+    )
+    assert not created.is_error
+    assert created.payload["escalation_level"] == "fullscreen_lock"
+    assert created.alarm_directive is not None
+    assert created.alarm_directive.escalation_level.value == "fullscreen_lock"
+
+    recurring_lecture = await dispatch(
+        "create_task",
+        {
+            "title": "Derivatives",
+            "category": "study_exam",
+            "scheduled_at_iso": evening_before,
+            "recurrence_rule": "tue,thu",
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not recurring_lecture.is_error
+    assert recurring_lecture.payload["escalation_level"] == "soft_push"

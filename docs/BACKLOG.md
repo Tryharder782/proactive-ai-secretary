@@ -1519,7 +1519,17 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Render stage-aware controls in `FullScreenEscalationLockScreen`/`FullScreenLockActivity` (`Начал` / `Перенести на 15 минут` / `Перенести голосом` -> `Сделал` / `Ещё нет — спросить через N мин` / `Ещё даже не начал — перенести голосом`) and add explicit deadline confirmation + optional `completion_note` on Lock Screen and `TodayTasksScreen`
 - **Verification (2026-11-16):** `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **447 passed, 143 skipped**; Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`).
 
+### P-40 — Mandatory exam `fullscreen_lock`, advance prep guard, `VOICE_NAG` escalation & Live logging · done
+- **Depends on:** P-39
+- [x] Upgrade non-recurring `study_exam` / non-delegatable exam prep tasks to `fullscreen_lock` in `tools.py` (`is_critical_exam_task` in `scheduler.py`) and tighten `prompts.py` + `schemas/tools.py` within `test_usage.py` token bounds
+- [x] Reject day-of last-hour exam scheduling (`exam_prep_too_close_to_exam`) when `deadline_dt` is on a future day and prior-day slots exist (`scheduler.py`, `tools.py`)
+- [x] Add 10-minute `VOICE_NAG -> FULLSCREEN_LOCK` escalation for `hasDeadline` / `study_exam` alarms in `StoredAlarm.kt` (+ `AlarmCoordinatorTest.kt`)
+- [x] Persist Live Voice tool turns (`raw_transcript`, `actions`, `task_id`, `source="live_voice"`) into `episodic_logs` cleanly in `live.py`
+- **Verification (2026-11-18):** `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **449 passed, 143 skipped**; Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`).
+
 ## Session log
+
+| 2026-11-18 | Antigravity | P-40 Mandatory exam `fullscreen_lock`, advance prep cutoff & Live logging | Fixed all root causes exposed by `Podготовка к экзамену: Derivatives` forensics (`ADR-068`): added `is_critical_exam_task` auto-upgrade to `fullscreen_lock` for one-off exams (`tools.py`, `scheduler.py`, preserving recurring weekly `soft_push` classes), `exam_prep_too_close_to_exam` rejection with earlier evening slots, `VOICE_NAG -> FULLSCREEN_LOCK` 10-min escalation for `study_exam`/deadline alarms in `StoredAlarm.kt`, and non-blocking `append_episodic_log` persistence for Live Voice tool turns in `live.py`. Verified Ruff clean (`All checks passed!`), 449 non-DB backend tests, and Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (`BUILD SUCCESSFUL`). |
 
 | 2026-11-16 | Antigravity | P-39 Two-stage Start -> Check-in & verified completion | Replaced single-step dismissal on sustained/deadline reminders with a two-stage flow (`ADR-067`): first trigger offers `"Начал"`, `"Перенести на 15 минут"`, `"Перенести голосом"`; `"Начал"` transitions to `in_progress` via `POST /api/v1/tasks/{id}/start` and schedules a deadline-clamped check-in alarm (`"Проверка выполнения..."`); check-in offers `"Сделал"`, `"Ещё нет — спросить через N мин"`, and `"Ещё даже не начал — перенести голосом"`; completing deadline tasks on Lock Screen or `TodayTasksScreen` asks `"Точно выполнено и сдано к дедлайну?"` with optional `completion_note` (preserving `study_exam` + `fullscreen_lock` exam sprints unchanged). Verified Ruff clean, 447 non-DB backend tests, and Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (`BUILD SUCCESSFUL`). |
 

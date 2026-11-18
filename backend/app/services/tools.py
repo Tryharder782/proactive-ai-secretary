@@ -36,7 +36,7 @@ from app.schemas.tools import (
 )
 from app.services.briefing import build_proactive_briefing
 from app.services.embeddings import compute_embedding
-from app.services.scheduler import evaluate_schedule_plan
+from app.services.scheduler import evaluate_schedule_plan, is_critical_exam_task
 from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
 from app.services.task_dedupe import (
@@ -337,7 +337,7 @@ async def _evaluate_task_slot(
             is_error=True,
         )
     risk = plan.get("deadline_risk")
-    if deadline_dt is not None and risk in {"too_late", "tight"}:
+    if deadline_dt is not None and risk in {"too_late", "tight", "exam_too_late"}:
         latest_safe = plan.get("latest_safe_start_iso")
         safe_slots = [
             slot for slot in plan.get("recommended_slots") or [] if slot.get("note") != "впритык к дедлайну"
@@ -353,6 +353,21 @@ async def _evaluate_task_slot(
                     "message": (
                         f"Задача займёт ~{plan['estimated_duration_min']} мин и не успеет до дедлайна "
                         f"({plan['deadline_local_iso']}). Выбери слот не позже {latest_safe}."
+                    ),
+                },
+                is_error=True,
+            )
+        if risk == "exam_too_late" and safe_slots:
+            return plan, ToolOutcome(
+                {
+                    "error": "exam_prep_too_close_to_exam",
+                    "estimated_duration_min": plan["estimated_duration_min"],
+                    "deadline_local_iso": plan["deadline_local_iso"],
+                    "latest_safe_start_iso": latest_safe,
+                    "recommended_slots": safe_slots,
+                    "message": (
+                        f"Подготовку к экзамену нельзя ставить впритык перед ним ({plan['deadline_local_iso']}). "
+                        f"Запланируй старт заранее (до {latest_safe})."
                     ),
                 },
                 is_error=True,
@@ -382,7 +397,7 @@ def _attach_plan_advisories(payload: dict[str, Any], plan: dict[str, Any]) -> No
         payload["recommended_slots"] = plan["recommended_slots"]
     if plan["quiet_window_overlap"]:
         payload["quiet_window_overlap"] = True
-    if plan.get("deadline_risk") in {"tight", "too_late"}:
+    if plan.get("deadline_risk") in {"tight", "too_late", "exam_too_late"}:
         payload["deadline_risk"] = plan["deadline_risk"]
         payload["latest_safe_start_iso"] = plan.get("latest_safe_start_iso")
         payload["estimated_duration_min"] = plan.get("estimated_duration_min")
@@ -477,6 +492,14 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             updates = {"scheduled_at_iso": normalize_task_time(parsed.scheduled_at_iso, ctx.persona.timezone_info)}
         if parsed.deadline_iso is not None:
             updates["deadline_iso"] = normalize_task_time(parsed.deadline_iso, ctx.persona.timezone_info)
+        if is_critical_exam_task(
+            parsed.title,
+            parsed.category.value,
+            kind=parsed.kind,
+            recurrence_rule=parsed.recurrence_rule,
+            delegatable_to_ai=parsed.delegatable_to_ai,
+        ) and parsed.escalation_level != EscalationLevelEnum.FULLSCREEN_LOCK:
+            updates["escalation_level"] = EscalationLevelEnum.FULLSCREEN_LOCK
         parsed = CreateTaskArgs.model_validate({**parsed.model_dump(), **updates})
         scheduled_dt = datetime.fromisoformat(parsed.scheduled_at_iso)
         deadline_dt = datetime.fromisoformat(parsed.deadline_iso) if parsed.deadline_iso is not None else None

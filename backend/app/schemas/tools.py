@@ -48,7 +48,7 @@ class CreateTaskArgs(BaseModel):
     )
     escalation_level: EscalationLevelEnum = Field(
         default=EscalationLevelEnum.SOFT_PUSH,
-        description="Timers require soft_push. Use voice_nag/fullscreen_lock for important study tasks."
+        description="Timers require soft_push. Non-recurring study_exam must use fullscreen_lock; deadlines use voice_nag/fullscreen_lock."
     )
     delegatable_to_ai: bool = Field(
         default=False,

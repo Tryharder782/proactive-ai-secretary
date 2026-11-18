@@ -62,6 +62,37 @@ def deadline_safety_buffer_min(duration_min: int) -> int:
     return max(15, min(120, int(duration_min)))
 
 
+_CRITICAL_EXAM_KEYWORDS: tuple[str, ...] = (
+    "экзам",
+    "зачёт",
+    "зачет",
+    "exam",
+    "final",
+    "midterm",
+    "мидтерм",
+    "контрольн",
+)
+
+
+def is_critical_exam_task(
+    title: str | None,
+    category: str,
+    *,
+    kind: str = "task",
+    recurrence_rule: str | None = None,
+    delegatable_to_ai: bool = False,
+) -> bool:
+    """Return True when a one-off exam or exam-prep task must carry mandatory `fullscreen_lock`."""
+    if kind != "task" or recurrence_rule is not None:
+        return False
+    if category == "study_exam":
+        return True
+    if not delegatable_to_ai and category == "study_routine":
+        lowered = (title or "").lower()
+        return any(word in lowered for word in _CRITICAL_EXAM_KEYWORDS)
+    return False
+
+
 def parse_hhmm_window(window_str: str) -> tuple[time, time] | None:
     """Parse 'HH:MM-HH:MM' into naive start/end times; returns None if malformed."""
     match = _WINDOW_RE.fullmatch(window_str.strip())
@@ -290,12 +321,20 @@ def evaluate_schedule_plan(
         deadline_risk = "none"
     elif local_start + timedelta(minutes=estimated_min) > local_dl:
         deadline_risk = "too_late"
+    elif (
+        category == "study_exam"
+        and local_dl > current_local
+        and current_local.date() < local_dl.date()
+        and (local_dl - local_start) < timedelta(hours=6)
+    ):
+        deadline_risk = "exam_too_late"
+        latest_safe_start = min(latest_safe_start, local_dl - timedelta(hours=12))
     elif latest_safe_start is not None and local_start > latest_safe_start:
         deadline_risk = "tight"
     else:
         deadline_risk = "ok"
 
-    slot_anchor = current_local if deadline_risk in {"tight", "too_late"} else local_start
+    slot_anchor = current_local if deadline_risk in {"tight", "too_late", "exam_too_late"} else local_start
     recommended = recommend_free_slots(
         slot_anchor,
         estimated_min,

@@ -706,3 +706,15 @@
     - Check-in alarms (`task_status == "in_progress"`) show `"Сделал"`, `"Ещё нет — спросить через N мин"`, and `"Ещё даже не начал — перенести голосом"`.
     - Completing a deadline task (either during check-in or in `TodayTasksScreen`) requires explicit verification (`"Точно выполнено и сдано к дедлайну?"` with optional single-line `completion_note`), and Today tasks without `in_progress` also offer `"Начать сейчас"`.
     - Short non-deadline tasks (`< 20m`) retain immediate `"Выполнено"`, `"Перенести на 15 минут"`, and `"Перенести голосом"`.
+
+---
+
+## ADR-068 — Mandatory `fullscreen_lock` for one-off exams, advance prep cutoff, `VOICE_NAG -> FULLSCREEN_LOCK` escalation & Live episodic logging (P-40)
+- **Date:** 2026-11-18
+- **Status:** Accepted
+- **Problem:** Production forensics for `Подготовка к экзамену: Derivatives` (`20060d2d-1aad-40ac-91b5-4614be7178db`, created `2026-11-16 14:22:10` JST) showed three gaps: (1) LLM scheduled exam prep for `09:00` on exam day (`10:25`) with `deadline = NULL` instead of the evening before; (2) LLM chose `voice_nag` rather than `fullscreen_lock`, and `StoredAlarm` never escalated `VOICE_NAG` to `FULLSCREEN_LOCK`; (3) Live Voice tool turns did not write `voice_command` entries to `episodic_logs`, hiding the original utterance.
+- **Decisions:**
+  - **Enforce `fullscreen_lock` on critical one-off exam tasks (`scheduler.py`, `tools.py`, `prompts.py`, `schemas/tools.py`):** `is_critical_exam_task` flags non-recurring (`recurrence_rule is None`, `kind == "task"`) `study_exam` tasks and non-delegatable `study_routine` exam/midterm/final/test titles and upgrades `escalation_level` to `fullscreen_lock` before scheduling/persistence. Recurring weekly classes (`tue,thu`) remain `soft_push`, and prompt edits stay within `prompt_char_div_4 <= 1850` and `full_char_div_4 <= 5650`.
+  - **Reject morning-of exam prep when day-before slots exist (`scheduler.py`, `tools.py`):** When `category == "study_exam"`, `deadline_dt` is on a future calendar date (`now_local.date() < deadline_dt.date()`), `(deadline_dt - scheduled_dt) < 6h`, and earlier safe slots exist, `evaluate_schedule_plan` marks `deadline_risk = "exam_too_late"` and `_evaluate_task_slot` rejects with `exam_prep_too_close_to_exam` + prior-day `recommended_slots`.
+  - **Escalate `VOICE_NAG -> FULLSCREEN_LOCK` for exam/deadline reminders (`StoredAlarm.kt`):** When `timerSeconds == null`, `escalationLevel == VOICE_NAG`, and `(hasDeadline || category == "study_exam")`, `StoredAlarm.stages()` arms Stage 1 (`FULLSCREEN_LOCK` via `setAlarmClock` + lock-screen intent) after 10 minutes while keeping generic non-deadline `VOICE_NAG` alarms single-stage.
+  - **Persist Live Voice tool transcripts (`live.py`):** After sending tool responses, `LiveToolQueue` schedules a non-blocking background log via `append_episodic_log` (`voice_command` / `task_snoozed`, `raw_transcript`, `actions`, `source="live_voice"`, `task_id`) so every voice-created task has an auditable command trail.

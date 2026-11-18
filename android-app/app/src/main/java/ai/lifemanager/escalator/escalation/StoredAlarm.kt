@@ -23,9 +23,16 @@ data class StoredAlarm(
 
     fun stages(): List<Stage> = buildList {
         add(Stage(0, directive.triggerAtEpochMs, directive.escalationLevel))
-        if (directive.timerSeconds == null && directive.escalationLevel == EscalationLevel.SOFT_PUSH) {
-            // 10 minutes ignored -> escalate to Level 2, independently of any running process.
-            add(Stage(1, Math.addExact(directive.triggerAtEpochMs, AUTO_ESCALATION_MS), EscalationLevel.VOICE_NAG))
+        if (directive.timerSeconds == null) {
+            when {
+                directive.escalationLevel == EscalationLevel.SOFT_PUSH ->
+                    // 10 minutes ignored -> escalate to Level 2, independently of any running process.
+                    add(Stage(1, Math.addExact(directive.triggerAtEpochMs, AUTO_ESCALATION_MS), EscalationLevel.VOICE_NAG))
+                directive.escalationLevel == EscalationLevel.VOICE_NAG &&
+                    (directive.hasDeadline || directive.category.equals("study_exam", ignoreCase = true)) ->
+                    // Critical exam / deadline warning ignored 10 minutes -> escalate to FullScreenLock.
+                    add(Stage(1, Math.addExact(directive.triggerAtEpochMs, AUTO_ESCALATION_MS), EscalationLevel.FULLSCREEN_LOCK))
+            }
         }
     }
 

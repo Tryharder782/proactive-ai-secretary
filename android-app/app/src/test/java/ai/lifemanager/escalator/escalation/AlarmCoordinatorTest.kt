@@ -72,6 +72,19 @@ class AlarmCoordinatorTest {
     }
 
     @Test
+    fun voiceNagForStudyExamOrDeadlineEscalatesToFullscreenLock() = runBlocking {
+        for (directive in listOf(
+            AndroidAlarmDirective("exam-1", 1000L, EscalationLevel.VOICE_NAG, "Пора готовиться", category = "study_exam"),
+            AndroidAlarmDirective("dl-1", 1000L, EscalationLevel.VOICE_NAG, "Дедлайн", hasDeadline = true, category = "study_routine")
+        )) {
+            val platform = FakePlatform()
+            AlarmCoordinator(MemoryStore(), platform) { 0L }.schedule(StoredAlarm(directive, UUID.randomUUID().toString()))
+            assertEquals(listOf(1000L, 601000L), platform.armed.map { it.third })
+            assertEquals(listOf(EscalationLevel.VOICE_NAG, EscalationLevel.FULLSCREEN_LOCK), platform.armed.map { it.second.level })
+        }
+    }
+
+    @Test
     fun countdownHasOneRecoverableRingingStageAndNeverEscalatesToStudy() = runBlocking {
         val store = MemoryStore()
         val platform = FakePlatform()

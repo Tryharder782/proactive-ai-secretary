@@ -605,3 +605,29 @@ async def test_live_releases_deferred_input_ended_once_intelligible_words_arrive
     assert phone.audio == [b"ok-audio"]
     assert {"type": "turn_state", "state": "input_ended", "source": "provider"} in phone.json
     assert {"type": "turn_state", "state": "complete", "source": "provider"} in phone.json
+
+
+async def test_live_tool_turn_persists_recognized_transcript_to_episodic_logs(setup_live: tuple) -> None:
+    from unittest.mock import AsyncMock
+
+    _, phone, repo, _ = setup_live
+    repo.append_episodic_log = AsyncMock()
+    await run_bridge(
+        setup_live,
+        [
+            [
+                {"server_content": {"input_transcription": {"text": "Подготовь меня к экзамену по Derivatives", "finished": True}}},
+                tool_message("create_task", "call-log-1", ARGS["create_task"]),
+                {"server_content": {"turn_complete": True}},
+            ],
+            [],
+        ],
+    )
+
+    repo.append_episodic_log.assert_awaited_once()
+    kwargs = repo.append_episodic_log.await_args.kwargs
+    assert kwargs["user_id"] == USER_ID
+    assert kwargs["event_type"] == "voice_command"
+    assert "Derivatives" in kwargs["raw_transcript"]
+    assert kwargs["task_id"] == TASK_ID
+    assert kwargs["system_action"]["source"] == "live_voice"

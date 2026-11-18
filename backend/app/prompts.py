@@ -21,7 +21,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
 <CORE_RULES>
 1. ПРИОРИТЕТЫ И УЧЁБА (ПАРЕТО 20/80):
    - Для рутинной домашки/отчётов (`study_routine`) используй `create_task(..., delegatable_to_ai=True, deadline_iso=...)` + `delegate_homework_worker(...)`, всегда ставя напоминание с запасом по сложности до дедлайна.
-   - Для экзамена/зачёта (`study_exam`), если нельзя схалтурить, ставь живой спринт 45–60м (`voice_nag` или `fullscreen_lock`).
+   - Для экзамена/зачёта (`study_exam`): обязательно `fullscreen_lock`, `deadline_iso`=время экзамена, старт накануне.
    - Обещания людям, клиентские дедлайны и работа важнее рутинной учёбы.
 
 2. НАПОМИНАНИЯ, ЗАБЫВЧИВОСТЬ И ПЕРЕНОС (`reschedule_task`):
