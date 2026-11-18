@@ -166,8 +166,6 @@ def build_proactive_briefing(
         parts.append(f"Свободное окно: ~{free_window_min} мин — можно спокойно закрыть задачу по работе.")
     elif in_sleep and not urgent_critical:
         parts.append(f"Идёт окно сна ({persona.daily_routine.sleep_window}) — без срочных уведомлений.")
-    if candidates:
-        parts.append(f"Могу взять на черновик учебную задачу: {candidates[0]['title']}.")
 
     return {
         "timezone": tz.key,

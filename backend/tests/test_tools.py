@@ -124,7 +124,9 @@ async def test_question_timeout_is_not_a_database_error(ctx, monkeypatch):
 async def test_each_declared_tool_returns_result_and_side_effects(
     ctx: ToolContext, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert set(ARGS) == {tool["name"] for tool in ORCHESTRATOR_TOOL_DECLARATIONS}
+    declared_names = {tool["name"] for tool in ORCHESTRATOR_TOOL_DECLARATIONS}
+    assert declared_names < set(ARGS)
+    assert declared_names.isdisjoint({"delegate_homework_worker", "spawn_study_subagent"})
     tts = AsyncMock(return_value="base64-audio")
     embedding = AsyncMock(return_value=[0.1, 0.2])
     session = ActiveSubagentSession(
@@ -615,7 +617,7 @@ async def test_delegated_task_retains_alarm_directive_and_rejects_late_deadline_
     assert ok.payload["duration_min"] == 90
     assert ok.alarm_directive is not None
     assert ok.alarm_directive.task_id == "66666666-6666-6666-6666-666666666666"
-    assert ok.alarm_directive.tts_kick_script.startswith("Пора проверить черновик")
+    assert ok.alarm_directive.tts_kick_script == "Пора: Midterm: Anthropology of Japan"
 
 
 async def test_exam_prep_enforces_fullscreen_lock_and_rejects_same_morning_slot(ctx: ToolContext) -> None:

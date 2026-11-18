@@ -448,25 +448,6 @@ private fun TaskRowCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = AssistantPalette.TextMuted
                 )
-
-                if (task.homeworkReady) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = AssistantPalette.AccentIris.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, AssistantPalette.AccentIris.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = !busy, role = Role.Button, onClick = onOpenDraft)
-                    ) {
-                        Text(
-                            text = "Открыть черновик",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AssistantPalette.AccentIris,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
             }
 
             if (canMutate) {

@@ -116,7 +116,7 @@ class FullScreenLockActivity : ComponentActivity() {
                     releaseLockAndFinish(cancelActiveAlarm = false)
                     return
                 }
-                aiTranscriptState.value = "Смахнуть не выйдет. Либо запускаем спринт, либо объясняй голосом, почему сливаешься."
+                aiTranscriptState.value = "Смахнуть не выйдет. Нажмите «Начал», «Перенести на 15 минут» или объясните причину голосом."
                 if (::studyModel.isInitialized) studyModel.sprint.showError(
                     if (studyModel.sprint.state.value.session == null) aiTranscriptState.value
                     else "Сначала завершите спринт и получите подтверждённый отчёт."

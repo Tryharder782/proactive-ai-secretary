@@ -1527,7 +1527,16 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Persist Live Voice tool turns (`raw_transcript`, `actions`, `task_id`, `source="live_voice"`) into `episodic_logs` cleanly in `live.py`
 - **Verification (2026-11-18):** `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **449 passed, 143 skipped**; Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`).
 
+### P-41 — Beta focus cleanup & heads-up `soft_push` nudge banner · done
+- **Depends on:** P-40
+- [x] Upgrade `SOFT_CHANNEL` in `EscalationNotifications.kt` to `"task_reminders_v3"` (`IMPORTANCE_HIGH`) so `soft_push` shows a floating heads-up banner without launching full-screen; isolate quiet briefings onto `"task_briefing_v1"`
+- [x] Remove `"Начать полный спринт"` / `"Fallback-блиц"` from `FullScreenEscalationLockScreen.kt`, hide `"Конспекты"` nav icons (`AssistantHomeScreen.kt`, `MainActivity.kt`), and remove draft chips/notifications (`TodayTasksScreen.kt`, `TodayTaskAlarmSync.kt`, `briefing.py`, `tools.py`)
+- [x] Remove `spawn_study_subagent` & `delegate_homework_worker` from `ORCHESTRATOR_TOOL_DECLARATIONS` (`schemas/tools.py`) and focus `prompts.py` on planning, duration estimation, urgency tiers, and `answer_question`/weather (`tool_characters` down to `13087`, `full_char_div_4 = 5080`)
+- **Verification (2026-11-18):** `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **449 passed, 143 skipped**; Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`).
+
 ## Session log
+
+| 2026-11-18 | Antigravity | P-41 Beta focus cleanup & heads-up `soft_push` nudge banner | Focused the beta around core scheduling, AI duration estimation, urgency escalation, and general Q&A/weather (`ADR-069`): upgraded `SOFT_CHANNEL` (`task_reminders_v3`) to `IMPORTANCE_HIGH` for real heads-up nudge banners, removed sprint/blitz tutor buttons from `FullScreenEscalationLockScreen`, hid `"Конспекты"` and homework draft UI/notifications, dropped `spawn_study_subagent` & `delegate_homework_worker` from `ORCHESTRATOR_TOOL_DECLARATIONS` (`tool_characters: 14957 -> 13087`, `full_char_div_4: 5080`), and streamlined `prompts.py`/`briefing.py`. Verified Ruff clean, 449 non-DB backend tests, and Android debug/unit/androidTest builds (`BUILD SUCCESSFUL`). |
 
 | 2026-11-18 | Antigravity | P-40 Mandatory exam `fullscreen_lock`, advance prep cutoff & Live logging | Fixed all root causes exposed by `Podготовка к экзамену: Derivatives` forensics (`ADR-068`): added `is_critical_exam_task` auto-upgrade to `fullscreen_lock` for one-off exams (`tools.py`, `scheduler.py`, preserving recurring weekly `soft_push` classes), `exam_prep_too_close_to_exam` rejection with earlier evening slots, `VOICE_NAG -> FULLSCREEN_LOCK` 10-min escalation for `study_exam`/deadline alarms in `StoredAlarm.kt`, and non-blocking `append_episodic_log` persistence for Live Voice tool turns in `live.py`. Verified Ruff clean (`All checks passed!`), 449 non-DB backend tests, and Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (`BUILD SUCCESSFUL`). |
 

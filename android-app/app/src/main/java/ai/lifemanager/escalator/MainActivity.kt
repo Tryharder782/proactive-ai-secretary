@@ -201,12 +201,6 @@ class MainActivity : ComponentActivity() {
                         capability?.let { settings.runtimePermission(it)?.let(::requestPermission) }
                     },
                     onDismissRationale = { rationale.value = null },
-                    onOpenMaterials = {
-                        message.value = null
-                        showTodayTasks.value = false
-                        showMaterials.value = true
-                        refreshMaterials()
-                    },
                     onOpenTodayTasks = {
                         message.value = null
                         showMaterials.value = false

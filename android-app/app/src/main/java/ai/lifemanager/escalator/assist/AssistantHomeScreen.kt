@@ -168,11 +168,6 @@ fun AssistantHomeScreen(
                                 onClick = onOpenTodayTasks
                             )
                             NavCircleIcon(
-                                icon = AppIcons.Notes,
-                                label = "Конспекты",
-                                onClick = onOpenMaterials
-                            )
-                            NavCircleIcon(
                                 icon = AppIcons.Settings,
                                 label = "Настройки",
                                 showAttentionDot = !coreSetupComplete,

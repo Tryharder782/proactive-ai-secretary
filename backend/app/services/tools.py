@@ -563,11 +563,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         }
         if plan is not None:
             _attach_plan_advisories(outcome.payload, plan)
-        kick_prefix = (
-            "Таймер завершён: "
-            if parsed.kind == "timer"
-            else ("Пора проверить черновик и доделать: " if parsed.delegatable_to_ai else "Пора: ")
-        )
+        kick_prefix = "Таймер завершён: " if parsed.kind == "timer" else "Пора: "
         outcome.alarm_directive = AndroidAlarmDirective(
             task_id=task_id,
             trigger_at_epoch_ms=int(scheduled_dt.timestamp() * 1000),
@@ -715,12 +711,11 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             _attach_plan_advisories(outcome.payload, plan)
         if result.get("schedule_changed"):
             scheduled_dt = datetime.fromisoformat(result["scheduled_at_iso"])
-            kick_prefix = "Пора проверить черновик и доделать: " if result.get("delegatable_to_ai") else "Пора: "
             outcome.alarm_directive = AndroidAlarmDirective(
                 task_id=result["task_id"],
                 trigger_at_epoch_ms=int(scheduled_dt.timestamp() * 1000),
                 escalation_level=EscalationLevelEnum(result["escalation_level"]),
-                tts_kick_script=kick_prefix + result["title"],
+                tts_kick_script="Пора: " + result["title"],
                 auto_open_live_mic=True,
                 timer_seconds=None,
                 category=result.get("category"),

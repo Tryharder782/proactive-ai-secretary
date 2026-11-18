@@ -14,7 +14,8 @@ import android.os.Build
 import android.util.Log
 
 internal object EscalationNotifications {
-    private const val SOFT_CHANNEL = "task_reminders_v2"
+    private const val SOFT_CHANNEL = "task_reminders_v3"
+    private const val BRIEFING_CHANNEL = "task_briefing_v1"
     private const val URGENT_CHANNEL = "task_intervention_v2"
     private const val PLAYBACK_CHANNEL = "alarm_playback_v2"
     private const val ALERT_ID = 1
@@ -114,7 +115,7 @@ internal object EscalationNotifications {
             return
         }
         channels(notifications)
-        val notification = Notification.Builder(context, SOFT_CHANNEL)
+        val notification = Notification.Builder(context, BRIEFING_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Сводка секретаря")
             .setContentText(spokenBriefing)
@@ -132,7 +133,8 @@ internal object EscalationNotifications {
     }
 
     private fun channels(manager: NotificationManager) {
-        manager.createNotificationChannel(NotificationChannel(SOFT_CHANNEL, "Напоминания о задачах", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(NotificationChannel(SOFT_CHANNEL, "Напоминания о задачах", NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(BRIEFING_CHANNEL, "Сводки расписания", NotificationManager.IMPORTANCE_DEFAULT))
         manager.createNotificationChannel(NotificationChannel(URGENT_CHANNEL, "Важные напоминания", NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel(PLAYBACK_CHANNEL, "Озвучивание напоминаний", NotificationManager.IMPORTANCE_LOW).apply { setSound(null, null) })
     }

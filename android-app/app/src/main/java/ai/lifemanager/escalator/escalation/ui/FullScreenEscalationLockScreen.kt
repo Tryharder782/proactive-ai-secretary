@@ -37,9 +37,9 @@ fun FullScreenEscalationLockScreen(
     escalationLevel: String,
     aiMessage: String,
     isLiveMicOpen: Boolean,
-    subagentQuestion: String?,
-    onStartFullSprint: () -> Unit,
-    onStartFallbackBlitz: () -> Unit,
+    subagentQuestion: String? = null,
+    onStartFullSprint: () -> Unit = {},
+    onStartFallbackBlitz: () -> Unit = {},
     onToggleLiveVoiceBargain: () -> Unit,
     connectionMessage: String = "",
     isVoiceRequested: Boolean = isLiveMicOpen,
@@ -192,38 +192,7 @@ fun FullScreenEscalationLockScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (isStudyExam && isHardLock) {
-                            Button(
-                                onClick = onStartFullSprint,
-                                enabled = actionsEnabled && !actionBusy,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = AssistantPalette.AccentBlue,
-                                    contentColor = AssistantPalette.Canvas
-                                ),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
-                            ) {
-                                Text(
-                                    text = "Начать полный спринт (45 мин • Парето 20/80)",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = onStartFallbackBlitz,
-                                enabled = actionsEnabled && !actionBusy,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) {
-                                Text(
-                                    text = "Fallback-блиц (15 мин микро-спринт)",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        } else if (isCheckIn) {
+                        if (isCheckIn) {
                             if (awaitingDeadlineVerify) {
                                 ObsidianCard(borderColor = AssistantPalette.Success.copy(alpha = 0.55f)) {
                                     Column(
@@ -381,7 +350,6 @@ fun FullScreenEscalationLockScreen(
                                     isVoiceRequested && isMicEnabled -> "Выключить микрофон"
                                     isVoiceRequested -> "Включить микрофон"
                                     isCheckIn -> "Ещё даже не начал — перенести голосом"
-                                    isStudyExam && isHardLock -> "Договориться о переносе (Голос)"
                                     else -> "Перенести голосом"
                                 },
                                 maxLines = 1,

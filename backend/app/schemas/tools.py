@@ -366,7 +366,7 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "description": (
             "Creates tasks or countdowns. Ordinary timer: kind=timer, timer_seconds, category=life. "
             "Hard deadline or lock reminder (even <1m): kind=task, scheduled_at_iso, fullscreen_lock (never timer). "
-            "Routine HW: study_routine, delegatable_to_ai=True. Exam: study_exam, 45-60m sprint."
+            "Exam/test: study_exam, fullscreen_lock, deadline_iso=exam time, start eve before."
         ),
         "parameters": to_function_parameters(CreateTaskArgs)
     },
@@ -401,24 +401,8 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "name": "plan_schedule",
-        "description": "Checks schedule conflicts, protects sleep_window, estimates duration from history, recommends free slots, and flags delegatable university deadlines.",
+        "description": "Checks schedule conflicts, protects sleep_window, estimates duration from history and complexity, recommends free slots, and checks deadlines.",
         "parameters": to_function_parameters(PlanScheduleArgs),
-    },
-    {
-        "type": "function",
-        "name": "delegate_homework_worker",
-        "description": (
-            "Queues async background worker to draft routine homework while retaining the user's own review reminder."
-        ),
-        "parameters": to_function_parameters(DelegateHomeworkWorkerArgs)
-    },
-    {
-        "type": "function",
-        "name": "spawn_study_subagent",
-        "description": (
-            "Starts an isolated 'gemini-4-argon' study sprint session with compact profile and cached study materials."
-        ),
-        "parameters": to_function_parameters(SpawnStudySubagentArgs)
     },
     {
         "type": "function",
