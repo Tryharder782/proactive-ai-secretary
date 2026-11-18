@@ -7,9 +7,12 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Deployed GCP API `996e77384e6193532ac825227e6cdeb77abe27b4` (`rollback-P43-996e773`) + installed signed debug APK `996e77384e6193532ac825227e6cdeb77abe27b4` (`P-42` unified Start -> Check-in -> Done lifecycle for all tasks & ringing timers/alarms) on `device-serial`, awaiting owner verification.**
+**Deployed GCP API `996e77384e6193532ac825227e6cdeb77abe27b4` (`rollback-P43-996e773`, backend unchanged); built & verified clean Android debug APK `d08a13076896517cbe60b75ae04af17045428947` (`P-43` `reschedule_task` `mode="shift"` fix, awaiting USB phone attach for `adb install -r` onto `device-serial`, which currently runs `996e773`).**
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
+
+- Diagnosed & fixed in `d08a130` (Android-only fix, backend unchanged):
+  - `19:56–19:57` JST `power_button_live` failure on `Забрать вещи со стирки`: server `reschedule_task(mode="shift")` succeeded (`119ms`, task shifted to `20:04` JST, `status="shifted"`, `snooze_count=0`, `fallback_action=null`), while Android `LiveToolAction.parse`/`RescheduleConfirmation` rejected `null` `fallback_action` (`code="tool_rejected"`). Added `LiveToolAction.TaskShifted` (`lockedTaskId == null` only, keeping `FullScreenLockActivity` bargain/fallback enforcement intact, `ADR-071`) + shared `LiveToolHandler.applyRescheduledAlarm`.
 
 - Verified in `996e773` live GCP rollout (2026-11-18, no model generation):
   - **External API**: `/healthz` 200, `/api/v1/system/status` = `996e77384e6193532ac825227e6cdeb77abe27b4` (`google_genai_version=2.34.0`), `/internal/diagnostics/recent` 401 unauth / 401 device token / 200 internal token, `/api/v1/persona` = `Алекс`, `/api/v1/schedule/anchors` = `9` anchors, `/api/v1/schedule/plan` & `/briefing` 200 OK; rollback preserved at `rollback-P43-996e773` (prior `rollback-P42-47f6ee6` retained).
@@ -41,20 +44,21 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
 
 | Item | Current verified value |
 |---|---|
-| Application-code commit / deployed API | `996e77384e6193532ac825227e6cdeb77abe27b4` |
-| Latest docs/checkpoint update | right after `P-42` (`996e773`) GCP rollout + USB `adb install -r` onto `device-serial` |
-| Installed APK source revision | `996e77384e6193532ac825227e6cdeb77abe27b4` (`SOURCE_DIRTY=false`) |
-| APK SHA-256 | `AC2F32FE33A5CA0EC30CF2A7B31E552657AEA060028F54786C05420583B85D48` |
+| Deployed GCP API revision | `996e77384e6193532ac825227e6cdeb77abe27b4` |
+| Built Android APK revision (ready to install) | `d08a13076896517cbe60b75ae04af17045428947` (`SOURCE_DIRTY=false`) |
+| Latest docs/checkpoint update | after `P-43` (`d08a130`) clean Android build/verification (phone not connected over USB) |
+| Installed APK source revision on `device-serial` | `996e77384e6193532ac825227e6cdeb77abe27b4` (awaiting `adb install -r` of `d08a130`) |
+| Built APK SHA-256 (`d08a130`) | `29D635D3E5CFD669D47E1F8E854BEAA4FDA162585D9EB3C79962925ECE9DE3DC` |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
 | Phone | Android 16 test device (`device-serial`), Android 16 / API 36 |
 | SDK | `google-genai==2.34.0` |
 | Public API | `https://api.example.com` |
 | Branch/workspace | `main`, `E:\Projects for myself\assistant secretary` |
 
-Phone data (`firstInstallTime=2026-11-08 01:29:39`, `lastUpdateTime=2026-11-18 19:21:35`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r`. No background job or partially executed command is being handed off.
+Last phone install (`996e773`) preserved phone data (`firstInstallTime=2026-11-08 01:29:39`, `lastUpdateTime=2026-11-18 19:21:35`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS`. No background job or partially executed command is being handed off.
 
-Last local application checks (`P-42`): Ruff clean (`All checks passed!`), non-DB backend `pytest -q` **449 passed, 143 skipped** (local Docker Postgres stopped).
-Latest Android verification (`P-42`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`), and cleanly stamped `996e773` debug APK (`app-debug.apk`, SHA-256 `AC2F32FE...`) verified with `apksigner` (`75c1ed91...`) and installed on `device-serial` (`adb install -r`). Live owner verification pending.
+Last local backend checks (`996e773`, unchanged): Ruff clean (`All checks passed!`), non-DB backend `pytest -q` **449 passed, 143 skipped** (local Docker Postgres stopped).
+Latest Android verification (`P-43`, `d08a130`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **161 passed, 0 failed, 0 skipped** across 15 JUnit files), and cleanly stamped `d08a130` debug APK (`app-debug.apk`, SHA-256 `29D635D3...`) verified with `apksigner` (`75c1ed91...`). USB phone install pending connection.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.
