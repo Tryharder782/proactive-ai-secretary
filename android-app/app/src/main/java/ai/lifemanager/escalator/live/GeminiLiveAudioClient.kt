@@ -2,6 +2,7 @@
 
 package ai.lifemanager.escalator.live
 
+import ai.lifemanager.escalator.assist.AttachedImagePayload
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +36,8 @@ class GeminiLiveAudioClient(
     private val readyTimeoutMs: Long = 15000,
     private val nanoTime: () -> Long = System::nanoTime,
     private val lockedTaskId: String? = null,
-    private val speechGate: SpeechStreamGate? = null
+    private val speechGate: SpeechStreamGate? = null,
+    private val syncAttachedImage: (suspend (sessionId: String, image: AttachedImagePayload?) -> Boolean)? = null
 ) : LiveConnection {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -53,6 +55,7 @@ class GeminiLiveAudioClient(
     private var processor: Job? = null
     private var retryJob: Job? = null
     private var retries = 0
+    private var pendingAttachedImage: AttachedImagePayload? = null
 
     override fun start() {
         val job = synchronized(lock) {
@@ -99,9 +102,17 @@ class GeminiLiveAudioClient(
                         if (event is LiveEvent.Ready) {
                             if (signal.attempt.ready.compareAndSet(false, true)) {
                                 signal.attempt.readyJob?.cancel()
-                                synchronized(lock) { signal.attempt.input.markReady() }
+                                val initialImage = synchronized(lock) {
+                                    signal.attempt.liveSessionId = event.liveSessionId
+                                    signal.attempt.input.markReady()
+                                    pendingAttachedImage
+                                }
                                 milestone(signal.attempt, "provider_ready", "client", signal.createdNs)
                                 publishCaptureState(signal.attempt)
+                                val sessionId = event.liveSessionId
+                                if (sessionId != null && initialImage != null) {
+                                    scheduleImageSync(signal.attempt, sessionId, initialImage)
+                                }
                             }
                             continue
                         }
@@ -511,6 +522,40 @@ class GeminiLiveAudioClient(
         }
     }
 
+    override fun setAttachedImage(image: AttachedImagePayload?) {
+        val target = synchronized(lock) {
+            pendingAttachedImage = image
+            val owner = attempt ?: return@synchronized null
+            val sessionId = owner.liveSessionId
+            if (isCurrent(owner) && owner.ready.get() && sessionId != null) owner to sessionId else null
+        } ?: return
+        scheduleImageSync(target.first, target.second, image)
+    }
+
+    private fun scheduleImageSync(owner: Attempt, sessionId: String, image: AttachedImagePayload?) {
+        val sync = syncAttachedImage ?: return
+        var previous: Job? = null
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            previous?.cancelAndJoin()
+            try {
+                sync(sessionId, image)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Keep real-time voice streaming resilient if attachment upload fails.
+            }
+        }
+        val accepted = synchronized(lock) {
+            if (!isCurrent(owner)) false
+            else {
+                val (ok, prev) = owner.swapImageSyncJob(job)
+                previous = prev
+                ok
+            }
+        }
+        if (!accepted) job.cancel() else job.start()
+    }
+
     override fun close() {
         val owner: Attempt?
         val job: Job?
@@ -568,6 +613,8 @@ class GeminiLiveAudioClient(
         }
         fun releaseIncoming(size: Int) = synchronized(guard) { incomingBytes = (incomingBytes - size).coerceAtLeast(0) }
         var readyJob: Job? = null
+        var liveSessionId: String? = null
+        private var imageSyncJob: Job? = null
         private val guard = Any()
         private var ended = false
         private var socket: WebSocket? = null
@@ -578,6 +625,9 @@ class GeminiLiveAudioClient(
         val opened = AtomicBoolean()
         val peerClosed = CompletableDeferred<Unit>()
         fun isClosed() = synchronized(guard) { ended }
+        fun swapImageSyncJob(next: Job): Pair<Boolean, Job?> = synchronized(guard) {
+            if (ended) false to null else true to imageSyncJob.also { imageSyncJob = next }
+        }
         fun audio() = synchronized(guard) { if (ended) null else audio }
         fun install(device: OwnedAudio): Boolean = synchronized(guard) { audio = device; !ended }
         fun install(value: WebSocket) {
@@ -596,13 +646,14 @@ class GeminiLiveAudioClient(
             val resources = synchronized(guard) {
                 if (ended) return
                 ended = true
-                audio to socket
+                Triple(audio, socket, imageSyncJob)
             }
             try {
                 captureJob?.cancel()
                 inputJob?.cancel()
                 synchronized(lock) { input.clear() }
                 readyJob?.cancel()
+                resources.third?.cancel()
                 resources.first?.close()
                 val value = resources.second ?: return
                 if (graceful && opened.get()) {
@@ -621,9 +672,10 @@ class GeminiLiveAudioClient(
             disposed.await()
             captureJob?.join()
             inputJob?.join()
-            val resources = synchronized(guard) { audio to closeJob }
+            val resources = synchronized(guard) { Triple(audio, closeJob, imageSyncJob) }
             resources.first?.device?.awaitClosed()
             resources.second?.join()
+            resources.third?.join()
         }
     }
 

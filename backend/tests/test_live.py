@@ -631,3 +631,212 @@ async def test_live_tool_turn_persists_recognized_transcript_to_episodic_logs(se
     assert "Derivatives" in kwargs["raw_transcript"]
     assert kwargs["task_id"] == TASK_ID
     assert kwargs["system_action"]["source"] == "live_voice"
+
+
+async def test_live_session_image_routes_attach_forward_to_answer_question_and_clean_up(
+    setup_live: tuple, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    from uuid import UUID
+    import httpx
+    from pydantic import SecretStr
+    from app.main import create_app
+
+    state, phone, _, events = setup_live
+    other_user = UUID("00000000-0000-0000-0000-000000000099")
+    state.settings.device_tokens = {
+        USER_ID: [SecretStr("test-device-token")],
+        other_user: [SecretStr("other-device-token")],
+    }
+    app = create_app()
+    app.state.runtime = state
+
+    png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfake-png").decode("ascii")
+    answer_calls: list[dict[str, Any]] = []
+
+    async def fake_answer(question: str, _state: Any, _tz: Any, *, image=None, parent_meter=None):
+        answer_calls.append({"question": question, "image": image})
+        return {"route": "answer", "answer": "На экране YouTube."}
+
+    monkeypatch.setattr(tools, "answer_question", fake_answer)
+    caplog.set_level("INFO", logger="proactive_ai_backend")
+
+    class ScriptedSession(FakeLiveSession):
+        async def receive(self):
+            self.receive_calls += 1
+            if self.receive_calls == 1:
+                yield types.LiveServerMessage.model_validate(
+                    {"server_content": {"input_transcription": {"text": "Что на экране?", "finished": True}}}
+                )
+            else:
+                await asyncio.Event().wait()
+
+        async def send_tool_response(self, *, function_responses: list[types.FunctionResponse]) -> None:
+            await super().send_tool_response(function_responses=function_responses)
+            phone.incoming.put_nowait({"type": "websocket.receive", "text": '{"type":"session_end"}'})
+
+    session = ScriptedSession(batches=[], events=events)
+    # Wait to emit tool_call after POST attaches image
+    state.genai_client = FakeLiveClient(session)
+
+    async def drive() -> None:
+        ws_task = asyncio.create_task(live.live_voice_negotiation_ws(phone, USER_ID, state))
+        try:
+            while not any(m.get("type") == "session_ready" for m in phone.json):
+                await asyncio.sleep(0.01)
+            ready = next(m for m in phone.json if m.get("type") == "session_ready")
+            session_id = ready["live_session_id"]
+            assert session_id in state.live_sessions
+
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                # Auth & validation guards
+                assert (
+                    await client.post(
+                        f"/api/v1/live-voice/{session_id}/image",
+                        json={"image_base64": png_b64, "image_mime_type": "image/png"},
+                    )
+                ).status_code == 401
+                assert (
+                    await client.post(
+                        f"/api/v1/live-voice/{session_id}/image",
+                        headers={"Authorization": "Bearer other-device-token"},
+                        json={"image_base64": png_b64, "image_mime_type": "image/png"},
+                    )
+                ).status_code == 404
+                assert (
+                    await client.post(
+                        "/api/v1/live-voice/missing-session/image",
+                        headers={"Authorization": "Bearer test-device-token"},
+                        json={"image_base64": png_b64, "image_mime_type": "image/png"},
+                    )
+                ).status_code == 404
+                assert (
+                    await client.post(
+                        f"/api/v1/live-voice/{session_id}/image",
+                        headers={"Authorization": "Bearer test-device-token"},
+                        json={"image_base64": png_b64, "image_mime_type": "image/gif"},
+                    )
+                ).status_code == 422
+
+                # Attach valid screenshot to live session
+                attached = await client.post(
+                    f"/api/v1/live-voice/{session_id}/image",
+                    headers={"Authorization": "Bearer test-device-token"},
+                    json={"image_base64": png_b64, "image_mime_type": "image/png"},
+                )
+                assert attached.status_code == 200
+                assert attached.json()["has_image"] is True
+                _, active_ctx = state.live_sessions[session_id]
+                assert active_ctx.attached_image == (png_b64, "image/png")
+
+                # Invoke answer_question on the active session context while screenshot is attached
+                first_res = await tools.dispatch("answer_question", {"question": "Что на экране?"}, active_ctx)
+                assert first_res.payload["has_image"] is True
+
+                # Clear image via DELETE and confirm subsequent question has no image
+                cleared = await client.delete(
+                    f"/api/v1/live-voice/{session_id}/image",
+                    headers={"Authorization": "Bearer test-device-token"},
+                )
+                assert cleared.status_code == 200
+                assert cleared.json() == {"status": "cleared", "has_image": False}
+                second_res = await tools.dispatch("answer_question", {"question": "А сейчас?"}, active_ctx)
+                assert second_res.payload["has_image"] is False
+
+                # Re-attach before simulated Live tool_call fires
+                assert (
+                    await client.post(
+                        f"/api/v1/live-voice/{session_id}/image",
+                        headers={"Authorization": "Bearer test-device-token"},
+                        json={"image_base64": png_b64, "image_mime_type": "image/png"},
+                    )
+                ).status_code == 200
+
+            # Now simulate the Live tool call executing cleanly via LiveToolQueue
+            res = await live.dispatch(
+                "answer_question",
+                {"question": "Опиши экран"},
+                state.live_sessions[session_id][1],
+            )
+            assert res.payload["has_image"] is True
+            phone.incoming.put_nowait({"type": "websocket.receive", "text": '{"type":"session_end"}'})
+        finally:
+            await asyncio.wait_for(ws_task, timeout=2)
+
+    await drive()
+    assert state.live_sessions == {}
+    assert [c["image"] for c in answer_calls] == [
+        (png_b64, "image/png"),
+        None,
+        (png_b64, "image/png"),
+    ]
+
+
+async def test_live_websocket_end_to_end_answer_question_uses_attached_image(
+    setup_live: tuple, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    import httpx
+    from pydantic import SecretStr
+    from app.main import create_app
+
+    state, phone, _, events = setup_live
+    state.settings.device_tokens = {USER_ID: [SecretStr("test-device-token")]}
+    app = create_app()
+    app.state.runtime = state
+    png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nws-png").decode("ascii")
+    seen_images: list = []
+
+    async def fake_answer(question: str, _state: Any, _tz: Any, *, image=None, parent_meter=None):
+        seen_images.append(image)
+        return {"route": "answer", "answer": "YouTube, AE86"}
+
+    monkeypatch.setattr(tools, "answer_question", fake_answer)
+    caplog.set_level("INFO", logger="proactive_ai_backend")
+
+    gate = asyncio.Event()
+
+    class PausedSession(FakeLiveSession):
+        async def receive(self):
+            self.receive_calls += 1
+            if self.receive_calls == 1:
+                await gate.wait()
+                yield types.LiveServerMessage.model_validate(
+                    {"server_content": {"input_transcription": {"text": "Что на экране?", "finished": True}}}
+                )
+                yield types.LiveServerMessage.model_validate(
+                    tool_message("answer_question", "aq-1", {"question": "Что на экране?"})
+                )
+                yield types.LiveServerMessage.model_validate({"server_content": {"turn_complete": True}})
+            else:
+                await asyncio.Event().wait()
+
+        async def send_tool_response(self, *, function_responses: list[types.FunctionResponse]) -> None:
+            await super().send_tool_response(function_responses=function_responses)
+            phone.incoming.put_nowait({"type": "websocket.receive", "text": '{"type":"session_end"}'})
+
+    state.genai_client = FakeLiveClient(PausedSession([], events))
+    ws_task = asyncio.create_task(live.live_voice_negotiation_ws(phone, USER_ID, state))
+    try:
+        while not any(m.get("type") == "session_ready" for m in phone.json):
+            await asyncio.sleep(0.01)
+        session_id = next(m["live_session_id"] for m in phone.json if m.get("type") == "session_ready")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                f"/api/v1/live-voice/{session_id}/image",
+                headers={"Authorization": "Bearer test-device-token"},
+                json={"image_base64": png_b64, "image_mime_type": "image/png"},
+            )
+            assert resp.status_code == 200
+        gate.set()
+        await asyncio.wait_for(ws_task, timeout=2)
+    except Exception:
+        ws_task.cancel()
+        raise
+
+    assert seen_images == [(png_b64, "image/png")]
+    tool_res = next(m for m in phone.json if m.get("type") == "tool_result")
+    assert tool_res["name"] == "answer_question"
+    assert tool_res["result"]["has_image"] is True
+    assert "has_image=True" in caplog.text
+    assert state.live_sessions == {}

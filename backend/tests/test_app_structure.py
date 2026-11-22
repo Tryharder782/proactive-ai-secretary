@@ -39,6 +39,12 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert question_schema["additionalProperties"] is False
     assert question_schema["properties"]["question"]["maxLength"] == 2000
     assert {"image_base64", "image_mime_type"} <= set(question_schema["properties"])
+    live_image_path = actual["paths"].pop("/api/v1/live-voice/{session_id}/image")
+    assert live_image_path["post"]["security"] == [{"HTTPBearer": []}]
+    assert live_image_path["delete"]["security"] == [{"HTTPBearer": []}]
+    live_image_schema = actual["components"]["schemas"].pop("LiveSessionImageRequest")
+    assert live_image_schema["additionalProperties"] is False
+    assert set(live_image_schema["required"]) == {"image_base64", "image_mime_type"}
     voice_req = actual["components"]["schemas"]["VoiceTurnRequest"]
     for field in ("image_base64", "image_mime_type", "synthesize_reply_audio"):
         assert field in voice_req["properties"]

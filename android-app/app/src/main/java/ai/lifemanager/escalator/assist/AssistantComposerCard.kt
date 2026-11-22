@@ -98,8 +98,8 @@ fun AssistantComposerCard(
                                 tint = AssistantPalette.AccentBlue,
                                 modifier = Modifier.padding(top = 2.dp).size(16.dp)
                             )
-                            Text(
-                                text = reply,
+                            MarkdownText(
+                                markdown = reply,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = AssistantPalette.TextPrimary,
                                 modifier = Modifier.weight(1f)

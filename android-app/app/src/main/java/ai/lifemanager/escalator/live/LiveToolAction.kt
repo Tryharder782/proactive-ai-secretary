@@ -9,6 +9,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.OffsetDateTime
@@ -35,6 +36,7 @@ sealed interface LiveToolAction {
     data class AlarmSynced(val directive: AndroidAlarmDirective, val generation: String? = null) : LiveToolAction
     data class TimerCancelled(val cancellation: TimerCancellation) : LiveToolAction
     data class StudyStarted(val session: ActiveSubagentSession) : LiveToolAction
+    data class QuestionAnswered(val answer: String, val hasImage: Boolean = false) : LiveToolAction
     data object ReadOnlyCancelled : LiveToolAction
     data class Other(val name: String) : LiveToolAction
     data class Rejected(val message: String) : LiveToolAction
@@ -160,6 +162,15 @@ sealed interface LiveToolAction {
                         require(event.result["subagent_interaction_id"]?.jsonPrimitive?.content == session.subagentInteractionId)
                         require(event.result["opening_question"]?.jsonPrimitive?.content == session.openingQuestion)
                         StudyStarted(session)
+                    }
+                    "answer_question" -> {
+                        val answer = (event.result["answer"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+                        if (!answer.isNullOrEmpty()) {
+                            val hasImage = (event.result["has_image"] as? JsonPrimitive)?.booleanOrNull == true
+                            QuestionAnswered(answer, hasImage = hasImage)
+                        } else {
+                            Other(event.name)
+                        }
                     }
                     else -> Other(event.name)
                 }

@@ -346,7 +346,7 @@ class PlanScheduleArgs(BaseModel):
 
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {"type": "function", "name": "answer_question",
-     "description": "Answer any ordinary factual/general question through Flash, including fresh weather. No actions, exams or homework; preserve explicit location.",
+     "description": "Answer factual/general questions, fresh weather, or questions about an attached screen screenshot/image through Flash (Flash receives the attached image automatically). No actions, exams or homework; preserve explicit location.",
      "parameters": to_function_parameters(AnswerQuestionArgs)},
     {
         "type": "function",

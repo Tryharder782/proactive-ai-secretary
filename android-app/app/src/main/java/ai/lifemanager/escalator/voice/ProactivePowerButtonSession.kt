@@ -310,7 +310,8 @@ class ProactivePowerButtonSession(
         val preview = availableScreenshotPreviewState.value ?: return
         attachedScreenshotState.value = payload
         attachedScreenshotPreviewState.value = preview.copy(Bitmap.Config.ARGB_8888, false)
-        screenshotStatusMessageState.value = null
+        screenshotStatusMessageState.value = if (liveConnection != null) "Скриншот прикреплён (голос и текст)" else null
+        liveConnection?.setAttachedImage(payload)
         ClientDiagnosticsReporter.report(
             source = "power_button_assist",
             code = "assist_screenshot_attached",
@@ -330,6 +331,8 @@ class ProactivePowerButtonSession(
         }
         attachedScreenshotPreviewState.value = null
         attachedScreenshotState.value = null
+        screenshotStatusMessageState.value = null
+        liveConnection?.setAttachedImage(null)
     }
 
     private fun clearAvailableScreenshot() {
@@ -445,6 +448,9 @@ class ProactivePowerButtonSession(
                 if (action is LiveToolAction.StudyStarted) {
                     activeStudyTaskIdState.value = action.session.taskId
                 }
+                if (action is LiveToolAction.QuestionAnswered) {
+                    textReplyState.value = action.answer
+                }
                 lastExecutedToolState.value = LiveActionFormatter.formatBadge(action)
             },
             createConnection = createConnection ?: { callbacks -> LiveClientProvider.create(context, callbacks, allowed) }
@@ -452,6 +458,7 @@ class ProactivePowerButtonSession(
         liveConnection = connection
         try {
             connection.start()
+            attachedScreenshotState.value?.let(connection::setAttachedImage)
         } catch (error: Exception) {
             closeConnection()
             connectionState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, "Голосовая связь недоступна. Проверьте разрешение микрофона и подключитесь снова.")

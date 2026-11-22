@@ -205,4 +205,33 @@ class LiveProtocolTest {
         ) as LiveToolAction.TaskUpdated
         assertEquals("Растяжка 2", updated.title)
     }
+
+    @Test
+    fun sessionReadyLiveIdAndAnswerQuestionDecodeCleanly() {
+        val withId = LiveProtocol.decode("""{"type":"session_ready","protocol":1,"setup_ms":42,"live_session_id":"live-123"}""") as LiveEvent.Ready
+        assertEquals("live-123", withId.liveSessionId)
+        val withoutId = LiveProtocol.decode("""{"type":"session_ready","protocol":1,"setup_ms":42}""") as LiveEvent.Ready
+        assertNull(withoutId.liveSessionId)
+
+        val answeredImg = LiveToolAction.parse(
+            event("""{"route":"answer","answer":"На экране YouTube.","has_image":true}""", "answer_question"),
+            null
+        ) as LiveToolAction.QuestionAnswered
+        assertEquals("На экране YouTube.", answeredImg.answer)
+        assertTrue(answeredImg.hasImage)
+        assertEquals("Ответ по скриншоту", LiveActionFormatter.formatBadge(answeredImg))
+        assertEquals("not_requested", DeviceEffectReceipt.from("aq-1", answeredImg).reminderStatus)
+
+        val answeredText = LiveToolAction.parse(
+            event("""{"route":"answer","answer":"Сейчас 18:20.","has_image":false}""", "answer_question"),
+            null
+        ) as LiveToolAction.QuestionAnswered
+        assertFalse(answeredText.hasImage)
+        assertEquals("Ответ получен", LiveActionFormatter.formatBadge(answeredText))
+
+        assertTrue(
+            LiveToolAction.parse(event("""{"route":"answer","answer":"  "}""", "answer_question"), null)
+                is LiveToolAction.Other
+        )
+    }
 }

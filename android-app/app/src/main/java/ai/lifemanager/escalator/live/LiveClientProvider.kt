@@ -1,9 +1,13 @@
 package ai.lifemanager.escalator.live
 
+import ai.lifemanager.escalator.MainActivity
+import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.config.AppConfig
 import android.content.Context
-import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.net.BackendJson
+import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
+import ai.lifemanager.escalator.net.BackendResult
+import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import kotlinx.serialization.encodeToString
 
 /** Application dependency boundary, also allowing device tests to replace network/audio without intent overrides. */
@@ -15,13 +19,40 @@ object LiveClientProvider {
             ClientDiagnosticsReporter.report("live_voice", "voice_timing", event.event,
                 details = BackendJson.format.encodeToString(event), level = if (event.event in setOf("playback_error", "capture_error")) "error" else "info")
         })
+        val syncImage: suspend (String, AttachedImagePayload?) -> Boolean = { sessionId, image ->
+            val rest = MainActivity.restClientFactory?.invoke() ?: BackendOrchestratorRestClient(
+                AppConfig.backendBaseUrl,
+                AppConfig.deviceApiToken
+            )
+            when (rest.syncLiveSessionImage(sessionId, image)) {
+                is BackendResult.Success -> {
+                    ClientDiagnosticsReporter.report(
+                        source = "live_voice",
+                        code = "live_image_synced",
+                        message = if (image != null) "Synced screenshot to live session" else "Cleared screenshot from live session",
+                        level = "info"
+                    )
+                    true
+                }
+                is BackendResult.Failure -> {
+                    ClientDiagnosticsReporter.report(
+                        source = "live_voice",
+                        code = "live_image_sync_failed",
+                        message = if (image != null) "Failed syncing screenshot to live session" else "Failed clearing screenshot from live session",
+                        level = "warning"
+                    )
+                    false
+                }
+            }
+        }
         return GeminiLiveAudioClient(
             AppConfig.backendWsUrl,
             AppConfig.deviceApiToken,
             observed,
             { AndroidLiveAudio(allowed) },
             lockedTaskId = lockedTaskId,
-            speechGate = SpeechStreamGate()
+            speechGate = SpeechStreamGate(),
+            syncAttachedImage = syncImage
         )
     }
 

@@ -2,6 +2,7 @@
 
 package ai.lifemanager.escalator.net
 
+import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import ai.lifemanager.escalator.net.dto.TimerCancellation
 import ai.lifemanager.escalator.net.dto.HomeworkReviewResponse
@@ -24,6 +25,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import ai.lifemanager.escalator.net.dto.QuestionResponse
@@ -219,10 +221,28 @@ class BackendOrchestratorRestClient(
         return post("/api/v1/tasks/$trimmed/cancel", payload)
     }
 
+    suspend fun syncLiveSessionImage(
+        sessionId: String,
+        image: AttachedImagePayload?
+    ): BackendResult<JsonObject> {
+        val trimmed = sessionId.trim()
+        if (trimmed.isEmpty()) return invalidResponse()
+        val path = "/api/v1/live-voice/$trimmed/image"
+        return if (image != null) {
+            val payload = buildJsonObject {
+                put("image_base64", image.base64)
+                put("image_mime_type", image.mimeType)
+            }.toString()
+            post(path, payload)
+        } else {
+            executeRequest(path, null, method = "DELETE")
+        }
+    }
+
     private suspend inline fun <reified T> get(
         path: String,
         crossinline validate: (String) -> Unit = {}
-    ): BackendResult<T> = executeRequest(path, null, validate)
+    ): BackendResult<T> = executeRequest(path, null, method = "GET", validate = validate)
 
     private suspend inline fun <reified T> post(
         path: String,
@@ -231,19 +251,21 @@ class BackendOrchestratorRestClient(
     ): BackendResult<T> = executeRequest(
         path,
         MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())),
-        validate
+        method = "POST",
+        validate = validate
     )
 
     private suspend inline fun <reified T> executeRequest(
         path: String,
         body: RequestBody?,
+        method: String = if (body != null) "POST" else "GET",
         crossinline validate: (String) -> Unit = {}
     ): BackendResult<T> {
         val call = try {
             val builder = Request.Builder()
                 .url("${baseUrl.trimEnd('/')}$path")
                 .header("Authorization", "Bearer $deviceToken")
-            if (body != null) builder.post(body) else builder.get()
+            builder.method(method, body)
             callFactory.newCall(builder.build())
         } catch (error: IllegalArgumentException) {
             return BackendResult.Failure(BackendResult.Kind.CONFIGURATION, "Некорректный адрес сервера в настройках приложения.")

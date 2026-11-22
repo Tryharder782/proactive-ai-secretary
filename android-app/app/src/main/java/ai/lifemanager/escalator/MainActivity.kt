@@ -368,7 +368,8 @@ class MainActivity : ComponentActivity() {
                         clearAttachedImage()
                         attachedImage.value = encoded.payload
                         attachedPreview.value = encoded.preview
-                        attachmentStatus.value = null
+                        attachmentStatus.value = if (liveConnection != null) "Изображение прикреплено (голос и текст)" else null
+                        liveConnection?.setAttachedImage(encoded.payload)
                     }
                     is ImageAttachmentResult.Failed -> {
                         attachmentStatus.value = encoded.message
@@ -385,6 +386,7 @@ class MainActivity : ComponentActivity() {
         attachedPreview.value = null
         attachedImage.value = null
         attachmentStatus.value = null
+        liveConnection?.setAttachedImage(null)
     }
 
     private fun submitAssistantText() {
@@ -486,6 +488,7 @@ class MainActivity : ComponentActivity() {
             onAction = { action ->
                 voiceToolFailed.value = action is LiveToolAction.Rejected
                 if (action is LiveToolAction.StudyStarted) voiceStudyTaskId.value = action.session.taskId
+                if (action is LiveToolAction.QuestionAnswered) textReply.value = action.answer
                 voiceToolBadge.value = LiveActionFormatter.formatBadge(action)
             },
             createConnection = { callbacks -> LiveClientProvider.create(this, callbacks, allowed) }
@@ -494,6 +497,7 @@ class MainActivity : ComponentActivity() {
         ClientDiagnosticsReporter.report("main_home", "home_voice_started", "Started Live voice from assistant home", level = "info")
         try {
             connection.start()
+            attachedImage.value?.let(connection::setAttachedImage)
         } catch (_: Exception) {
             stopVoiceConversation()
             voiceState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, "Не удалось запустить голосовой режим.")

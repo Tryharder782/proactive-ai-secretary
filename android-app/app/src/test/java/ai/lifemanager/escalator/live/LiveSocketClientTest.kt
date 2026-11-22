@@ -1,5 +1,6 @@
 package ai.lifemanager.escalator.live
 
+import ai.lifemanager.escalator.assist.AttachedImagePayload
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -228,6 +229,57 @@ class LiveSocketClientTest {
         live.setMicrophoneEnabled(true)
         await { !live.state.value.inputPaused }
         assertEquals(VoiceTurnStage.LISTENING, live.state.value.stage)
+
+        live.close()
+        withTimeout(5000) { live.awaitClosed() }
+    }
+
+    @Test
+    fun attachedImageSyncsBeforeAndAfterReadyWithoutBlockingPcmStream() = runBlocking {
+        val synced = CopyOnWriteArrayList<Pair<String, AttachedImagePayload?>>()
+        val socket = arrayOfNulls<WebSocket>(1)
+        val audioCount = CopyOnWriteArrayList<Int>()
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { socket[0] = webSocket }
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) { audioCount.add(bytes.size) }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
+        }))
+        val img1 = AttachedImagePayload("b64-1", "image/jpeg", 720, 1600, 1024)
+        val img2 = AttachedImagePayload("b64-2", "image/png", 1080, 1920, 2048)
+
+        val live = GeminiLiveAudioClient(
+            server.url("/prefix/").toString(),
+            "test-token",
+            LiveCallbacks(onEvent = { received.add(it) }),
+            { FakeAudio().also(devices::add) },
+            WebSocket.Factory { request, listener -> http.newWebSocket(request, listener).also(sockets::add) },
+            listOf(20, 40),
+            syncAttachedImage = { sid, img ->
+                synced.add(sid to img)
+                true
+            }
+        ).also { client = it }
+
+        // Attach before start/Ready -> queued until session_ready carries live_session_id
+        live.setAttachedImage(img1)
+        live.start()
+        await { socket[0] != null }
+        assertEquals(0, synced.size)
+
+        socket[0]!!.send("""{"type":"session_ready","protocol":1,"setup_ms":10,"live_session_id":"sess-42"}""")
+        withTimeout(5000) { live.isConnected.first { it } }
+        await { synced.size == 1 }
+        assertEquals("sess-42" to img1, synced[0])
+
+        // Replace and clear while streaming PCM audio without overflow or blocking
+        devices.single().input!!.invoke(ByteArray(640) { 1 })
+        live.setAttachedImage(img2)
+        await { synced.size == 2 }
+        assertEquals("sess-42" to img2, synced[1])
+
+        live.setAttachedImage(null)
+        await { synced.size == 3 && audioCount.isNotEmpty() }
+        assertEquals("sess-42" to null, synced[2])
 
         live.close()
         withTimeout(5000) { live.awaitClosed() }

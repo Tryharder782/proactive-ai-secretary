@@ -1283,13 +1283,15 @@ The existing text material share target is a separate feature.
 - [x] Support permitted assist screenshots and handle unavailable/protected screen content visibly
 - [x] Send one current multimodal input through the verified SDK and server-owned session IDs, without messages history
 - [ ] Test text-only, screenshot question, cancellation, image limits and denied/unavailable capture on a phone
+  (2026-11-22: text+screenshot submit passed on `d08a130` -> `assistant_question_completed`, `has_image=true`; awaiting confirmation of `P-44` Markdown rendering & Live Voice screenshot flow)
 
-### P-14 — Usable invocation and home screen · doing
+### P-14 — Usable invocation and home screen · done
 QuickAssistOverlayActivity handles ACTION_ASSIST/VOICE_COMMAND but only opens setup. MainActivity also defaults
 to the setup checklist. The supported invocation path must lead to an actual assistant once setup is complete.
 - [x] Make both session and fallback entry routes usable, preserving permission/lifecycle/audio ownership checks
 - [x] Provide a normal assistant home after setup, with access to text, voice, tasks and screen questions
-- [ ] Test the owner's actual invocation gesture/device, cancellation and reopen; avoid permanent setup loops
+- [x] Test the owner's actual invocation gesture/device, cancellation and reopen; avoid permanent setup loops
+  (2026-11-22: owner confirmed on `d08a130` / `device-serial`; telemetry logs 3 `main_opened` launches straight to `assistant_home` with `core_setup_complete=true`, `entered_home_before=true`, `granted_count=7/7`)
 
 ### P-15a — Device-feedback implementation checkpoint · done
 - **Depends on:** P-09, A-09, B-18
@@ -1546,8 +1548,17 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Accept `status="shifted"` with `snooze_count >= 0` and nullable `fallback_action` via `LiveToolAction.TaskShifted` when `lockedTaskId == null`, keeping `"shifted"` rejected when `lockedTaskId != null` (`RescheduleConfirmation.kt`, `LiveToolAction.kt`, `LiveProtocolTest.kt`)
 - [x] Update local `AlarmManager` alarm via shared `applyRescheduledAlarm` helper preserving `category`, `durationMin`, and `hasDeadline`, emit `"armed"` `DeviceEffectReceipt`, and display `"Задача перенесена"` in `LiveActionFormatter.kt` (plus `FullScreenLockActivity` exhaustive `when`)
 - **Verification (2026-11-18):** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`).
+- **Phone confirmation (2026-11-22, `d08a130`):** owner tested voice `create_task` + `reschedule_task` shifts (`is_error=False`, zero `tool_rejected`).
+
+### P-44 — Markdown reply rendering & Live Voice screenshot support · done
+- **Depends on:** P-43, P-13
+- [x] Render Markdown replies (headings, bullet/ordered lists, `***`/`**`/`__`, `*`/`_`, inline `` `code` ``, fenced code blocks, escapes) in `AssistantComposerCard` via `MarkdownParser.kt` & `MarkdownText.kt` (`MarkdownParserTest.kt`)
+- [x] Support attached screenshots/photos during Live Voice sessions via authenticated `POST` / `DELETE /api/v1/live-voice/{session_id}/image` (`live_session_id` in `session_ready`), `ToolContext.attached_image` forwarding into Flash `answer_question`, prompt/tool guidance, Android `GeminiLiveAudioClient` `imageSyncJob` + `LiveToolAction.QuestionAnswered` (`ADR-072`)
+- **Verification (2026-11-22):** `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **452 passed, 143 skipped**; Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon` succeeded (`BUILD SUCCESSFUL`, **166 passed, 0 failed, 0 skipped** across 16 JUnit files).
 
 ## Session log
+
+| 2026-11-22 | Antigravity | P-44 Markdown reply rendering & Live Voice screenshot support; P-14 & P-43 phone verified | Confirmed `P-43` (voice shifts without `tool_rejected`), `P-41`/`P-42` heads-up nudge/start, and `P-14` (`done`, 3 `main_opened` launches straight to `assistant_home`) from `2026-11-22` phone telemetry (`d08a130`). Diagnosed two remaining gaps (`ADR-072`): plain-text display of Markdown in `AssistantComposerCard`, and `gemini-3.8-live` not seeing direct image frames in a live probe. Implemented zero-dependency `MarkdownParser.kt` + `MarkdownText.kt` (`MarkdownParserTest.kt`), added authenticated `POST`/`DELETE /api/v1/live-voice/{session_id}/image` + `AppState.live_sessions` + `ToolContext.attached_image` forwarding into Flash `answer_question` + prompt/tool updates, wired serialized `imageSyncJob` & `LiveToolAction.QuestionAnswered` across Android Live/REST/all 3 assistant entry points, and added backend/Android tests. Verified Ruff clean, **452 passed, 143 skipped** backend tests, and Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (**166 passed, 0 failed, 0 skipped**). |
 
 | 2026-11-18 | Antigravity | P-43 Accept Live `mode="shift"` task reschedules | Investigated `19:56–19:57` JST `tool_rejected` screenshot (`"Забрать вещи со стирки"`): server `reschedule_task(mode="shift")` succeeded (`20:04`), returning `status="shifted"`, `snooze_count=0`, `fallback_action=null`, which Android `LiveToolAction.parse`/`RescheduleConfirmation` rejected because it only accepted `status="rescheduled"` + non-blank `fallback_action`. Added `LiveToolAction.TaskShifted` (only when `lockedTaskId == null`, preserving lock-screen bargain enforcement `ADR-071`), extracted `LiveToolHandler.applyRescheduledAlarm` to update `AlarmManager` while preserving `category`/`durationMin`/`hasDeadline`, updated `DeviceEffectReceipt`/`LiveActionFormatter`/`FullScreenLockActivity`, and added `LiveProtocolTest` cases. Verified Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (`BUILD SUCCESSFUL`). |
 

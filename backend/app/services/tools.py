@@ -65,6 +65,7 @@ class ToolContext:
     usage_meter: UsageMeter | None = None
     recent_created_tasks: list[RecentTaskCandidate] = field(default_factory=list)
     create_task_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    attached_image: tuple[str, str] | None = None
 
 
 def _optional_repo_method(repo: Any, name: str) -> Any | None:
@@ -435,10 +436,16 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             raise ValueError("Empty question")
         try:
             async with asyncio.timeout(35):
-                outcome.payload = await answer_question(parsed.question.strip(), ctx.state, ctx.persona.timezone_info,
-                                                        parent_meter=ctx.usage_meter)
+                outcome.payload = await answer_question(
+                    parsed.question.strip(),
+                    ctx.state,
+                    ctx.persona.timezone_info,
+                    image=ctx.attached_image,
+                    parent_meter=ctx.usage_meter,
+                )
         except TimeoutError:
             return ToolOutcome({"error": "answer_timeout", "answer": "Не удалось дождаться ответа. Попробуйте ещё раз."}, is_error=True)
+        outcome.payload["has_image"] = ctx.attached_image is not None
         outcome.is_error = outcome.payload.get("route") == "orchestrator_required"
 
     elif name == "cancel_timer":

@@ -30,6 +30,7 @@ object LiveActionFormatter {
         is LiveToolAction.TaskShifted -> "Задача перенесена"
         is LiveToolAction.AlarmSynced -> "Будильник сохранён на телефоне"
         is LiveToolAction.StudyStarted -> action.session.openingQuestion
+        is LiveToolAction.QuestionAnswered -> if (action.hasImage) "Ответ по скриншоту" else "Ответ получен"
         is LiveToolAction.Other -> "Команда подтверждена сервером"
     }
 }

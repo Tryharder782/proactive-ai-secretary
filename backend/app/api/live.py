@@ -8,16 +8,17 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.encoders import jsonable_encoder
 from google.genai import types
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
-from app.api.auth import get_ws_user_id
+from app.api.auth import get_user_id, get_ws_user_id
 
 from app.db.repository import MemoryRepository
 from app.prompts import build_orchestrator_system_prompt, build_orchestrator_turn_input
 from app.runtime import AppState, get_runtime
+from app.schemas.attachments import MAX_IMAGE_BASE64_CHARS, validate_image_attachment
 from app.schemas.tools import ORCHESTRATOR_TOOL_DECLARATIONS
 from app.services.llm import connect_live
 from app.services.device_feedback import DeviceReceipt
@@ -29,6 +30,66 @@ logger = logging.getLogger("proactive_ai_backend")
 router = APIRouter()
 DEVICE_RECEIPT_TIMEOUT_SECONDS = 3.0
 CANCELLABLE_READONLY_TOOLS = frozenset({"answer_question"})
+
+
+class LiveSessionImageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    image_base64: str = Field(..., min_length=1, max_length=MAX_IMAGE_BASE64_CHARS)
+    image_mime_type: str = Field(..., min_length=1, max_length=64)
+    _image_bytes: int = PrivateAttr(default=0)
+
+    @model_validator(mode="after")
+    def _validate_image(self) -> "LiveSessionImageRequest":
+        validated = validate_image_attachment(self.image_base64, self.image_mime_type)
+        if validated is None:
+            raise ValueError("image_base64 and image_mime_type are required")
+        self.image_base64, self.image_mime_type, self._image_bytes = validated
+        return self
+
+    @property
+    def image_tuple(self) -> tuple[str, str]:
+        return (self.image_base64, self.image_mime_type)
+
+    @property
+    def image_bytes(self) -> int:
+        return self._image_bytes
+
+
+def _require_live_context(state: AppState, session_id: str, user_id: UUID) -> ToolContext:
+    entry = state.live_sessions.get(session_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Live session not found")
+    owner_id, ctx = entry
+    if owner_id != user_id:
+        raise HTTPException(status_code=404, detail="Live session not found")
+    return ctx
+
+
+@router.post("/api/v1/live-voice/{session_id}/image")
+async def attach_live_session_image(
+    session_id: str,
+    req: LiveSessionImageRequest,
+    user_id: UUID = Depends(get_user_id),
+    state: AppState = Depends(get_runtime),
+) -> dict[str, Any]:
+    """Attach or replace the current screenshot/photo for an active Live Voice session."""
+    ctx = _require_live_context(state, session_id, user_id)
+    ctx.attached_image = req.image_tuple
+    logger.info("live_image_attached session_id=%s bytes=%s", session_id, req.image_bytes)
+    return {"status": "attached", "has_image": True, "image_bytes": req.image_bytes}
+
+
+@router.delete("/api/v1/live-voice/{session_id}/image")
+async def clear_live_session_image(
+    session_id: str,
+    user_id: UUID = Depends(get_user_id),
+    state: AppState = Depends(get_runtime),
+) -> dict[str, Any]:
+    """Clear any attached screenshot/photo from an active Live Voice session."""
+    ctx = _require_live_context(state, session_id, user_id)
+    ctx.attached_image = None
+    logger.info("live_image_cleared session_id=%s", session_id)
+    return {"status": "cleared", "has_image": False}
 
 
 def live_config(
@@ -283,12 +344,13 @@ class LiveToolQueue:
                                 item.get("status") for item in weather_items if item.get("status") is not None
                             ]
                             logger.info(
-                                "live_tool_completed tool=%s call_id=%s is_error=%s latency_ms=%s route=%s weather_calls=%s weather_statuses=%s",
+                                "live_tool_completed tool=%s call_id=%s is_error=%s latency_ms=%s route=%s has_image=%s weather_calls=%s weather_statuses=%s",
                                 call.name,
                                 call.id,
                                 outcome.is_error,
                                 latency_ms,
                                 outcome.payload.get("route"),
+                                bool(outcome.payload.get("has_image")),
                                 len(weather_items),
                                 json.dumps(weather_statuses),
                             )
@@ -355,6 +417,7 @@ async def live_voice_negotiation_ws(
     setup_started = monotonic()
     jobs: list[asyncio.Task[None]] = []
     reason, close_code = "server_closed", 1000
+    live_session_id = str(uuid4())
     valid_locked_task_id: str | None = None
     if locked_task_id:
         try:
@@ -384,8 +447,11 @@ async def live_voice_negotiation_ws(
             await session.send_client_content(
                 turns=types.Content(role="user", parts=[types.Part.from_text(text=dynamic_input)]), turn_complete=False
             )
+            state.live_sessions[live_session_id] = (user_id, ctx)
             await websocket.send_json({
-                "type": "session_ready", "protocol": 1,
+                "type": "session_ready",
+                "protocol": 1,
+                "live_session_id": live_session_id,
                 "setup_ms": round((monotonic() - setup_started) * 1000),
             })
 
@@ -615,6 +681,7 @@ async def live_voice_negotiation_ws(
         except (RuntimeError, WebSocketDisconnect):
             pass
     finally:
+        state.live_sessions.pop(live_session_id, None)
         try:
             await websocket.send_json({"type": "session_end", "reason": reason})
             await websocket.close(code=close_code)

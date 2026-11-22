@@ -1,5 +1,6 @@
 package ai.lifemanager.escalator.live
 
+import ai.lifemanager.escalator.assist.AttachedImagePayload
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -25,6 +26,7 @@ class LiveConversation(
     private val callbacksMutex = Mutex()
     private var started = false
     private var expectedLockedGeneration: String? = lockedGeneration
+    @Volatile private var pendingAttachedImage: AttachedImagePayload? = null
     private var transcriptSource: String? = null
     private var transcriptResetOnNext: Boolean = false
     private val transcriptBuffer = StringBuilder()
@@ -101,7 +103,12 @@ class LiveConversation(
                 } }
             }
         ))
-        val installed = lifetime.ifActive { connection.set(created); created.start(); true } == true
+        val installed = lifetime.ifActive {
+            connection.set(created)
+            created.start()
+            pendingAttachedImage?.let(created::setAttachedImage)
+            true
+        } == true
         if (!installed) created.close()
     }
 
@@ -112,6 +119,11 @@ class LiveConversation(
     override fun resumeUserTurn() { connection.get()?.resumeUserTurn() }
 
     override fun setMicrophoneEnabled(enabled: Boolean) { connection.get()?.setMicrophoneEnabled(enabled) }
+
+    override fun setAttachedImage(image: AttachedImagePayload?) {
+        pendingAttachedImage = image
+        connection.get()?.setAttachedImage(image)
+    }
 
     override fun close() {
         lifetime.close()

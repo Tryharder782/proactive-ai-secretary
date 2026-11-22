@@ -1,5 +1,6 @@
 package ai.lifemanager.escalator.net
 
+import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
 import ai.lifemanager.escalator.net.dto.EscalationLevel
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
@@ -41,6 +42,31 @@ class BackendOrchestratorRestClientTest {
         assertEquals("Столица Японии?", kotlinx.serialization.json.Json.parseToJsonElement(request.body.readUtf8()).jsonObject["question"]?.jsonPrimitive?.content)
         server.enqueue(MockResponse().setBody("""{"route":"execute_anything","answer":"Готово"}"""))
         assertTrue(client.answerQuestion("Вопрос") is BackendResult.Failure)
+    }
+
+    @Test
+    fun liveSessionImageSyncUsesPostToAttachAndDeleteToClear() = runBlocking {
+        val img = AttachedImagePayload("ZmFrZQ==", "image/jpeg", 720, 1600, 4)
+        server.enqueue(MockResponse().setBody("""{"status":"attached","has_image":true,"image_bytes":4}"""))
+        val attached = client.syncLiveSessionImage("sess-9", img)
+        assertTrue(attached is BackendResult.Success)
+        val postReq = server.takeRequest()
+        assertEquals("POST", postReq.method)
+        assertEquals("/prefix/api/v1/live-voice/sess-9/image", postReq.path)
+        assertEquals("Bearer $token", postReq.getHeader("Authorization"))
+        val postJson = kotlinx.serialization.json.Json.parseToJsonElement(postReq.body.readUtf8()).jsonObject
+        assertEquals("ZmFrZQ==", postJson["image_base64"]?.jsonPrimitive?.content)
+        assertEquals("image/jpeg", postJson["image_mime_type"]?.jsonPrimitive?.content)
+
+        server.enqueue(MockResponse().setBody("""{"status":"cleared","has_image":false}"""))
+        val cleared = client.syncLiveSessionImage("sess-9", null)
+        assertTrue(cleared is BackendResult.Success)
+        val delReq = server.takeRequest()
+        assertEquals("DELETE", delReq.method)
+        assertEquals("/prefix/api/v1/live-voice/sess-9/image", delReq.path)
+        assertEquals("Bearer $token", delReq.getHeader("Authorization"))
+
+        assertTrue(client.syncLiveSessionImage("  ", img) is BackendResult.Failure)
     }
 
     private lateinit var server: MockWebServer

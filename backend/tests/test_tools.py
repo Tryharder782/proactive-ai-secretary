@@ -676,3 +676,21 @@ async def test_exam_prep_enforces_fullscreen_lock_and_rejects_same_morning_slot(
     )
     assert not recurring_lecture.is_error
     assert recurring_lecture.payload["escalation_level"] == "soft_push"
+
+
+async def test_answer_question_dispatch_forwards_attached_image(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_answer = AsyncMock(return_value={"route": "answer", "answer": "На экране видео YouTube."})
+    monkeypatch.setattr(tools, "answer_question", fake_answer)
+    ctx.attached_image = ("ZmFrZS1pbWFnZQ==", "image/jpeg")
+
+    with_img = await dispatch("answer_question", {"question": "Что на экране?"}, ctx)
+    assert not with_img.is_error
+    assert with_img.payload["has_image"] is True
+    assert fake_answer.await_args.kwargs["image"] == ("ZmFrZS1pbWFnZQ==", "image/jpeg")
+
+    ctx.attached_image = None
+    no_img = await dispatch("answer_question", {"question": "Сколько будет 2+2?"}, ctx)
+    assert no_img.payload["has_image"] is False
+    assert fake_answer.await_args.kwargs["image"] is None

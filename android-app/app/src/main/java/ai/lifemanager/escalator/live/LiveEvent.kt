@@ -5,7 +5,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 sealed interface LiveEvent {
-    @Serializable data class Ready(val protocol: Int, @SerialName("setup_ms") val setupMs: Long) : LiveEvent
+    @Serializable
+    data class Ready(
+        val protocol: Int,
+        @SerialName("setup_ms") val setupMs: Long,
+        @SerialName("live_session_id") val liveSessionId: String? = null
+    ) : LiveEvent
     @Serializable data class TurnState(val state: String, val source: String) : LiveEvent
     @Serializable
     data class Transcript(val source: String, val text: String, val finished: Boolean = false, val interrupted: Boolean = false) : LiveEvent

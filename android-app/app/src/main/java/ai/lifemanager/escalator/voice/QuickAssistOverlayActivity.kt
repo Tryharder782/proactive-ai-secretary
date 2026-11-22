@@ -295,7 +295,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                         clearAttachment()
                         attachedImage.value = result.payload
                         previewBitmap.value = result.preview
-                        attachmentStatus.value = null
+                        attachmentStatus.value = if (liveConnection != null) "Изображение прикреплено (голос и текст)" else null
+                        liveConnection?.setAttachedImage(result.payload)
                     }
                     is ImageAttachmentResult.Failed -> attachmentStatus.value = result.message
                 }
@@ -310,6 +311,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         previewBitmap.value = null
         attachedImage.value = null
         attachmentStatus.value = null
+        liveConnection?.setAttachedImage(null)
     }
 
     private fun submitText() {
@@ -407,6 +409,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
             onAction = { action ->
                 toolError.value = action is LiveToolAction.Rejected
                 if (action is LiveToolAction.StudyStarted) studyTaskId.value = action.session.taskId
+                if (action is LiveToolAction.QuestionAnswered) textReply.value = action.answer
                 toolBadge.value = LiveActionFormatter.formatBadge(action)
             },
             createConnection = { callbacks -> LiveClientProvider.create(this, callbacks, allowed) }
@@ -415,6 +418,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         ClientDiagnosticsReporter.report("quick_assist", "quick_assist_voice_started", "Started Live voice in fallback overlay", level = "info")
         try {
             connection.start()
+            attachedImage.value?.let(connection::setAttachedImage)
         } catch (_: Exception) {
             stopVoice()
             voiceState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, "Не удалось включить голос.")

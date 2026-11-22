@@ -278,6 +278,14 @@ Three fresh sessions received a runtime input and send_realtime_input(text=...) 
 three minutes, and a named 30-second timer. Each emitted one create_task call validating as
 kind=timer with exactly 30/180/30 seconds; sessions closed without executing any function.
 
+P-44 screenshot probe on `gemini-3.8-live` (2026-11-22, 2.34.0): sending `image/png` or `image/jpeg`
+via `send_realtime_input(video=...)`, `send_realtime_input(media=...)`, or `send_client_content`
+`Part.from_bytes(...)` with `response_modalities=["AUDIO"]` was accepted on the wire, yet the Live
+voice model consistently answered that no image was attached (`Вы не прикрепили изображение` / `У меня нет изображения`).
+With updated `answer_question` guidance in `ORCHESTRATOR_STATIC_SYSTEM_HEADER` and `ORCHESTRATOR_TOOL_DECLARATIONS`,
+`gemini-3.8-live` reliably emits `tool_call: answer_question(question=...)`, allowing `answer_question`
+(`gemini-3.8-flash` Interactions API) to inspect the attached screenshot synced out-of-band to the active session.
+
 ## 8. Embeddings ✅ signature / ⚠ model
 
 ```python

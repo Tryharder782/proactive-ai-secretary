@@ -1,6 +1,8 @@
 """Application-scoped resources shared through FastAPI dependencies."""
 
 import asyncpg
+from typing import Any
+from uuid import UUID
 from fastapi import Depends
 from google import genai
 from starlette.requests import HTTPConnection
@@ -16,9 +18,11 @@ class AppState:
     genai_client: genai.Client
     artifact_store: ArtifactStore
     diagnostics_store: DiagnosticsStore
+    live_sessions: dict[str, tuple[UUID, Any]]
 
     def __init__(self) -> None:
         self.diagnostics_store = GLOBAL_DIAGNOSTICS_STORE
+        self.live_sessions = {}
 
 
 def get_runtime(connection: HTTPConnection) -> AppState:
