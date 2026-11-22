@@ -10,17 +10,9 @@ import ai.lifemanager.escalator.assist.AssistantTurnOutcome
 import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.assist.ImageAttachmentResult
 import ai.lifemanager.escalator.assist.ImageEncoder
-import ai.lifemanager.escalator.assist.LiveActionFormatter
+import ai.lifemanager.escalator.assist.ReplySpeaker
 import ai.lifemanager.escalator.assist.ScreenshotBlackoutDetector
 import ai.lifemanager.escalator.config.AppConfig
-import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
-import ai.lifemanager.escalator.escalation.FullScreenLockActivity
-import ai.lifemanager.escalator.live.LiveCallbacks
-import ai.lifemanager.escalator.live.LiveClientProvider
-import ai.lifemanager.escalator.live.LiveConnection
-import ai.lifemanager.escalator.live.LiveConnectionState
-import ai.lifemanager.escalator.live.LiveConversation
-import ai.lifemanager.escalator.live.LiveToolAction
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.net.dto.TriggerSource
@@ -54,19 +46,17 @@ import kotlinx.serialization.json.put
 class ProactivePowerButtonSession(
     context: Context,
     private val captureHost: VoiceCaptureHost? = context as? VoiceCaptureHost,
-    private val createConnection: ((LiveCallbacks) -> LiveConnection)? = null
+    private val createDictation: ((VoiceDictationCallbacks) -> VoiceDictationClient)? = null
 ) : VoiceInteractionSession(context) {
 
     private val viewLifecycleOwner = VoiceSessionLifecycleOwner()
     private var contentView: ComposeView? = null
-    private var liveConnection: LiveConnection? = null
+    private var dictationClient: VoiceDictationClient? = null
     private var captureClaimed = false
-    private val transcriptState = mutableStateOf("Голосовой разговор")
-    private val recognizedPhraseState = mutableStateOf<String?>(null)
-    private val lastExecutedToolState = mutableStateOf<String?>(null)
-    private val activeStudyTaskIdState = mutableStateOf<String?>(null)
-    private val connectionState = mutableStateOf(LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен"))
-    private val toolFailed = mutableStateOf(false)
+    private val dictationState = mutableStateOf(DictationState())
+    private val lastSubmittedPromptState = mutableStateOf<String?>(null)
+    private val isSpeakingReplyState = mutableStateOf(false)
+    private val replySpeaker = ReplySpeaker(context) { isSpeakingReplyState.value = it }
 
     private val textInputState = mutableStateOf("")
     private val availableScreenshotState = mutableStateOf<AttachedImagePayload?>(null)
@@ -105,20 +95,15 @@ class ProactivePowerButtonSession(
             setViewTreeSavedStateRegistryOwner(viewLifecycleOwner)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                val studyTaskId = activeStudyTaskIdState.value
+                val dState = dictationState.value
                 PowerButtonVoiceOverlaySheet(
-                    transcript = transcriptState.value,
-                    lastToolBadge = lastExecutedToolState.value,
                     onDismiss = { hide() },
-                    connectionMessage = connectionState.value.message,
-                    toolFailed = toolFailed.value,
-                    onRetry = if (!connectionState.value.isRunning) ({ closeConnection(); startConnection() }) else null,
-                    onToggleMicrophone = if (connectionState.value.isRunning &&
-                        (connectionState.value.captureStarted || connectionState.value.phase == LiveConnectionState.Phase.CONNECTED)
-                    ) ({ liveConnection?.setMicrophoneEnabled(connectionState.value.inputPaused) }) else null,
-                    isMicrophoneEnabled = connectionState.value.isRunning && !connectionState.value.inputPaused,
-                    onOpenStudySprint = studyTaskId?.let { taskId -> { openStudySprint(taskId) } },
-                    recognizedPhrase = recognizedPhraseState.value,
+                    isListening = dState.isListening,
+                    dictationStatusMessage = if (dState.phase != DictationState.Phase.ERROR) dState.message else null,
+                    dictationErrorMessage = if (dState.phase == DictationState.Phase.ERROR) dState.message else null,
+                    onRetryVoice = if (!dState.isListening && dState.phase == DictationState.Phase.ERROR) ({ startDictation() }) else null,
+                    onToggleVoiceInput = ::toggleVoiceInput,
+                    lastSubmittedPrompt = lastSubmittedPromptState.value,
                     textInput = textInputState.value,
                     onTextInputChange = { textInputState.value = it },
                     availableScreenshot = availableScreenshotState.value,
@@ -131,27 +116,29 @@ class ProactivePowerButtonSession(
                     textToolBadge = textToolBadgeState.value,
                     textToolFailed = textToolFailedState.value,
                     hasActiveTextSession = previousInteractionIdState.value != null,
+                    isSpeakingReply = isSpeakingReplyState.value,
+                    onToggleSpeakReply = {
+                        textReplyState.value?.let(replySpeaker::toggle)
+                    },
                     onTextFieldFocused = {
-                        if (liveConnection != null) {
-                            closeConnection()
-                            releaseCapture()
+                        if (dictationState.value.isListening || dictationClient != null) {
+                            closeDictation()
                         }
                     },
                     onAttachCapturedScreenshot = if (availableScreenshotState.value != null) ::attachCapturedScreenshot else null,
                     onClearAttachedScreenshot = ::clearAttachedScreenshot,
-                    onSubmitText = ::submitTextTurn,
+                    onSubmitText = { submitTextTurn() },
                     onCancelText = ::cancelTextTurn,
                     onResetTextSession = {
+                        replySpeaker.stop()
                         previousInteractionIdState.value = null
+                        lastSubmittedPromptState.value = null
                         textToolBadgeState.value = null
                         textToolFailedState.value = false
                         textReplyState.value = null
-                        activeStudyTaskIdState.value = null
                         screenshotStatusMessageState.value = null
                     },
-                    scrollResetKey = openGenerationState.longValue,
-                    isVoiceActive = connectionState.value.isRunning,
-                    voiceTurnStage = connectionState.value.stage
+                    scrollResetKey = openGenerationState.longValue
                 )
             }
             contentView = this
@@ -179,8 +166,8 @@ class ProactivePowerButtonSession(
             level = "info"
         )
         // The framework may deliver onShow again while this same window is already visible.
-        if (liveConnection != null) return
-        startConnection()
+        if (dictationClient != null) return
+        startDictation()
     }
 
     override fun onHandleAssist(state: AssistState) {
@@ -310,8 +297,7 @@ class ProactivePowerButtonSession(
         val preview = availableScreenshotPreviewState.value ?: return
         attachedScreenshotState.value = payload
         attachedScreenshotPreviewState.value = preview.copy(Bitmap.Config.ARGB_8888, false)
-        screenshotStatusMessageState.value = if (liveConnection != null) "Скриншот прикреплён (голос и текст)" else null
-        liveConnection?.setAttachedImage(payload)
+        screenshotStatusMessageState.value = null
         ClientDiagnosticsReporter.report(
             source = "power_button_assist",
             code = "assist_screenshot_attached",
@@ -332,7 +318,6 @@ class ProactivePowerButtonSession(
         attachedScreenshotPreviewState.value = null
         attachedScreenshotState.value = null
         screenshotStatusMessageState.value = null
-        liveConnection?.setAttachedImage(null)
     }
 
     private fun clearAvailableScreenshot() {
@@ -347,15 +332,15 @@ class ProactivePowerButtonSession(
         screenshotStatusMessageState.value = null
     }
 
-    private fun submitTextTurn() {
+    private fun submitTextTurn(overrideText: String? = null) {
         if (textBusyState.value) return
-        val query = textInputState.value
+        val query = (overrideText ?: textInputState.value).trim()
         val image = attachedScreenshotState.value
-        if (query.isBlank() && image == null) return
-        if (liveConnection != null) {
-            closeConnection()
-            releaseCapture()
-        }
+        if (query.isEmpty() && image == null) return
+        closeDictation()
+        replySpeaker.stop()
+        lastSubmittedPromptState.value = query.ifEmpty { "Вопрос по экрану" }
+        textInputState.value = ""
         textBusyState.value = true
         textToolBadgeState.value = null
         textToolFailedState.value = false
@@ -382,8 +367,6 @@ class ProactivePowerButtonSession(
                         previousInteractionIdState.value = outcome.interactionId ?: previousInteractionIdState.value
                         textToolBadgeState.value = outcome.toolBadge
                         textToolFailedState.value = outcome.warningMessage != null
-                        if (outcome.studyTaskId != null) activeStudyTaskIdState.value = outcome.studyTaskId
-                        textInputState.value = ""
                         clearAttachedScreenshot()
                     }
                     is AssistantTurnOutcome.Cancelled -> {
@@ -413,8 +396,28 @@ class ProactivePowerButtonSession(
         textBusyState.value = false
     }
 
-    private fun startConnection() {
-        recognizedPhraseState.value = null
+    private fun toggleVoiceInput() {
+        val current = dictationClient
+        if (dictationState.value.isListening && current != null) {
+            current.stopListening()
+        } else {
+            replySpeaker.stop()
+            startDictation()
+        }
+    }
+
+    private fun startDictation() {
+        if (dictationClient != null || textBusyState.value) return
+        if (createDictation == null &&
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            dictationState.value = DictationState(
+                phase = DictationState.Phase.ERROR,
+                message = "Нет разрешения на микрофон. Откройте настройки приложения."
+            )
+            ClientDiagnosticsReporter.report("power_button_assist", "voice_mic_permission_missing", "RECORD_AUDIO denied", level = "warning")
+            return
+        }
         try {
             if (!captureClaimed && captureHost != null) {
                 captureHost.acquireCapture(this)
@@ -422,66 +425,71 @@ class ProactivePowerButtonSession(
             }
         } catch (error: RuntimeException) {
             if (BuildConfig.DEBUG) android.util.Log.w("VoiceCapture", "Foreground microphone promotion failed", error)
-            connectionState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, context.getString(R.string.voice_capture_unavailable))
-            ClientDiagnosticsReporter.report("power_button_live", "capture_foreground_unavailable", "Microphone foreground promotion failed")
+            dictationState.value = DictationState(
+                phase = DictationState.Phase.ERROR,
+                message = context.getString(R.string.voice_capture_unavailable)
+            )
+            ClientDiagnosticsReporter.report("power_button_assist", "capture_foreground_unavailable", "Microphone foreground promotion failed")
             return
         }
-        val allowed = { viewLifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED &&
-            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
-        val connection = LiveConversation(context, null, "Пора вернуться к задаче.", allowed,
-            onTranscript = {
-                if (it.startsWith("Вы: ")) recognizedPhraseState.value = it.removePrefix("Вы: ").take(2048)
-                transcriptState.value = it
-            },
-            onState = { state ->
-                connectionState.value = state
-                if (state.phase in setOf(LiveConnectionState.Phase.ERROR, LiveConnectionState.Phase.ENDED, LiveConnectionState.Phase.STOPPED)) releaseCapture()
-                if (state.phase == LiveConnectionState.Phase.ERROR) {
-                    ClientDiagnosticsReporter.report("power_button_live", "live_connection_error", state.message)
+        val sessionGen = openGeneration
+        var createdRef: VoiceDictationClient? = null
+        val callbacks = object : VoiceDictationCallbacks {
+            override fun onState(state: DictationState) {
+                val active = createdRef
+                if (sessionGen != openGeneration || active == null || active !== dictationClient) return
+                dictationState.value = state
+                if (state.isListening && state.partialText.isNotBlank()) {
+                    textInputState.value = state.partialText
                 }
-            },
-            onAction = { action ->
-                toolFailed.value = action is LiveToolAction.Rejected
-                if (action is LiveToolAction.Rejected) {
-                    ClientDiagnosticsReporter.report("power_button_live", "tool_rejected", action.message)
+                if (!state.isListening) {
+                    dictationClient = null
+                    active.close()
+                    releaseCapture()
                 }
-                if (action is LiveToolAction.StudyStarted) {
-                    activeStudyTaskIdState.value = action.session.taskId
-                }
-                if (action is LiveToolAction.QuestionAnswered) {
-                    textReplyState.value = action.answer
-                }
-                lastExecutedToolState.value = LiveActionFormatter.formatBadge(action)
-            },
-            createConnection = createConnection ?: { callbacks -> LiveClientProvider.create(context, callbacks, allowed) }
-        )
-        liveConnection = connection
-        try {
-            connection.start()
-            attachedScreenshotState.value?.let(connection::setAttachedImage)
-        } catch (error: Exception) {
-            closeConnection()
-            connectionState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, "Голосовая связь недоступна. Проверьте разрешение микрофона и подключитесь снова.")
-        }
-    }
+            }
 
-    private fun openStudySprint(taskId: String) {
-        hide()
-        context.startActivity(
-            Intent(context, FullScreenLockActivity::class.java)
-                .putExtra(EscalationAlarmScheduler.EXTRA_TASK_ID, taskId)
-                .putExtra(EscalationAlarmScheduler.EXTRA_AUTO_OPEN_MIC, false)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        )
+            override fun onFinalResult(text: String) {
+                val active = createdRef
+                if (sessionGen != openGeneration || active == null) return
+                if (dictationClient === active) {
+                    dictationClient = null
+                    active.close()
+                    releaseCapture()
+                }
+                dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
+                val cleaned = text.trim()
+                if (cleaned.isNotEmpty()) {
+                    submitTextTurn(overrideText = cleaned)
+                }
+            }
+        }
+        val client = createDictation?.invoke(callbacks) ?: AndroidVoiceDictationClient(context, callbacks)
+        createdRef = client
+        dictationClient = client
+        try {
+            client.startListening()
+        } catch (_: Exception) {
+            if (dictationClient === client) {
+                dictationClient = null
+                client.close()
+                releaseCapture()
+            }
+            dictationState.value = DictationState(
+                phase = DictationState.Phase.ERROR,
+                message = "Не удалось запустить голосовой ввод."
+            )
+        }
     }
 
     override fun onHide() {
         try {
             sessionVisible = false
             resetSessionUiState()
-            closeConnection()
+            closeDictation()
         } finally {
             releaseCapture()
+            replySpeaker.stop()
             viewLifecycleOwner.hide()
             super.onHide()
         }
@@ -491,9 +499,10 @@ class ProactivePowerButtonSession(
         try {
             sessionVisible = false
             resetSessionUiState()
-            closeConnection()
+            closeDictation()
         } finally {
             releaseCapture()
+            replySpeaker.close()
             viewLifecycleOwner.destroy()
             contentView?.disposeComposition()
             contentView = null
@@ -506,14 +515,11 @@ class ProactivePowerButtonSession(
         openGeneration += 1L
         openGenerationState.longValue = openGeneration
         cancelTextTurn()
+        replySpeaker.stop()
         screenshotJob?.cancel()
         screenshotJob = null
         clearScreenshots()
-        transcriptState.value = "Голосовой разговор"
-        recognizedPhraseState.value = null
-        lastExecutedToolState.value = null
-        activeStudyTaskIdState.value = null
-        toolFailed.value = false
+        lastSubmittedPromptState.value = null
         textInputState.value = ""
         textReplyState.value = null
         textToolBadgeState.value = null
@@ -561,18 +567,17 @@ class ProactivePowerButtonSession(
             "Содержимое экрана защищено (FLAG_SECURE) или скриншот недоступен."
     }
 
-    private fun closeConnection() {
-        recognizedPhraseState.value = null
-        val connection = liveConnection
-        liveConnection = null
-        connection?.close()
-        connectionState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой разговор выключен")
+    private fun closeDictation() {
+        val current = dictationClient
+        dictationClient = null
+        current?.close()
+        dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
     }
 
     private fun releaseCapture() {
         if (!captureClaimed) return
         captureClaimed = false
         try { captureHost?.releaseCapture(this) }
-        catch (_: RuntimeException) { ClientDiagnosticsReporter.report("power_button_live", "capture_foreground_release_failed", "Microphone foreground release failed") }
+        catch (_: RuntimeException) { ClientDiagnosticsReporter.report("power_button_assist", "capture_foreground_release_failed", "Microphone foreground release failed") }
     }
 }

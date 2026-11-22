@@ -5,8 +5,11 @@ import ai.lifemanager.escalator.escalation.FullScreenLockActivity
 import ai.lifemanager.escalator.live.*
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.voice.DictationState
 import ai.lifemanager.escalator.voice.ProactivePowerButtonSession
 import ai.lifemanager.escalator.voice.QuickAssistOverlayActivity
+import ai.lifemanager.escalator.voice.VoiceDictationCallbacks
+import ai.lifemanager.escalator.voice.VoiceDictationClient
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -86,31 +89,41 @@ class LiveContractTest {
 
     @Test
     fun overlayShowsConnectionFailureAndOffersAWorkingManualRetry() = runBlocking {
-        val original = LiveClientProvider.factory
-        val fake = FakeRuntime()
         var session: ProactivePowerButtonSession? = null
-        LiveClientProvider.factory = fake.factory
+        val callbacks = java.util.concurrent.atomic.AtomicReference<VoiceDictationCallbacks>()
+        val startCount = AtomicInteger()
+        val closedCount = AtomicInteger()
         try {
             ActivityScenario.launch<QuickAssistOverlayActivity>(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)).use { scenario ->
                 scenario.onActivity { host ->
-                    session = ProactivePowerButtonSession(host)
+                    session = ProactivePowerButtonSession(host) { received ->
+                        callbacks.set(received)
+                        object : VoiceDictationClient {
+                            override fun startListening() {
+                                val attempt = startCount.incrementAndGet()
+                                if (attempt == 1) {
+                                    received.onState(DictationState(DictationState.Phase.ERROR, message = "Проверочная ошибка микрофона"))
+                                } else {
+                                    received.onState(DictationState(DictationState.Phase.LISTENING))
+                                }
+                            }
+                            override fun stopListening() = Unit
+                            override fun cancel() = Unit
+                            override fun close() { closedCount.incrementAndGet() }
+                        }
+                    }
                     session!!.onCreate()
                     host.setContentView(session!!.onCreateContentView())
                     session!!.onShow(null, 0)
                 }
-                val callbacks = fake.ready(1)
-                callbacks.onState(LiveConnectionState(LiveConnectionState.Phase.ERROR, "Проверочная ошибка соединения"))
-                await { text("Проверочная ошибка соединения") != null && text("Подключиться снова") != null }
-                click("Подключиться снова")
-                fake.ready(2)
-                assertTrue(fake.connections.first().closed.get())
-                await { text("Микрофон включён") != null }
+                await { text("Проверочная ошибка микрофона") != null && text("Повторить") != null }
+                click("Повторить")
+                await { startCount.get() == 2 && text("Слушаю…") != null }
+                assertTrue(closedCount.get() >= 1)
                 scenario.onActivity { session!!.onHide(); session!!.onDestroy() }
             }
         } finally {
             instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() }
-            fake.close()
-            LiveClientProvider.factory = original
         }
         Unit
     }

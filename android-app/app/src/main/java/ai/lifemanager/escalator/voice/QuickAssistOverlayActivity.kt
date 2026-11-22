@@ -9,15 +9,10 @@ import ai.lifemanager.escalator.ui.theme.AssistantTheme
 import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.assist.ImageAttachmentResult
 import ai.lifemanager.escalator.assist.ImageEncoder
-import ai.lifemanager.escalator.assist.LiveActionFormatter
+import ai.lifemanager.escalator.assist.ReplySpeaker
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.escalation.FullScreenLockActivity
-import ai.lifemanager.escalator.live.LiveClientProvider
-import ai.lifemanager.escalator.live.LiveConnection
-import ai.lifemanager.escalator.live.LiveConnectionState
-import ai.lifemanager.escalator.live.LiveConversation
-import ai.lifemanager.escalator.live.LiveToolAction
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.net.dto.TriggerSource
@@ -45,20 +40,16 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -87,9 +78,11 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private var awaitingImagePicker = false
     private var sessionGeneration = 0L
 
-    private var liveConnection: LiveConnection? = null
-    private val voiceState = mutableStateOf(LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой режим не запущен"))
-    private val voiceTranscript = mutableStateOf("")
+    private var dictationClient: VoiceDictationClient? = null
+    private val dictationState = mutableStateOf(DictationState())
+    private val lastSubmittedPrompt = mutableStateOf<String?>(null)
+    private val isSpeakingReply = mutableStateOf(false)
+    private val replySpeaker by lazy { ReplySpeaker(applicationContext) { isSpeakingReply.value = it } }
 
     private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         awaitingImagePicker = false
@@ -105,6 +98,9 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ClientDiagnosticsReporter.installCrashHandler()
         refreshSetupStatus(intent)
+        if (shouldAutoStartDictation(intent)) {
+            startDictation()
+        }
         setContent {
             AssistantTheme {
                 Box(
@@ -118,7 +114,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        shape = MaterialTheme.shapes.large
+                        shape = androidx.compose.material3.MaterialTheme.shapes.large
                     ) {
                         Column(
                             modifier = Modifier
@@ -126,12 +122,12 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
+                            Text(stringResource(R.string.app_name), style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
                             if (!coreSetupComplete.value) {
                                 Text(
                                     stringResource(R.string.assist_setup_message),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             AssistantComposerCard(
@@ -147,50 +143,40 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                                 hasActiveSession = previousInteractionId.value != null,
                                 studyTaskId = studyTaskId.value,
                                 primaryAttachLabel = "Фото / скриншот",
-                                onFieldFocused = { if (voiceState.value.isRunning) stopVoice() },
+                                onFieldFocused = { closeDictation() },
                                 onAttachAction = ::launchPicker,
                                 onClearAttachment = ::clearAttachment,
-                                onSubmit = ::submitText,
+                                onSubmit = { submitText() },
                                 onCancel = ::cancelSubmit,
                                 onResetSession = {
+                                    replySpeaker.stop()
                                     previousInteractionId.value = null
+                                    lastSubmittedPrompt.value = null
                                     toolBadge.value = null
                                     toolError.value = false
                                     textReply.value = null
                                     studyTaskId.value = null
                                     attachmentStatus.value = null
                                 },
-                                onOpenStudySprint = ::openStudySprint
+                                onOpenStudySprint = ::openStudySprint,
+                                isListening = dictationState.value.isListening,
+                                dictationStatus = if (dictationState.value.isListening) "Слушаю…" else dictationState.value.message,
+                                dictationError = dictationState.value.phase == DictationState.Phase.ERROR,
+                                onToggleVoiceInput = ::toggleVoiceInput,
+                                isSpeakingReply = isSpeakingReply.value,
+                                onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
+                                lastSubmittedPrompt = lastSubmittedPrompt.value
                             )
-                            if (voiceState.value.isRunning || voiceTranscript.value.isNotBlank()) {
-                                Text(
-                                    voiceTranscript.value.ifBlank { voiceState.value.message },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                val micRunning = voiceState.value.isRunning
-                                val micEnabled = micRunning && !voiceState.value.inputPaused
-                                Button(
-                                    onClick = {
-                                        val active = liveConnection
-                                        if (!micRunning || active == null) startVoice()
-                                        else active.setMicrophoneEnabled(voiceState.value.inputPaused)
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(if (micEnabled) "Выкл. микрофон" else "Вкл. микрофон")
-                                }
                                 OutlinedButton(onClick = ::openMainActivity, modifier = Modifier.weight(1f)) {
                                     Text(if (coreSetupComplete.value) "Открыть приложение" else stringResource(R.string.assist_open_settings))
                                 }
-                            }
-                            TextButton(onClick = ::finishOverlay, modifier = Modifier.align(Alignment.End)) {
-                                Text(stringResource(R.string.assist_close))
+                                TextButton(onClick = ::finishOverlay) {
+                                    Text(stringResource(R.string.assist_close))
+                                }
                             }
                         }
                     }
@@ -202,9 +188,12 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         resetOverlayState()
-        stopVoice()
+        closeDictation()
         setIntent(intent)
         refreshSetupStatus(intent)
+        if (shouldAutoStartDictation(intent)) {
+            startDictation()
+        }
     }
 
     override fun onResume() {
@@ -213,7 +202,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        stopVoice()
+        closeDictation()
+        replySpeaker.stop()
         super.onPause()
     }
 
@@ -227,14 +217,15 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     override fun onDestroy() {
         sessionGeneration += 1L
         submitJob?.cancel()
-        stopVoice()
+        closeDictation()
+        replySpeaker.close()
         clearAttachment()
         super.onDestroy()
     }
 
     private fun finishOverlay() {
         resetOverlayState()
-        stopVoice()
+        closeDictation()
         finish()
     }
 
@@ -242,15 +233,16 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         sessionGeneration += 1L
         submitJob?.cancel()
         submitJob = null
+        replySpeaker.stop()
         textBusy.value = false
         textInput.value = ""
+        lastSubmittedPrompt.value = null
         clearAttachment()
         textReply.value = null
         toolBadge.value = null
         toolError.value = false
         previousInteractionId.value = null
         studyTaskId.value = null
-        voiceTranscript.value = ""
     }
 
     private fun refreshSetupStatus(incoming: Intent?) {
@@ -295,8 +287,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                         clearAttachment()
                         attachedImage.value = result.payload
                         previewBitmap.value = result.preview
-                        attachmentStatus.value = if (liveConnection != null) "Изображение прикреплено (голос и текст)" else null
-                        liveConnection?.setAttachedImage(result.payload)
+                        attachmentStatus.value = null
                     }
                     is ImageAttachmentResult.Failed -> attachmentStatus.value = result.message
                 }
@@ -311,15 +302,17 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         previewBitmap.value = null
         attachedImage.value = null
         attachmentStatus.value = null
-        liveConnection?.setAttachedImage(null)
     }
 
-    private fun submitText() {
+    private fun submitText(overrideText: String? = null) {
         if (textBusy.value) return
         val image = attachedImage.value
-        val query = textInput.value
-        if (query.isBlank() && image == null) return
-        if (voiceState.value.isRunning) stopVoice()
+        val query = (overrideText ?: textInput.value).trim()
+        if (query.isEmpty() && image == null) return
+        closeDictation()
+        replySpeaker.stop()
+        lastSubmittedPrompt.value = query.ifEmpty { "Вопрос по изображению" }
+        textInput.value = ""
         textBusy.value = true
         toolBadge.value = null
         toolError.value = false
@@ -347,7 +340,6 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                         toolBadge.value = outcome.toolBadge
                         toolError.value = outcome.warningMessage != null
                         if (outcome.studyTaskId != null) studyTaskId.value = outcome.studyTaskId
-                        textInput.value = ""
                         clearAttachment()
                     }
                     is AssistantTurnOutcome.Cancelled -> textReply.value = "Запрос отменён."
@@ -376,64 +368,80 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         textBusy.value = false
     }
 
-    private fun startVoice() {
-        if (liveConnection != null) return
+    private fun shouldAutoStartDictation(incoming: Intent?): Boolean {
+        val action = incoming?.action
+        return (action == Intent.ACTION_ASSIST || action == Intent.ACTION_VOICE_COMMAND) &&
+            coreSetupComplete.value &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun toggleVoiceInput() {
+        val current = dictationClient
+        if (dictationState.value.isListening && current != null) {
+            current.stopListening()
+        } else {
+            replySpeaker.stop()
+            startDictation()
+        }
+    }
+
+    private fun startDictation() {
+        if (dictationClient != null || textBusy.value) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             ClientDiagnosticsReporter.report("quick_assist", "voice_mic_permission_missing", "RECORD_AUDIO denied", level = "warning")
             Toast.makeText(this, R.string.alarm_microphone_permission_needed, Toast.LENGTH_LONG).show()
             openMainActivity()
             return
         }
-        val allowed = {
-            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        }
-        voiceTranscript.value = ""
-        val connection = LiveConversation(
-            context = this,
-            lockedTaskId = null,
-            kickScript = "Помоги с текущим запросом.",
-            recordingAllowed = allowed,
-            onTranscript = { voiceTranscript.value = it },
-            onState = { state ->
-                voiceState.value = state
-                if (state.phase in setOf(
-                        LiveConnectionState.Phase.ERROR,
-                        LiveConnectionState.Phase.ENDED,
-                        LiveConnectionState.Phase.STOPPED
-                    )
-                ) {
-                    liveConnection = null
+        val requestGen = sessionGeneration
+        var createdRef: VoiceDictationClient? = null
+        val client = AndroidVoiceDictationClient(
+            applicationContext,
+            object : VoiceDictationCallbacks {
+                override fun onState(state: DictationState) {
+                    val active = createdRef
+                    if (requestGen != sessionGeneration || active == null || active !== dictationClient) return
+                    dictationState.value = state
+                    if (state.isListening && state.partialText.isNotBlank()) {
+                        textInput.value = state.partialText
+                    }
+                    if (!state.isListening) {
+                        dictationClient = null
+                        active.close()
+                    }
                 }
-            },
-            onAction = { action ->
-                toolError.value = action is LiveToolAction.Rejected
-                if (action is LiveToolAction.StudyStarted) studyTaskId.value = action.session.taskId
-                if (action is LiveToolAction.QuestionAnswered) textReply.value = action.answer
-                toolBadge.value = LiveActionFormatter.formatBadge(action)
-            },
-            createConnection = { callbacks -> LiveClientProvider.create(this, callbacks, allowed) }
+
+                override fun onFinalResult(text: String) {
+                    val active = createdRef
+                    if (requestGen != sessionGeneration || active == null) return
+                    if (dictationClient === active) {
+                        dictationClient = null
+                        active.close()
+                    }
+                    dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
+                    val cleaned = text.trim()
+                    if (cleaned.isNotEmpty()) {
+                        submitText(overrideText = cleaned)
+                    }
+                }
+            }
         )
-        liveConnection = connection
-        ClientDiagnosticsReporter.report("quick_assist", "quick_assist_voice_started", "Started Live voice in fallback overlay", level = "info")
-        try {
-            connection.start()
-            attachedImage.value?.let(connection::setAttachedImage)
-        } catch (_: Exception) {
-            stopVoice()
-            voiceState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, "Не удалось включить голос.")
-        }
+        createdRef = client
+        dictationClient = client
+        ClientDiagnosticsReporter.report("quick_assist", "quick_assist_dictation_started", "Started voice dictation in fallback overlay", level = "info")
+        client.startListening()
     }
 
-    private fun stopVoice() {
-        val current = liveConnection
-        liveConnection = null
+    private fun closeDictation() {
+        val current = dictationClient
+        dictationClient = null
         current?.close()
-        voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Голосовой режим не запущен")
+        dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
     }
 
     private fun openStudySprint(taskId: String) {
-        stopVoice()
+        closeDictation()
+        replySpeaker.stop()
         finish()
         startActivity(
             Intent(this, FullScreenLockActivity::class.java)

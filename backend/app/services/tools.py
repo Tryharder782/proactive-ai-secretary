@@ -657,19 +657,33 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         if sleep_err is not None:
             return sleep_err
         updated = await ctx.repo.reschedule_task_record(ctx.user_id, parsed)
+        next_level = (
+            parsed.next_escalation_level.value
+            if parsed.next_escalation_level is not None
+            else updated.get("escalation_level")
+        )
         outcome.payload = {
             "status": "shifted" if parsed.mode == "shift" else "rescheduled",
             "mode": parsed.mode,
             "task_id": parsed.task_id,
             "new_scheduled_at": parsed.new_scheduled_at_iso,
             "snooze_count": updated["snooze_count"],
-            "next_escalation_level": (
-                parsed.next_escalation_level.value
-                if parsed.next_escalation_level is not None
-                else updated.get("escalation_level")
-            ),
+            "next_escalation_level": next_level,
             "fallback_action": parsed.fallback_action,
         }
+        if next_level is not None:
+            outcome.alarm_directive = AndroidAlarmDirective(
+                task_id=parsed.task_id,
+                trigger_at_epoch_ms=int(new_dt.timestamp() * 1000),
+                escalation_level=EscalationLevelEnum(next_level),
+                tts_kick_script="Пора: " + str(updated.get("title") or "задача"),
+                auto_open_live_mic=True,
+                timer_seconds=None,
+                category=updated.get("category"),
+                duration_min=int(updated.get("duration_min") or 45),
+                has_deadline=bool(updated.get("deadline")),
+                task_status=str(updated.get("status") or ("pending" if parsed.mode == "shift" else "snoozed")),
+            )
         _attach_plan_advisories(outcome.payload, plan)
 
     elif name == "complete_task":

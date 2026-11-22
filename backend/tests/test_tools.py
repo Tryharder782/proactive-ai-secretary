@@ -151,6 +151,8 @@ async def test_each_declared_tool_returns_result_and_side_effects(
         ctx.repo.reschedule_task_record.assert_awaited_once()
         assert result.payload["fallback_action"] == "15 минут учёбы"
         assert result.payload["snooze_count"] == 2
+        assert result.alarm_directive is not None
+        assert result.alarm_directive.task_id == TASK_ID
     elif name == "delegate_homework_worker":
         assert len(result.background_jobs) == 1
         job = result.background_jobs[0]
@@ -189,7 +191,7 @@ async def test_each_declared_tool_returns_result_and_side_effects(
         ctx.repo.get_schedule_planning_snapshot.assert_awaited_once()
         assert result.payload["estimated_duration_min"] == 75
         assert result.payload["sleep_window"] == ctx.persona.daily_routine.sleep_window
-    if name not in {"sync_android_alarm_state", "create_task", "update_task"}:
+    if name not in {"sync_android_alarm_state", "create_task", "update_task", "reschedule_task"}:
         assert result.alarm_directive is None
     if name != "spawn_study_subagent":
         assert result.subagent_session is None
@@ -694,3 +696,70 @@ async def test_answer_question_dispatch_forwards_attached_image(
     no_img = await dispatch("answer_question", {"question": "Сколько будет 2+2?"}, ctx)
     assert no_img.payload["has_image"] is False
     assert fake_answer.await_args.kwargs["image"] is None
+
+
+async def test_reschedule_task_emits_alarm_directive_for_shift_and_bargain(ctx: ToolContext) -> None:
+    ctx.repo.reschedule_task_record = AsyncMock(
+        side_effect=[
+            {
+                "id": TASK_ID,
+                "title": "Забрать вещи со стирки",
+                "category": "life",
+                "status": "pending",
+                "snooze_count": 0,
+                "duration_min": 15,
+                "deadline": None,
+                "escalation_level": "soft_push",
+            },
+            {
+                "id": TASK_ID,
+                "title": "Экзамен",
+                "category": "study_exam",
+                "status": "snoozed",
+                "snooze_count": 2,
+                "duration_min": 90,
+                "deadline": "2026-11-05T10:00:00+09:00",
+                "escalation_level": "fullscreen_lock",
+            },
+        ]
+    )
+    shifted = await dispatch(
+        "reschedule_task",
+        {
+            "task_id": TASK_ID,
+            "new_scheduled_at_iso": "2026-11-05T15:00:00+09:00",
+            "reason": "Перенести на 15:00",
+            "mode": "shift",
+        },
+        ctx,
+    )
+    assert not shifted.is_error
+    assert shifted.payload["status"] == "shifted"
+    assert shifted.alarm_directive is not None
+    assert shifted.alarm_directive.task_id == TASK_ID
+    assert shifted.alarm_directive.escalation_level.value == "soft_push"
+    assert shifted.alarm_directive.category == "life"
+    assert shifted.alarm_directive.duration_min == 15
+    assert shifted.alarm_directive.has_deadline is False
+    assert shifted.alarm_directive.task_status == "pending"
+
+    bargained = await dispatch(
+        "reschedule_task",
+        {
+            "task_id": TASK_ID,
+            "new_scheduled_at_iso": "2026-11-05T16:00:00+09:00",
+            "reason": "Отложу на час",
+            "mode": "bargain",
+            "next_escalation_level": "fullscreen_lock",
+            "fallback_action": "15 минут повторения",
+        },
+        ctx,
+    )
+    assert not bargained.is_error
+    assert bargained.payload["status"] == "rescheduled"
+    assert bargained.alarm_directive is not None
+    assert bargained.alarm_directive.escalation_level.value == "fullscreen_lock"
+    assert bargained.alarm_directive.category == "study_exam"
+    assert bargained.alarm_directive.duration_min == 90
+    assert bargained.alarm_directive.has_deadline is True
+    assert bargained.alarm_directive.task_status == "snoozed"

@@ -1,9 +1,11 @@
 package ai.lifemanager.escalator
 
+import ai.lifemanager.escalator.voice.DictationState
 import ai.lifemanager.escalator.voice.ProactivePowerButtonSession
 import ai.lifemanager.escalator.voice.QuickAssistOverlayActivity
-import ai.lifemanager.escalator.voice.VoiceSessionConnection
 import ai.lifemanager.escalator.voice.VoiceCaptureHost
+import ai.lifemanager.escalator.voice.VoiceDictationCallbacks
+import ai.lifemanager.escalator.voice.VoiceDictationClient
 import android.content.Intent
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -23,10 +25,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import ai.lifemanager.escalator.live.LiveCallbacks
-import ai.lifemanager.escalator.live.LiveEvent
-import ai.lifemanager.escalator.live.LiveConnectionState
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
@@ -49,8 +47,10 @@ class VoiceSessionLifecycleTest {
             ActivityScenario.launch<QuickAssistOverlayActivity>(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)).use { scenario ->
                 scenario.onActivity { host ->
                     session = ProactivePowerButtonSession(host, captureHost = capture) {
-                        object : VoiceSessionConnection {
-                            override fun start() { events.add("start") }
+                        object : VoiceDictationClient {
+                            override fun startListening() { events.add("start") }
+                            override fun stopListening() = Unit
+                            override fun cancel() = Unit
                             override fun close() { events.add("close") }
                         }
                     }
@@ -78,7 +78,12 @@ class VoiceSessionLifecycleTest {
                 scenario.onActivity { host ->
                     session = ProactivePowerButtonSession(host, captureHost = capture) {
                         created.incrementAndGet()
-                        object : VoiceSessionConnection { override fun start() {}; override fun close() {} }
+                        object : VoiceDictationClient {
+                            override fun startListening() {}
+                            override fun stopListening() {}
+                            override fun cancel() {}
+                            override fun close() {}
+                        }
                     }
                     session!!.onCreate(); host.setContentView(session!!.onCreateContentView()); session!!.onShow(null, 0)
                     assertEquals(0, created.get())
@@ -88,69 +93,69 @@ class VoiceSessionLifecycleTest {
         } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }
     }
 
-    @Test fun microphoneToggleMutesAndUnmutesWithoutClosingSession() = runBlocking {
+    @Test fun dictationToggleStopsAndRestartsCleanlyWithinOverlay() = runBlocking {
         var session: ProactivePowerButtonSession? = null
-        val callbacks = AtomicReference<LiveCallbacks>()
-        val micChanges = CopyOnWriteArrayList<Boolean>()
+        val callbacks = AtomicReference<VoiceDictationCallbacks>()
+        val startCount = AtomicInteger()
+        val stopCount = AtomicInteger()
         try {
             ActivityScenario.launch<QuickAssistOverlayActivity>(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)).use { scenario ->
                 scenario.onActivity { host ->
                     session = ProactivePowerButtonSession(host) { received ->
                         callbacks.set(received)
-                        object : VoiceSessionConnection {
-                            override fun start() {}
+                        object : VoiceDictationClient {
+                            override fun startListening() {
+                                startCount.incrementAndGet()
+                                received.onState(DictationState(DictationState.Phase.LISTENING))
+                            }
+                            override fun stopListening() {
+                                stopCount.incrementAndGet()
+                                received.onState(DictationState(DictationState.Phase.IDLE))
+                            }
+                            override fun cancel() {}
                             override fun close() {}
-                            override fun setMicrophoneEnabled(enabled: Boolean) { micChanges.add(enabled) }
                         }
                     }
                     session!!.onCreate(); host.setContentView(session!!.onCreateContentView()); session!!.onShow(null, 0)
                 }
-                waitUntil { callbacks.get() != null }
-                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Подключение"))
-                instrumentation.waitForIdleSync()
-                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Выключить микрофон"))
-                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTING, "Слушаю, подключаю модель…", captureStarted = true))
-                waitUntil { clickText(instrumentation.uiAutomation.rootInActiveWindow, "Выключить микрофон") }
-                assertEquals(listOf(false), micChanges)
-                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Микрофон выключен", inputPaused = true, captureStarted = true))
-                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Включить микрофон") }
-                assertFalse(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Выключить микрофон"))
-                assertTrue(clickText(instrumentation.uiAutomation.rootInActiveWindow, "Включить микрофон"))
-                assertEquals(listOf(false, true), micChanges)
-                callbacks.get().onState(LiveConnectionState(LiveConnectionState.Phase.CONNECTED, "Микрофон включён — можно говорить"))
-                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Выключить микрофон") }
+                waitUntil { callbacks.get() != null && startCount.get() == 1 }
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Слушаю…") }
+                waitUntil { clickContentDescription(instrumentation.uiAutomation.rootInActiveWindow, "Завершить и отправить голос") }
+                assertEquals(1, stopCount.get())
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Ассистент") }
+                waitUntil { clickContentDescription(instrumentation.uiAutomation.rootInActiveWindow, "Голосовой ввод") }
+                waitUntil { startCount.get() == 2 && textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Слушаю…") }
             }
         } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }
     }
 
-    @Test fun recognizedTimerNameRemainsVisibleAfterReplyAndClearsWhenSessionCloses() = runBlocking {
+    @Test fun recognizedPartialTextRemainsVisibleWhileListeningAndClearsWhenSessionCloses() = runBlocking {
         var session: ProactivePowerButtonSession? = null
-        val callbacks = AtomicReference<LiveCallbacks>()
+        val callbacks = AtomicReference<VoiceDictationCallbacks>()
         try {
             ActivityScenario.launch<QuickAssistOverlayActivity>(Intent(Intent.ACTION_ASSIST).setPackage(context.packageName)).use { scenario ->
                 scenario.onActivity { host ->
                     session = ProactivePowerButtonSession(host) { received ->
                         callbacks.set(received)
-                        object : VoiceSessionConnection { override fun start() {}; override fun close() {} }
+                        object : VoiceDictationClient {
+                            override fun startListening() {}
+                            override fun stopListening() {}
+                            override fun cancel() {}
+                            override fun close() {}
+                        }
                     }
                     session!!.onCreate()
                     host.setContentView(session!!.onCreateContentView())
                     session!!.onShow(null, 0)
                 }
                 waitUntil { callbacks.get() != null }
-                callbacks.get().onEvent(LiveEvent.Transcript("user", "Поставь таймер Тест на 30 секунд", finished = true))
-                callbacks.get().onEvent(LiveEvent.Transcript("assistant", "Таймер Тест сохранён", finished = true))
-                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Распознано: Поставь таймер Тест на 30 секунд") }
-                assertTrue(textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Таймер Тест сохранён"))
+                callbacks.get().onState(
+                    DictationState(DictationState.Phase.LISTENING, partialText = "Поставь таймер Тест на 30 секунд")
+                )
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Поставь таймер Тест на 30 секунд") }
                 instrumentation.waitForIdleSync()
-                instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
-                    java.io.File(context.cacheDir, "voice-label-preview.png").outputStream().use {
-                        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
-                    }
-                    bitmap.recycle()
-                }
                 scenario.onActivity { session!!.onHide(); session!!.onShow(null, 0) }
-                waitUntil { !textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Распознано:") }
+                waitUntil { !textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Поставь таймер Тест на 30 секунд") }
             }
         } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }
     }
@@ -166,8 +171,10 @@ class VoiceSessionLifecycleTest {
                 val events = mutableListOf<Lifecycle.Event>()
                 scenario.onActivity { host ->
                     session = ProactivePowerButtonSession(host) { _ ->
-                        object : VoiceSessionConnection {
-                            override fun start() { started.incrementAndGet() }
+                        object : VoiceDictationClient {
+                            override fun startListening() { started.incrementAndGet() }
+                            override fun stopListening() = Unit
+                            override fun cancel() = Unit
                             override fun close() { closed.incrementAndGet() }
                         }
                     }
@@ -189,7 +196,7 @@ class VoiceSessionLifecycleTest {
                     assertEquals(1, started.get())
                     assertEquals(Lifecycle.State.RESUMED, owner.lifecycle.currentState)
                 }
-                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Голосовой разговор") }
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Ассистент") }
                 scenario.onActivity {
                     assertTrue(view.hasComposition)
                     session!!.onHide()
@@ -294,10 +301,22 @@ class VoiceSessionLifecycleTest {
     }
 
     private fun silentSession(sessionContext: android.content.Context) = ProactivePowerButtonSession(sessionContext) { _ ->
-        object : VoiceSessionConnection {
-            override fun start() = Unit
+        object : VoiceDictationClient {
+            override fun startListening() = Unit
+            override fun stopListening() = Unit
+            override fun cancel() = Unit
             override fun close() = Unit
         }
+    }
+
+    private fun clickContentDescription(node: AccessibilityNodeInfo?, desc: String): Boolean {
+        if (node == null) return false
+        if (node.contentDescription?.toString() == desc) {
+            var target: AccessibilityNodeInfo? = node
+            while (target != null && !target.isClickable) target = target.parent
+            return target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
+        return (0 until node.childCount).any { clickContentDescription(node.getChild(it), desc) }
     }
 
     private fun textVisible(node: AccessibilityNodeInfo?, text: String): Boolean {

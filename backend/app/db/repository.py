@@ -821,8 +821,8 @@ class MemoryRepository:
                             fallback_action = COALESCE($3, fallback_action),
                             updated_at = NOW()
                         WHERE id = $4::uuid AND user_id = $5
-                        RETURNING id::text, title, status::text AS status, snooze_count, scheduled_at,
-                            duration_min, escalation_level::text AS escalation_level
+                        RETURNING id::text, title, category::text AS category, status::text AS status, snooze_count,
+                            scheduled_at, deadline, duration_min, escalation_level::text AS escalation_level
                         """,
                         new_dt,
                         args.next_escalation_level.value if args.next_escalation_level is not None else None,
@@ -871,8 +871,8 @@ class MemoryRepository:
                         fallback_action = $3,
                         excuse_history = excuse_history || $4::jsonb
                     WHERE id = $5::uuid AND user_id = $6
-                    RETURNING id::text, title, status::text AS status, snooze_count, scheduled_at,
-                        duration_min, escalation_level::text AS escalation_level
+                    RETURNING id::text, title, category::text AS category, status::text AS status, snooze_count,
+                        scheduled_at, deadline, duration_min, escalation_level::text AS escalation_level
                     """,
                     new_dt,
                     args.next_escalation_level.value,

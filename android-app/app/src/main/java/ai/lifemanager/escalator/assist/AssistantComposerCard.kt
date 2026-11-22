@@ -64,12 +64,22 @@ fun AssistantComposerCard(
     onSubmit: () -> Unit,
     onCancel: () -> Unit,
     onResetSession: (() -> Unit)? = null,
-    onOpenStudySprint: ((String) -> Unit)? = null
+    onOpenStudySprint: ((String) -> Unit)? = null,
+    isListening: Boolean = false,
+    dictationStatus: String? = null,
+    dictationError: Boolean = false,
+    onToggleVoiceInput: (() -> Unit)? = null,
+    isSpeakingReply: Boolean = false,
+    onToggleSpeakReply: (() -> Unit)? = null,
+    lastSubmittedPrompt: String? = null,
+    screenChipLabel: String? = null,
+    screenChipPreview: Bitmap? = null,
+    onAttachScreenChip: (() -> Unit)? = null
 ) {
     val canSend = !busy && (text.isNotBlank() || attachedImage != null)
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        if (reply != null || toolBadge != null || studyTaskId != null || hasActiveSession) {
+        if (reply != null || toolBadge != null || studyTaskId != null || hasActiveSession || !lastSubmittedPrompt.isNullOrBlank()) {
             ObsidianCard(
                 borderColor = when {
                     isToolError -> AssistantPalette.Danger.copy(alpha = 0.55f)
@@ -81,12 +91,21 @@ fun AssistantComposerCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 260.dp)
+                        .heightIn(max = 340.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FleetingThinkingBar(active = false, flareKey = reply ?: toolBadge)
+                    if (!lastSubmittedPrompt.isNullOrBlank()) {
+                        Text(
+                            text = "Вы: $lastSubmittedPrompt",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AssistantPalette.TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     if (reply != null) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -142,7 +161,10 @@ fun AssistantComposerCard(
                             }
                         }
                     }
-                    if (studyTaskId != null && onOpenStudySprint != null || (hasActiveSession && onResetSession != null && !busy)) {
+                    if ((studyTaskId != null && onOpenStudySprint != null) ||
+                        (reply != null && onToggleSpeakReply != null) ||
+                        (hasActiveSession && onResetSession != null && !busy)
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (studyTaskId != null && onOpenStudySprint != null) {
                                 OutlinedButton(
@@ -159,23 +181,68 @@ fun AssistantComposerCard(
                                     )
                                 }
                             }
-                            if (hasActiveSession && onResetSession != null && !busy) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = AssistantPalette.SurfaceElevated,
-                                    border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable(role = Role.Button, onClick = onResetSession)
-                                ) {
-                                    Text(
-                                        text = "Новый диалог",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = AssistantPalette.TextSecondary,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                    )
+                            if ((reply != null && onToggleSpeakReply != null) || (hasActiveSession && onResetSession != null && !busy)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (reply != null && onToggleSpeakReply != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (isSpeakingReply) {
+                                                AssistantPalette.AccentBlue.copy(alpha = 0.16f)
+                                            } else {
+                                                AssistantPalette.SurfaceElevated
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isSpeakingReply) {
+                                                    AssistantPalette.AccentBlue.copy(alpha = 0.55f)
+                                                } else {
+                                                    AssistantPalette.BorderSubtle
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable(role = Role.Button, onClick = onToggleSpeakReply)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isSpeakingReply) AppIcons.Stop else AppIcons.Volume,
+                                                    contentDescription = null,
+                                                    tint = if (isSpeakingReply) AssistantPalette.AccentBlue else AssistantPalette.TextSecondary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = if (isSpeakingReply) "Остановить" else "Озвучить",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = if (isSpeakingReply) AssistantPalette.AccentBlue else AssistantPalette.TextSecondary,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (hasActiveSession && onResetSession != null && !busy) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = AssistantPalette.SurfaceElevated,
+                                            border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable(role = Role.Button, onClick = onResetSession)
+                                        ) {
+                                            Text(
+                                                text = "Новый диалог",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = AssistantPalette.TextSecondary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -184,15 +251,61 @@ fun AssistantComposerCard(
             }
         }
 
+        if (screenChipLabel != null && attachedImage == null && onAttachScreenChip != null) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = AssistantPalette.SurfaceElevated,
+                border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(enabled = !busy, role = Role.Button, onClick = onAttachScreenChip)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    if (screenChipPreview != null) {
+                        Image(
+                            bitmap = screenChipPreview.asImageBitmap(),
+                            contentDescription = "Скриншот экрана",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                        )
+                    } else {
+                        Icon(
+                            imageVector = AppIcons.Sparkle,
+                            contentDescription = null,
+                            tint = AssistantPalette.AccentBlue,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = screenChipLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AssistantPalette.TextPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
         ObsidianCard(
-            borderColor = if (busy) AssistantPalette.AccentIris.copy(alpha = 0.55f) else AssistantPalette.BorderSubtle,
+            borderColor = when {
+                isListening -> AssistantPalette.AccentBlue.copy(alpha = 0.7f)
+                busy -> AssistantPalette.AccentIris.copy(alpha = 0.55f)
+                else -> AssistantPalette.BorderSubtle
+            },
             containerColor = AssistantPalette.Surface
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FleetingThinkingBar(active = busy, flareKey = reply)
+                FleetingThinkingBar(active = busy || isListening, flareKey = reply)
 
                 if (busy) {
                     Row(
@@ -211,6 +324,16 @@ fun AssistantComposerCard(
                             color = AssistantPalette.AccentBlue
                         )
                     }
+                } else if (!dictationStatus.isNullOrBlank()) {
+                    Text(
+                        text = dictationStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            dictationError -> AssistantPalette.Danger
+                            isListening -> AssistantPalette.AccentBlue
+                            else -> AssistantPalette.TextMuted
+                        }
+                    )
                 }
 
                 if (attachedImage != null) {
@@ -298,9 +421,9 @@ fun AssistantComposerCard(
                     ) {
                         if (text.isEmpty()) {
                             Text(
-                                text = "Спросить или поставить задачу…",
+                                text = if (isListening) "Слушаю…" else "Спросить или поставить задачу…",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = AssistantPalette.TextMuted,
+                                color = if (isListening) AssistantPalette.AccentBlue else AssistantPalette.TextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -321,40 +444,74 @@ fun AssistantComposerCard(
                         )
                     }
 
-                    Surface(
-                        shape = CircleShape,
-                        color = when {
-                            busy -> AssistantPalette.SurfaceInteractive
-                            canSend -> AssistantPalette.TextPrimary
-                            else -> AssistantPalette.SurfaceElevated
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (busy) AssistantPalette.Danger.copy(alpha = 0.55f) else AssistantPalette.BorderSubtle
-                        ),
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .semantics {
-                                contentDescription = if (busy) "Остановить запрос" else "Отправить"
+                    if (busy) {
+                        Surface(
+                            shape = CircleShape,
+                            color = AssistantPalette.SurfaceInteractive,
+                            border = BorderStroke(1.dp, AssistantPalette.Danger.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .semantics { contentDescription = "Остановить запрос" }
+                                .clickable(role = Role.Button, onClick = onCancel)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AppIcons.Stop,
+                                    contentDescription = null,
+                                    tint = AssistantPalette.Danger,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                            .clickable(
-                                enabled = busy || canSend,
-                                role = Role.Button,
-                                onClick = if (busy) onCancel else onSubmit
-                            )
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (busy) AppIcons.Stop else AppIcons.ArrowUp,
-                                contentDescription = null,
-                                tint = when {
-                                    busy -> AssistantPalette.Danger
-                                    canSend -> AssistantPalette.Canvas
-                                    else -> AssistantPalette.TextMuted
-                                },
-                                modifier = Modifier.size(18.dp)
-                            )
+                        }
+                    } else {
+                        if (onToggleVoiceInput != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isListening) AssistantPalette.AccentBlue else AssistantPalette.SurfaceElevated,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isListening) AssistantPalette.AccentBlue else AssistantPalette.BorderSubtle
+                                ),
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .semantics {
+                                        contentDescription = if (isListening) "Завершить и отправить голос" else "Голосовой ввод"
+                                    }
+                                    .clickable(role = Role.Button, onClick = onToggleVoiceInput)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.Mic,
+                                        contentDescription = null,
+                                        tint = if (isListening) AssistantPalette.Canvas else AssistantPalette.TextPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (canSend && !isListening) {
+                            Surface(
+                                shape = CircleShape,
+                                color = AssistantPalette.TextPrimary,
+                                border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .semantics { contentDescription = "Отправить" }
+                                    .clickable(role = Role.Button, onClick = onSubmit)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.ArrowUp,
+                                        contentDescription = null,
+                                        tint = AssistantPalette.Canvas,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

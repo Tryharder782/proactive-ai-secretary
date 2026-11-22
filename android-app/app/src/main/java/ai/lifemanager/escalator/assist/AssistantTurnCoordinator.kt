@@ -8,6 +8,7 @@ import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -148,6 +149,12 @@ object AssistantTurnCoordinator {
             .filter { it.timerSeconds != null }
         if (timers.isNotEmpty()) {
             return if (timers.size == 1) "Таймер сохранён на телефоне" else "Сохранено таймеров: ${timers.size}"
+        }
+        val toolNames = response.executedActions.mapNotNull { entry ->
+            (entry["tool"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        }.toSet()
+        if ("reschedule_task" in toolNames && (response.alarmDirective != null || response.alarmDirectives.isNotEmpty())) {
+            return "Задача перенесена и будильник обновлён"
         }
         if (response.alarmDirective != null || response.alarmDirectives.isNotEmpty()) {
             return "Напоминание / будильник сохранён на телефоне"

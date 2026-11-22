@@ -433,3 +433,52 @@ async def test_dispatcher_background_job_is_scheduled_by_rest(
     worker.assert_awaited_once()
     assert worker.await_args.args[0] == USER_ID
     assert worker.await_args.kwargs == {"state": state, "generation": USER_ID}
+
+
+async def test_voice_turn_with_image_forwards_attached_image_to_answer_question_tool(
+    state: AppState, tool_app: tuple[FastAPI, Mock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import base64
+    from app.services import tools
+
+    app, _ = tool_app
+    png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\norchestrator-img").decode("ascii")
+    fake_answer = AsyncMock(return_value={"route": "answer", "answer": "На экране список задач."})
+    monkeypatch.setattr(tools, "answer_question", fake_answer)
+
+    state.genai_client = FakeLLMClient(
+        [
+            {
+                "id": "img-step-1",
+                "status": "requires_action",
+                "steps": [
+                    {
+                        "type": "function_call",
+                        "id": "aq-img",
+                        "name": "answer_question",
+                        "arguments": {"question": "Что на экране?"},
+                    }
+                ],
+            },
+            completed("img-step-2", "На экране список задач."),
+        ]
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": "Bearer test-device-token"},
+    ) as http:
+        resp = await http.post(
+            "/api/v1/orchestrator/voice-turn",
+            json={
+                "voice_transcript": "Что на экране и поставь задачу?",
+                "previous_interaction_id": "prev-1",
+                "image_base64": png_b64,
+                "image_mime_type": "image/png",
+                "synthesize_reply_audio": False,
+            },
+        )
+    assert resp.status_code == 200
+    assert resp.json()["spoken_reply"] == "На экране список задач."
+    fake_answer.assert_awaited_once()
+    assert fake_answer.await_args.kwargs["image"] == (png_b64, "image/png")

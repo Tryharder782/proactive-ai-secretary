@@ -6,16 +6,11 @@ import ai.lifemanager.escalator.assist.AssistantTurnOutcome
 import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.assist.ImageAttachmentResult
 import ai.lifemanager.escalator.assist.ImageEncoder
-import ai.lifemanager.escalator.assist.LiveActionFormatter
+import ai.lifemanager.escalator.assist.ReplySpeaker
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.escalation.FullScreenLockActivity
 import ai.lifemanager.escalator.escalation.TodayTaskAlarmSync
-import ai.lifemanager.escalator.live.LiveClientProvider
-import ai.lifemanager.escalator.live.LiveConnection
-import ai.lifemanager.escalator.live.LiveConnectionState
-import ai.lifemanager.escalator.live.LiveConversation
-import ai.lifemanager.escalator.live.LiveToolAction
 import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
 import ai.lifemanager.escalator.materials.StudyMaterialsScreen
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
@@ -31,6 +26,10 @@ import ai.lifemanager.escalator.onboarding.SetupCapability
 import ai.lifemanager.escalator.onboarding.SetupItem
 import ai.lifemanager.escalator.onboarding.SetupScreen
 import ai.lifemanager.escalator.tasks.TodayTasksScreen
+import ai.lifemanager.escalator.voice.AndroidVoiceDictationClient
+import ai.lifemanager.escalator.voice.DictationState
+import ai.lifemanager.escalator.voice.VoiceDictationCallbacks
+import ai.lifemanager.escalator.voice.VoiceDictationClient
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -88,13 +87,11 @@ class MainActivity : ComponentActivity() {
     private val activeStudyTaskId = mutableStateOf<String?>(null)
     private var textJob: Job? = null
 
-    private var liveConnection: LiveConnection? = null
-    private val voiceState = mutableStateOf(LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Нажмите, чтобы говорить"))
-    private val voiceTranscript = mutableStateOf("")
-    private val voiceRecognizedPhrase = mutableStateOf<String?>(null)
-    private val voiceToolBadge = mutableStateOf<String?>(null)
-    private val voiceToolFailed = mutableStateOf(false)
-    private val voiceStudyTaskId = mutableStateOf<String?>(null)
+    private var dictationClient: VoiceDictationClient? = null
+    private val dictationState = mutableStateOf(DictationState())
+    private val lastSubmittedPrompt = mutableStateOf<String?>(null)
+    private val isSpeakingReply = mutableStateOf(false)
+    private val replySpeaker by lazy { ReplySpeaker(applicationContext) { isSpeakingReply.value = it } }
 
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         busy.value = false
@@ -229,32 +226,27 @@ class MainActivity : ComponentActivity() {
                     textToolError = textToolError.value,
                     hasActiveTextSession = previousInteractionId.value != null,
                     activeStudyTaskId = activeStudyTaskId.value,
-                    voiceState = voiceState.value,
-                    voiceTranscript = voiceTranscript.value,
-                    voiceRecognizedPhrase = voiceRecognizedPhrase.value,
-                    voiceToolBadge = voiceToolBadge.value,
-                    voiceToolFailed = voiceToolFailed.value,
-                    voiceStudyTaskId = voiceStudyTaskId.value,
+                    dictationState = dictationState.value,
+                    lastSubmittedPrompt = lastSubmittedPrompt.value,
+                    isSpeakingReply = isSpeakingReply.value,
                     snackbarMessage = message.value,
                     onAttachImage = ::launchImagePicker,
                     onClearImage = ::clearAttachedImage,
-                    onSubmitText = ::submitAssistantText,
+                    onSubmitText = { submitAssistantText() },
                     onCancelText = ::cancelAssistantText,
                     onResetTextSession = {
+                        replySpeaker.stop()
                         previousInteractionId.value = null
+                        lastSubmittedPrompt.value = null
                         textToolBadge.value = null
                         textToolError.value = false
                         activeStudyTaskId.value = null
                         textReply.value = null
                         attachmentStatus.value = null
                     },
-                    onStartVoice = ::startVoiceConversation,
-                    onStopVoice = ::stopVoiceConversation,
-                    onToggleMicrophone = {
-                        val active = liveConnection
-                        if (active == null) startVoiceConversation()
-                        else active.setMicrophoneEnabled(voiceState.value.inputPaused)
-                    },
+                    onToggleVoiceInput = ::toggleVoiceInput,
+                    onStopDictation = { closeDictation() },
+                    onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
                     onOpenStudySprint = ::openStudySprint,
                     onOpenTodayTasks = {
                         message.value = null
@@ -262,14 +254,9 @@ class MainActivity : ComponentActivity() {
                         showTodayTasks.value = true
                         refreshTodayTasks()
                     },
-                    onOpenMaterials = {
-                        message.value = null
-                        showTodayTasks.value = false
-                        showMaterials.value = true
-                        refreshMaterials()
-                    },
                     onOpenSetup = {
-                        stopVoiceConversation()
+                        closeDictation()
+                        replySpeaker.stop()
                         message.value = null
                         userOpenedSetup.value = true
                         showSetup.value = true
@@ -327,13 +314,15 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        stopVoiceConversation()
+        closeDictation()
+        replySpeaker.stop()
         super.onPause()
     }
 
     override fun onDestroy() {
         textJob?.cancel()
-        stopVoiceConversation()
+        closeDictation()
+        replySpeaker.close()
         clearAttachedImage()
         super.onDestroy()
     }
@@ -368,8 +357,7 @@ class MainActivity : ComponentActivity() {
                         clearAttachedImage()
                         attachedImage.value = encoded.payload
                         attachedPreview.value = encoded.preview
-                        attachmentStatus.value = if (liveConnection != null) "Изображение прикреплено (голос и текст)" else null
-                        liveConnection?.setAttachedImage(encoded.payload)
+                        attachmentStatus.value = null
                     }
                     is ImageAttachmentResult.Failed -> {
                         attachmentStatus.value = encoded.message
@@ -386,20 +374,20 @@ class MainActivity : ComponentActivity() {
         attachedPreview.value = null
         attachedImage.value = null
         attachmentStatus.value = null
-        liveConnection?.setAttachedImage(null)
     }
 
-    private fun submitAssistantText() {
+    private fun submitAssistantText(overrideText: String? = null) {
         if (textBusy.value) return
         val currentImage = attachedImage.value
-        val currentText = assistantTextInput.value
-        if (currentText.isBlank() && currentImage == null) {
+        val currentText = (overrideText ?: assistantTextInput.value).trim()
+        if (currentText.isEmpty() && currentImage == null) {
             message.value = "Введите вопрос или прикрепите скриншот."
             return
         }
-        if (voiceState.value.isRunning) {
-            stopVoiceConversation()
-        }
+        closeDictation()
+        replySpeaker.stop()
+        lastSubmittedPrompt.value = currentText.ifEmpty { "Вопрос по изображению" }
+        assistantTextInput.value = ""
         textBusy.value = true
         textToolBadge.value = null
         textToolError.value = false
@@ -423,7 +411,6 @@ class MainActivity : ComponentActivity() {
                         textToolBadge.value = outcome.toolBadge
                         textToolError.value = outcome.warningMessage != null
                         if (outcome.studyTaskId != null) activeStudyTaskId.value = outcome.studyTaskId
-                        assistantTextInput.value = ""
                         clearAttachedImage()
                     }
                     is AssistantTurnOutcome.Cancelled -> {
@@ -450,74 +437,67 @@ class MainActivity : ComponentActivity() {
         textBusy.value = false
     }
 
-    private fun startVoiceConversation() {
-        if (liveConnection != null) return
+    private fun toggleVoiceInput() {
+        val current = dictationClient
+        if (dictationState.value.isListening && current != null) {
+            current.stopListening()
+            return
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             ClientDiagnosticsReporter.report("main_home", "voice_mic_permission_missing", "RECORD_AUDIO denied", level = "warning")
             message.value = getString(R.string.alarm_microphone_permission_needed)
-            userOpenedSetup.value = true
-            showSetup.value = true
+            permissionRequest.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        val allowed = {
-            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        }
-        voiceRecognizedPhrase.value = null
-        voiceTranscript.value = ""
-        val connection = LiveConversation(
-            context = this,
-            lockedTaskId = null,
-            kickScript = "Помоги с текущим запросом.",
-            recordingAllowed = allowed,
-            onTranscript = {
-                if (it.startsWith("Вы: ")) voiceRecognizedPhrase.value = it.removePrefix("Вы: ").take(2048)
-                voiceTranscript.value = it
-            },
-            onState = { state ->
-                voiceState.value = state
-                if (state.phase in setOf(
-                        LiveConnectionState.Phase.ERROR,
-                        LiveConnectionState.Phase.ENDED,
-                        LiveConnectionState.Phase.STOPPED
-                    )
-                ) {
-                    liveConnection = null
+        if (dictationClient != null || textBusy.value) return
+        replySpeaker.stop()
+        var createdRef: VoiceDictationClient? = null
+        val client = AndroidVoiceDictationClient(
+            applicationContext,
+            object : VoiceDictationCallbacks {
+                override fun onState(state: DictationState) {
+                    val active = createdRef
+                    if (active == null || active !== dictationClient) return
+                    dictationState.value = state
+                    if (state.isListening && state.partialText.isNotBlank()) {
+                        assistantTextInput.value = state.partialText
+                    }
+                    if (!state.isListening) {
+                        dictationClient = null
+                        active.close()
+                    }
                 }
-            },
-            onAction = { action ->
-                voiceToolFailed.value = action is LiveToolAction.Rejected
-                if (action is LiveToolAction.StudyStarted) voiceStudyTaskId.value = action.session.taskId
-                if (action is LiveToolAction.QuestionAnswered) textReply.value = action.answer
-                voiceToolBadge.value = LiveActionFormatter.formatBadge(action)
-            },
-            createConnection = { callbacks -> LiveClientProvider.create(this, callbacks, allowed) }
+
+                override fun onFinalResult(text: String) {
+                    val active = createdRef ?: return
+                    if (dictationClient === active) {
+                        dictationClient = null
+                        active.close()
+                    }
+                    dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
+                    val cleaned = text.trim()
+                    if (cleaned.isNotEmpty()) {
+                        submitAssistantText(overrideText = cleaned)
+                    }
+                }
+            }
         )
-        liveConnection = connection
-        ClientDiagnosticsReporter.report("main_home", "home_voice_started", "Started Live voice from assistant home", level = "info")
-        try {
-            connection.start()
-            attachedImage.value?.let(connection::setAttachedImage)
-        } catch (_: Exception) {
-            stopVoiceConversation()
-            voiceState.value = LiveConnectionState(LiveConnectionState.Phase.ERROR, "Не удалось запустить голосовой режим.")
-        }
+        createdRef = client
+        dictationClient = client
+        ClientDiagnosticsReporter.report("main_home", "home_dictation_started", "Started voice dictation from assistant home", level = "info")
+        client.startListening()
     }
 
-    private fun stopVoiceConversation() {
-        val current = liveConnection
-        liveConnection = null
+    private fun closeDictation() {
+        val current = dictationClient
+        dictationClient = null
         current?.close()
-        voiceTranscript.value = ""
-        voiceRecognizedPhrase.value = null
-        voiceToolBadge.value = null
-        voiceToolFailed.value = false
-        voiceStudyTaskId.value = null
-        voiceState.value = LiveConnectionState(LiveConnectionState.Phase.STOPPED, "Нажмите, чтобы говорить")
+        dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
     }
 
     private fun openStudySprint(taskId: String) {
-        stopVoiceConversation()
+        closeDictation()
+        replySpeaker.stop()
         startActivity(
             Intent(this, FullScreenLockActivity::class.java)
                 .putExtra(EscalationAlarmScheduler.EXTRA_TASK_ID, taskId)

@@ -317,6 +317,29 @@ object AppIcons {
         }
     }
 
+    val Volume: ImageVector by lazy {
+        strokeIcon("Volume") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(11f, 5f)
+                lineTo(6.5f, 8.8f)
+                horizontalLineTo(3.5f)
+                verticalLineTo(15.2f)
+                horizontalLineTo(6.5f)
+                lineTo(11f, 19f)
+                close()
+                moveTo(15.2f, 8.8f)
+                arcTo(4.5f, 4.5f, 0f, false, true, 15.2f, 15.2f)
+                moveTo(18f, 6.2f)
+                arcTo(8.2f, 8.2f, 0f, false, true, 18f, 17.8f)
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,
