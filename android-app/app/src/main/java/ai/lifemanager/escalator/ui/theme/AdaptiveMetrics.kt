@@ -36,7 +36,7 @@ data class AdaptiveMetrics(
                     else -> 72.dp
                 },
                 overlayOrbSize = if (tall) 72.dp else 62.dp,
-                sheetMaxHeight = (maxHeight * 0.78f).coerceIn(320.dp, 640.dp),
+                sheetMaxHeight = (maxHeight * 0.78f).coerceIn(220.dp.coerceAtMost(maxHeight), maxHeight.coerceAtMost(640.dp)),
                 maxContentWidth = 540.dp,
                 isCompactWidth = compactWidth,
                 isTall = tall

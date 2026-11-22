@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -32,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,25 +80,39 @@ fun AssistantComposerCard(
     lastSubmittedPrompt: String? = null,
     screenChipLabel: String? = null,
     screenChipPreview: Bitmap? = null,
-    onAttachScreenChip: (() -> Unit)? = null
+    onAttachScreenChip: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    fillAvailableHeight: Boolean = false
 ) {
     val canSend = !busy && (text.isNotBlank() || attachedImage != null)
+    val replyScrollState = rememberScrollState()
+    LaunchedEffect(reply, lastSubmittedPrompt) {
+        replyScrollState.scrollTo(0)
+    }
+    val hasReplyCard = reply != null ||
+        toolBadge != null ||
+        studyTaskId != null ||
+        hasActiveSession ||
+        !lastSubmittedPrompt.isNullOrBlank()
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        if (reply != null || toolBadge != null || studyTaskId != null || hasActiveSession || !lastSubmittedPrompt.isNullOrBlank()) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = modifier.fillMaxWidth()) {
+        if (hasReplyCard) {
             ObsidianCard(
                 borderColor = when {
                     isToolError -> AssistantPalette.Danger.copy(alpha = 0.55f)
                     reply != null -> AssistantPalette.BorderStrong
                     else -> AssistantPalette.BorderSubtle
                 },
-                containerColor = AssistantPalette.Surface
+                containerColor = AssistantPalette.Surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = fillAvailableHeight)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 340.dp)
-                        .verticalScroll(rememberScrollState())
+                        .then(if (fillAvailableHeight) Modifier.fillMaxHeight() else Modifier)
+                        .verticalScroll(replyScrollState)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -105,7 +122,7 @@ fun AssistantComposerCard(
                             text = "Вы: $lastSubmittedPrompt",
                             style = MaterialTheme.typography.bodySmall,
                             color = AssistantPalette.TextSecondary,
-                            maxLines = 2,
+                            maxLines = if (fillAvailableHeight) Int.MAX_VALUE else 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -252,6 +269,8 @@ fun AssistantComposerCard(
                     }
                 }
             }
+        } else if (fillAvailableHeight) {
+            Spacer(modifier = Modifier.weight(1f))
         }
 
         if (screenChipLabel != null && attachedImage == null && onAttachScreenChip != null) {

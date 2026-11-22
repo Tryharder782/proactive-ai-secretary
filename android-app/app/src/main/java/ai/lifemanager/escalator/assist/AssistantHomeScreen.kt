@@ -201,13 +201,13 @@ fun AssistantHomeScreen(
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (!hasTextPanel) {
+                    if (!hasTextPanel) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -301,7 +301,9 @@ fun AssistantHomeScreen(
                         onToggleVoiceInput = onToggleVoiceInput,
                         isSpeakingReply = isSpeakingReply,
                         onToggleSpeakReply = onToggleSpeakReply,
-                        lastSubmittedPrompt = lastSubmittedPrompt
+                        lastSubmittedPrompt = lastSubmittedPrompt,
+                        modifier = if (hasTextPanel) Modifier.weight(1f) else Modifier,
+                        fillAvailableHeight = hasTextPanel
                     )
                 }
             }

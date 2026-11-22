@@ -17,6 +17,8 @@ import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.onboarding.OnboardingSettings
+import ai.lifemanager.escalator.ui.theme.AssistantPalette
+import ai.lifemanager.escalator.voice.ui.DraggableExpandableSheet
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -29,25 +31,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
@@ -77,6 +69,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private var submitJob: Job? = null
     private var awaitingImagePicker = false
     private var sessionGeneration = 0L
+    private val sessionGenerationState = mutableLongStateOf(0L)
 
     private var dictationClient: VoiceDictationClient? = null
     private val dictationState = mutableStateOf(DictationState())
@@ -103,84 +96,77 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         }
         setContent {
             AssistantTheme {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .imePadding(),
-                    contentAlignment = Alignment.BottomCenter
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        shape = androidx.compose.material3.MaterialTheme.shapes.large
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .padding(20.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(stringResource(R.string.app_name), style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
-                            if (!coreSetupComplete.value) {
-                                Text(
-                                    stringResource(R.string.assist_setup_message),
-                                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            AssistantComposerCard(
-                                text = textInput.value,
-                                onTextChange = { textInput.value = it },
-                                attachedImage = attachedImage.value,
-                                previewBitmap = previewBitmap.value,
-                                attachmentStatus = attachmentStatus.value,
-                                busy = textBusy.value,
-                                reply = textReply.value,
-                                toolBadge = toolBadge.value,
-                                isToolError = toolError.value,
-                                hasActiveSession = previousInteractionId.value != null,
-                                studyTaskId = studyTaskId.value,
-                                primaryAttachLabel = "Фото / скриншот",
-                                onFieldFocused = { closeDictation() },
-                                onAttachAction = ::launchPicker,
-                                onClearAttachment = ::clearAttachment,
-                                onSubmit = { submitText() },
-                                onCancel = ::cancelSubmit,
-                                onResetSession = {
-                                    replySpeaker.stop()
-                                    previousInteractionId.value = null
-                                    lastSubmittedPrompt.value = null
-                                    toolBadge.value = null
-                                    toolError.value = false
-                                    textReply.value = null
-                                    studyTaskId.value = null
-                                    attachmentStatus.value = null
-                                },
-                                onOpenStudySprint = ::openStudySprint,
-                                isListening = dictationState.value.isListening,
-                                dictationStatus = if (dictationState.value.isListening) "Слушаю…" else dictationState.value.message,
-                                dictationError = dictationState.value.phase == DictationState.Phase.ERROR,
-                                onToggleVoiceInput = ::toggleVoiceInput,
-                                isSpeakingReply = isSpeakingReply.value,
-                                onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
-                                lastSubmittedPrompt = lastSubmittedPrompt.value
+                DraggableExpandableSheet(
+                    resetKey = sessionGenerationState.longValue,
+                    onDismiss = ::finishOverlay,
+                    scrimAlpha = 0.55f,
+                    headerContent = {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
+                            color = AssistantPalette.TextPrimary
+                        )
+                    },
+                    bodyContent = { fillExpanded ->
+                        if (!coreSetupComplete.value) {
+                            Text(
+                                text = stringResource(R.string.assist_setup_message),
+                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                OutlinedButton(onClick = ::openMainActivity, modifier = Modifier.weight(1f)) {
-                                    Text(if (coreSetupComplete.value) "Открыть приложение" else stringResource(R.string.assist_open_settings))
-                                }
-                                TextButton(onClick = ::finishOverlay) {
-                                    Text(stringResource(R.string.assist_close))
-                                }
+                        }
+                        AssistantComposerCard(
+                            text = textInput.value,
+                            onTextChange = { textInput.value = it },
+                            attachedImage = attachedImage.value,
+                            previewBitmap = previewBitmap.value,
+                            attachmentStatus = attachmentStatus.value,
+                            busy = textBusy.value,
+                            reply = textReply.value,
+                            toolBadge = toolBadge.value,
+                            isToolError = toolError.value,
+                            hasActiveSession = previousInteractionId.value != null,
+                            studyTaskId = studyTaskId.value,
+                            primaryAttachLabel = "Фото / скриншот",
+                            onFieldFocused = { closeDictation() },
+                            onAttachAction = ::launchPicker,
+                            onClearAttachment = ::clearAttachment,
+                            onSubmit = { submitText() },
+                            onCancel = ::cancelSubmit,
+                            onResetSession = {
+                                replySpeaker.stop()
+                                previousInteractionId.value = null
+                                lastSubmittedPrompt.value = null
+                                toolBadge.value = null
+                                toolError.value = false
+                                textReply.value = null
+                                studyTaskId.value = null
+                                attachmentStatus.value = null
+                            },
+                            onOpenStudySprint = ::openStudySprint,
+                            isListening = dictationState.value.isListening,
+                            dictationStatus = if (dictationState.value.isListening) "Слушаю…" else dictationState.value.message,
+                            dictationError = dictationState.value.phase == DictationState.Phase.ERROR,
+                            onToggleVoiceInput = ::toggleVoiceInput,
+                            isSpeakingReply = isSpeakingReply.value,
+                            onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
+                            lastSubmittedPrompt = lastSubmittedPrompt.value,
+                            modifier = Modifier.weight(1f, fill = fillExpanded),
+                            fillAvailableHeight = fillExpanded
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(onClick = ::openMainActivity, modifier = Modifier.weight(1f)) {
+                                Text(if (coreSetupComplete.value) "Открыть приложение" else stringResource(R.string.assist_open_settings))
+                            }
+                            TextButton(onClick = ::finishOverlay) {
+                                Text(stringResource(R.string.assist_close))
                             }
                         }
                     }
-                }
+                )
             }
         }
     }
@@ -216,6 +202,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
 
     override fun onDestroy() {
         sessionGeneration += 1L
+        sessionGenerationState.longValue = sessionGeneration
         submitJob?.cancel()
         closeDictation()
         replySpeaker.close()
@@ -231,6 +218,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
 
     private fun resetOverlayState() {
         sessionGeneration += 1L
+        sessionGenerationState.longValue = sessionGeneration
         submitJob?.cancel()
         submitJob = null
         replySpeaker.stop()
