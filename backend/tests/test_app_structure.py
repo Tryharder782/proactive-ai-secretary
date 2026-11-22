@@ -120,6 +120,12 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     }
     today_resp_schema = actual["components"]["schemas"].pop("TodayTasksResponse")
     assert set(today_resp_schema["required"]) == {"timezone", "current_resistance_level"}
+    overview_route = actual["paths"].pop("/api/v1/tasks/overview")["get"]
+    assert overview_route["security"] == [{"HTTPBearer": []}]
+    overview_item_schema = actual["components"]["schemas"].pop("OverviewTaskItem")
+    assert "completed_at_local_iso" in json.dumps(overview_item_schema)
+    overview_resp_schema = actual["components"]["schemas"].pop("TasksOverviewResponse")
+    assert set(overview_resp_schema["required"]) == {"timezone", "generated_at_local_iso"}
     review_route = actual["paths"].pop("/api/v1/tasks/{task_id}/artifact/review")["post"]
     assert review_route["security"] == [{"HTTPBearer": []}]
     review_schema = actual["components"]["schemas"].pop("HomeworkReviewResponse")

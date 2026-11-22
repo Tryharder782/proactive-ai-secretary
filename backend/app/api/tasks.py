@@ -17,6 +17,7 @@ from app.api.contracts import (
     SnoozeTaskRequest,
     StartTaskRequest,
     TaskLifecycleResponse,
+    TasksOverviewResponse,
     TodayTasksResponse,
     UpdateTaskRequest,
 )
@@ -46,6 +47,19 @@ async def handle_get_today_tasks(
     repo = MemoryRepository(pool)
     payload = await repo.list_today_tasks(user_id)
     return TodayTasksResponse.model_validate(payload)
+
+
+@router.get("/api/v1/tasks/overview", response_model=TasksOverviewResponse)
+async def handle_get_tasks_overview(
+    days_back: int = Query(default=7, ge=1, le=30),
+    days_ahead: int = Query(default=7, ge=1, le=14),
+    pool: asyncpg.Pool = Depends(get_db),
+    user_id: UUID = Depends(get_user_id),
+) -> TasksOverviewResponse:
+    """Returns weekly planned/active, completed, and missed tasks after expiring overdue items."""
+    repo = MemoryRepository(pool)
+    payload = await repo.list_tasks_overview(user_id, days_back=days_back, days_ahead=days_ahead)
+    return TasksOverviewResponse.model_validate(payload)
 
 
 @router.post("/api/v1/tasks/{task_id}/complete", response_model=TaskLifecycleResponse)

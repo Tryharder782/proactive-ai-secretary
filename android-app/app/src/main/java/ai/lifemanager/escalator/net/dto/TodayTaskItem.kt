@@ -18,7 +18,8 @@ data class TodayTaskItem(
     @SerialName("fallback_action") val fallbackAction: String? = null,
     @SerialName("delegatable_to_ai") val delegatableToAi: Boolean = false,
     @SerialName("homework_ready") val homeworkReady: Boolean = false,
-    @SerialName("recurrence_rule") val recurrenceRule: String? = null
+    @SerialName("recurrence_rule") val recurrenceRule: String? = null,
+    @SerialName("completed_at_local_iso") val completedAtLocalIso: String? = null
 ) {
     init {
         require(id.isNotBlank() && title.isNotBlank() && scheduledAtLocalIso.isNotBlank() && durationMin > 0)

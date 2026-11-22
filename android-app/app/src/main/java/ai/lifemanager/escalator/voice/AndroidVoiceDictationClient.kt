@@ -63,8 +63,10 @@ class AndroidVoiceDictationClient(
                 putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1300L)
             }
             try {
+                DictationBeepSuppressor.suppress(appContext)
                 engine.startListening(intent)
             } catch (exc: Exception) {
+                DictationBeepSuppressor.scheduleRestore(appContext)
                 listening = false
                 destroyRecognizer()
                 ClientDiagnosticsReporter.report(
@@ -98,6 +100,7 @@ class AndroidVoiceDictationClient(
             stoppedByUser = false
             lastPartialText = ""
             runCatching { recognizer?.cancel() }
+            DictationBeepSuppressor.scheduleRestore(appContext)
             callbacks.onState(DictationState(phase = DictationState.Phase.IDLE))
         }
     }
@@ -110,6 +113,7 @@ class AndroidVoiceDictationClient(
             stoppedByUser = false
             lastPartialText = ""
             destroyRecognizer()
+            DictationBeepSuppressor.scheduleRestore(appContext)
         }
     }
 
@@ -171,6 +175,7 @@ class AndroidVoiceDictationClient(
             if (closed || !listening) return
             listening = false
             stoppedByUser = false
+            DictationBeepSuppressor.scheduleRestore(appContext)
             val finalText = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
@@ -191,6 +196,7 @@ class AndroidVoiceDictationClient(
             val recoveredPartial = lastPartialText
             stoppedByUser = false
             lastPartialText = ""
+            DictationBeepSuppressor.scheduleRestore(appContext)
 
             if (error == SpeechRecognizer.ERROR_CLIENT && userStopped) {
                 callbacks.onState(DictationState(phase = DictationState.Phase.IDLE))

@@ -117,3 +117,39 @@ async def test_cleanup_cancellation_propagates(state: AppState, monkeypatch: pyt
     monkeypatch.setattr(scheduler, "MemoryRepository", Mock(return_value=Mock(purge_expired_interactions=purge)))
     with pytest.raises(asyncio.CancelledError):
         await scheduler.cleanup_expired_sessions(state)
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+async def test_expire_missed_tasks_cycle_isolates_errors(
+    state: AppState,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    timeout: bool,
+) -> None:
+    async def blocked() -> int:
+        await asyncio.Event().wait()
+        return 0
+
+    expire = AsyncMock(side_effect=blocked if timeout else OSError("private task detail"))
+    monkeypatch.setattr(scheduler, "MemoryRepository", Mock(return_value=Mock(expire_missed_tasks_all_users=expire)))
+    monkeypatch.setattr(scheduler, "CLEANUP_TIMEOUT_SECONDS", 0.01)
+
+    await scheduler.expire_missed_tasks_cycle(state)
+    assert "Missed task expiry failed" in caplog.text and "private task detail" not in caplog.text
+
+
+async def test_expire_missed_tasks_cycle_calls_repo_and_propagates_cancellation(
+    state: AppState,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expire_ok = AsyncMock(return_value=2)
+    monkeypatch.setattr(scheduler, "MemoryRepository", Mock(return_value=Mock(expire_missed_tasks_all_users=expire_ok)))
+    await scheduler.expire_missed_tasks_cycle(state)
+    expire_ok.assert_awaited_once_with()
+
+    expire_cancel = AsyncMock(side_effect=asyncio.CancelledError())
+    monkeypatch.setattr(
+        scheduler, "MemoryRepository", Mock(return_value=Mock(expire_missed_tasks_all_users=expire_cancel))
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await scheduler.expire_missed_tasks_cycle(state)

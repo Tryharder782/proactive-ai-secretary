@@ -1,9 +1,9 @@
 package ai.lifemanager.escalator.tasks
 
 import ai.lifemanager.escalator.net.dto.EscalationLevel
-import ai.lifemanager.escalator.net.dto.ScheduleBriefingResponse
+import ai.lifemanager.escalator.net.dto.TasksOverviewResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
-import ai.lifemanager.escalator.net.dto.TodayTasksResponse
+import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer.MainTab
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
@@ -17,30 +17,28 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -61,29 +59,33 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 
 @Composable
 fun TodayTasksScreen(
-    state: TodayTasksResponse?,
-    briefing: ScheduleBriefingResponse? = null,
+    overview: TasksOverviewResponse?,
     busy: Boolean,
     message: String?,
-    activeDraftTaskTitle: String? = null,
-    activeDraftMarkdown: String? = null,
     onRefresh: () -> Unit,
-    onOpenHomeworkDraft: (TodayTaskItem) -> Unit = {},
-    onMarkHomeworkReviewed: () -> Unit = {},
-    onCloseHomeworkDraft: () -> Unit = {},
     onStartTask: (TodayTaskItem) -> Unit = {},
     onCompleteTask: (TodayTaskItem, String?) -> Unit = { _, _ -> },
     onCancelTask: (TodayTaskItem) -> Unit = {},
     onBack: () -> Unit
 ) {
     val snackbar = remember { SnackbarHostState() }
+    var activeTab by remember { mutableStateOf(MainTab.PLAN) }
+    var selectedPlanDate by remember { mutableStateOf<LocalDate?>(null) }
     var confirmingTask by remember { mutableStateOf<TodayTaskItem?>(null) }
     var confirmNote by remember { mutableStateOf("") }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
+
+    val organized = remember(overview, selectedPlanDate) {
+        overview?.let { TaskOverviewOrganizer.organize(it, selectedPlanDate) }
+    }
 
     AssistantTheme {
         Scaffold(
@@ -108,7 +110,7 @@ fun TodayTasksScreen(
                         horizontal = metrics.horizontalPadding,
                         vertical = metrics.verticalPadding
                     ),
-                    verticalArrangement = Arrangement.spacedBy(metrics.sectionGap)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
                         Row(
@@ -128,15 +130,20 @@ fun TodayTasksScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "План и задачи",
+                                        text = "Задачи",
                                         style = MaterialTheme.typography.headlineSmall,
                                         color = AssistantPalette.TextPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    state?.let {
+                                    organized?.let { org ->
+                                        val summaryLine = if (org.activeCount > 0) {
+                                            "Сейчас: ${org.activeCount} · В плане: ${org.planCount}"
+                                        } else {
+                                            "В плане: ${org.planCount}"
+                                        }
                                         Text(
-                                            text = "${it.tasks.size} активн. · строгость ${it.currentResistanceLevel}/5",
+                                            text = summaryLine,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = AssistantPalette.TextMuted,
                                             maxLines = 1,
@@ -154,158 +161,184 @@ fun TodayTasksScreen(
                         }
                     }
 
-                item {
-                    FleetingThinkingBar(active = busy, flareKey = state?.tasks?.size ?: briefing?.spokenBriefing)
-                }
-
-                briefing?.let { summary ->
                     item {
-                        ObsidianCard(
-                            borderColor = AssistantPalette.AccentBlue.copy(alpha = 0.35f),
-                            containerColor = AssistantPalette.Surface
-                        ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Sparkle,
-                                        contentDescription = null,
-                                        tint = AssistantPalette.AccentBlue,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Сводка дня",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = AssistantPalette.AccentBlue
-                                    )
-                                }
+                        FleetingThinkingBar(active = busy, flareKey = overview?.tasks?.size)
+                    }
+
+                    if (organized != null) {
+                        item {
+                            TaskTabBar(
+                                activeTab = activeTab,
+                                planCount = organized.planCount,
+                                doneCount = organized.doneCount,
+                                missedCount = organized.missedCount,
+                                onSelectTab = { activeTab = it }
+                            )
+                        }
+                    }
+
+                    when {
+                        organized == null -> item {
+                            ObsidianCard {
                                 Text(
-                                    text = summary.spokenBriefing,
+                                    text = if (busy) "Загружаю задачи…" else "Не удалось получить список задач.",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = AssistantPalette.TextPrimary
+                                    color = AssistantPalette.TextMuted,
+                                    modifier = Modifier.fillMaxWidth().padding(18.dp)
                                 )
-                                summary.currentTask?.let { cur ->
-                                    Text(
-                                        text = "Сейчас: ${cur.title} (${formatLocalTime(cur.scheduledAtLocalIso)})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AssistantPalette.TextSecondary
+                            }
+                        }
+
+                        activeTab == MainTab.PLAN -> {
+                            item {
+                                WeekdayFilterStrip(
+                                    chips = organized.dayChips,
+                                    selectedDate = selectedPlanDate,
+                                    onSelectDate = { selectedPlanDate = it }
+                                )
+                            }
+
+                            if (organized.activeTasks.isEmpty() && organized.upcomingByDay.isEmpty()) {
+                                item {
+                                    EmptyStateCard(
+                                        title = if (selectedPlanDate != null) "На этот день задач нет" else "Задач на неделю нет",
+                                        subtitle = "Скажите или напишите ассистенту, что нужно запланировать."
                                     )
                                 }
-                                summary.nextTask?.let { nxt ->
-                                    Text(
-                                        text = "Дальше: ${nxt.title} (${formatLocalTime(nxt.scheduledAtLocalIso)})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AssistantPalette.TextSecondary
-                                    )
+                            } else {
+                                if (organized.activeTasks.isNotEmpty()) {
+                                    item {
+                                        SectionHeader(
+                                            title = "Активные",
+                                            accent = AssistantPalette.AccentBlue,
+                                            count = organized.activeTasks.size
+                                        )
+                                    }
+                                    items(organized.activeTasks, key = { "active-${it.id}" }) { task ->
+                                        TaskRowCard(
+                                            task = task,
+                                            isActiveHighlight = true,
+                                            tab = MainTab.PLAN,
+                                            busy = busy,
+                                            onComplete = {
+                                                requestComplete(
+                                                    task = task,
+                                                    onNeedsConfirm = {
+                                                        confirmNote = ""
+                                                        confirmingTask = it
+                                                    },
+                                                    onDirectComplete = { onCompleteTask(it, null) }
+                                                )
+                                            },
+                                            onCancel = { onCancelTask(task) }
+                                        )
+                                    }
                                 }
-                                summary.freeWindowUntilNextMin?.let { freeMin ->
-                                    val quietSuffix = if (summary.inQuietHours) " · тихий режим" else ""
-                                    Text(
-                                        text = "Свободное окно: $freeMin мин$quietSuffix",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AssistantPalette.Success
-                                    )
+
+                                if (organized.upcomingByDay.isNotEmpty()) {
+                                    organized.upcomingByDay.forEach { group ->
+                                        item(key = "up-hdr-${group.date}") {
+                                            SectionHeader(
+                                                title = group.header,
+                                                accent = AssistantPalette.TextMuted,
+                                                count = group.tasks.size
+                                            )
+                                        }
+                                        items(group.tasks, key = { "up-${it.id}" }) { task ->
+                                            TaskRowCard(
+                                                task = task,
+                                                isActiveHighlight = false,
+                                                tab = MainTab.PLAN,
+                                                busy = busy,
+                                                onComplete = {
+                                                    requestComplete(
+                                                        task = task,
+                                                        onNeedsConfirm = {
+                                                            confirmNote = ""
+                                                            confirmingTask = it
+                                                        },
+                                                        onDirectComplete = { onCompleteTask(it, null) }
+                                                    )
+                                                },
+                                                onCancel = { onCancelTask(task) }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
 
-                if (activeDraftMarkdown != null && activeDraftTaskTitle != null) {
-                    item {
-                        ObsidianCard(borderColor = AssistantPalette.AccentIris.copy(alpha = 0.5f)) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = "Черновик: $activeDraftTaskTitle",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = AssistantPalette.TextPrimary
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = 260.dp)
-                                        .verticalScroll(rememberScrollState())
-                                ) {
-                                    Text(
-                                        text = activeDraftMarkdown,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = AssistantPalette.TextSecondary
+                        activeTab == MainTab.DONE -> {
+                            if (organized.doneByDay.isEmpty()) {
+                                item {
+                                    EmptyStateCard(
+                                        title = "Выполненных задач за неделю нет",
+                                        subtitle = "Отмечайте сделанные дела кнопкой ✓ в плане."
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Button(
-                                        onClick = onMarkHomeworkReviewed,
-                                        enabled = !busy,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = AssistantPalette.AccentBlue,
-                                            contentColor = AssistantPalette.Canvas
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("Принять и закрыть")
+                            } else {
+                                organized.doneByDay.forEach { group ->
+                                    item(key = "done-hdr-${group.date}") {
+                                        SectionHeader(
+                                            title = group.header,
+                                            accent = AssistantPalette.Success,
+                                            count = group.tasks.size
+                                        )
                                     }
-                                    OutlinedButton(onClick = onCloseHomeworkDraft, enabled = !busy) {
-                                        Text("Скрыть")
+                                    items(group.tasks, key = { "done-${it.id}" }) { task ->
+                                        TaskRowCard(
+                                            task = task,
+                                            isActiveHighlight = false,
+                                            tab = MainTab.DONE,
+                                            busy = busy,
+                                            onComplete = {},
+                                            onCancel = {}
+                                        )
                                     }
                                 }
                             }
                         }
-                    }
-                }
 
-                when {
-                    state == null -> item {
-                        Text(
-                            text = if (busy) "Загружаю задачи…" else "Не удалось получить список задач.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = AssistantPalette.TextMuted
-                        )
-                    }
-                    state.tasks.isEmpty() -> item {
-                        ObsidianCard {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
+                        activeTab == MainTab.MISSED -> {
+                            item {
                                 Text(
-                                    text = "На ближайшие 36 часов задач нет",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = AssistantPalette.TextPrimary
-                                )
-                                Text(
-                                    text = "Скажите или напишите ассистенту, что нужно запланировать.",
+                                    text = "Просроченные и неотмеченные дела попадают сюда автоматически.",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = AssistantPalette.TextSecondary
+                                    color = AssistantPalette.TextMuted,
+                                    modifier = Modifier.padding(horizontal = 2.dp)
                                 )
+                            }
+                            if (organized.missedByDay.isEmpty()) {
+                                item {
+                                    EmptyStateCard(
+                                        title = "Пропущенных задач нет",
+                                        subtitle = "Всё под контролем — хвостов за последние 7 дней нет."
+                                    )
+                                }
+                            } else {
+                                organized.missedByDay.forEach { group ->
+                                    item(key = "missed-hdr-${group.date}") {
+                                        SectionHeader(
+                                            title = group.header,
+                                            accent = AssistantPalette.Warning,
+                                            count = group.tasks.size
+                                        )
+                                    }
+                                    items(group.tasks, key = { "missed-${it.id}" }) { task ->
+                                        TaskRowCard(
+                                            task = task,
+                                            isActiveHighlight = false,
+                                            tab = MainTab.MISSED,
+                                            busy = busy,
+                                            onComplete = { onCompleteTask(task, null) },
+                                            onCancel = {}
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                    else -> items(state.tasks, key = { it.id }) { task ->
-                        TaskRowCard(
-                            task = task,
-                            busy = busy,
-                            onOpenDraft = { onOpenHomeworkDraft(task) },
-                            onComplete = {
-                                if (task.deadlineLocalIso != null || (task.status != "in_progress" && task.durationMin >= 20)) {
-                                    confirmNote = ""
-                                    confirmingTask = task
-                                } else {
-                                    onCompleteTask(task, null)
-                                }
-                            },
-                            onCancel = { onCancelTask(task) }
-                        )
-                    }
                 }
-            }
             }
         }
     }
@@ -329,9 +362,12 @@ fun TodayTasksScreen(
                     Text(
                         text = buildString {
                             append("«${pending.title}»")
-                            pending.deadlineLocalIso?.let { append("\nДедлайн: ${formatLocalTime(it)}") }
+                            pending.deadlineLocalIso?.let {
+                                val label = TaskOverviewOrganizer.formatDeadlineTag(it, null) ?: it
+                                append("\nДедлайн: $label")
+                            }
                             if (pending.status != "in_progress") {
-                                append("\nОценка по времени: ~${pending.durationMin} мин.")
+                                append("\nОценка по времени: ${TaskOverviewOrganizer.formatDuration(pending.durationMin)}")
                             }
                         }
                     )
@@ -385,73 +421,299 @@ fun TodayTasksScreen(
     }
 }
 
+private fun requestComplete(
+    task: TodayTaskItem,
+    onNeedsConfirm: (TodayTaskItem) -> Unit,
+    onDirectComplete: (TodayTaskItem) -> Unit
+) {
+    if (task.deadlineLocalIso != null || (task.status != "in_progress" && task.durationMin >= 20)) {
+        onNeedsConfirm(task)
+    } else {
+        onDirectComplete(task)
+    }
+}
+
+@Composable
+private fun TaskTabBar(
+    activeTab: MainTab,
+    planCount: Int,
+    doneCount: Int,
+    missedCount: Int,
+    onSelectTab: (MainTab) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = AssistantPalette.Surface,
+        border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf(
+                Triple(MainTab.PLAN, "План", planCount),
+                Triple(MainTab.DONE, "Готово", doneCount),
+                Triple(MainTab.MISSED, "Пропущено", missedCount)
+            ).forEach { (tab, title, count) ->
+                val selected = activeTab == tab
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) AssistantPalette.SurfaceElevated else Color.Transparent,
+                    border = if (selected) BorderStroke(1.dp, AssistantPalette.BorderStrong) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Tab) { onSelectTab(tab) }
+                ) {
+                    Text(
+                        text = if (count > 0) "$title ($count)" else title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) AssistantPalette.TextPrimary else AssistantPalette.TextMuted,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
+                        modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeekdayFilterStrip(
+    chips: List<TaskOverviewOrganizer.DayChip>,
+    selectedDate: LocalDate?,
+    onSelectDate: (LocalDate?) -> Unit
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        items(chips, key = { it.date?.toString() ?: "all" }) { chip ->
+            val selected = chip.date == selectedDate
+            val borderColor = when {
+                selected -> AssistantPalette.AccentBlue.copy(alpha = 0.75f)
+                chip.isToday -> AssistantPalette.BorderStrong
+                else -> AssistantPalette.BorderSubtle
+            }
+            val bgColor = if (selected) {
+                AssistantPalette.AccentBlue.copy(alpha = 0.16f)
+            } else {
+                AssistantPalette.Surface
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = bgColor,
+                border = BorderStroke(1.dp, borderColor),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(role = Role.Button) { onSelectDate(chip.date) }
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = chip.weekdayShort,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) AssistantPalette.AccentBlue else AssistantPalette.TextMuted,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = chip.dayNumber ?: "${chip.count}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (selected) AssistantPalette.TextPrimary else AssistantPalette.TextSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        if (chip.dayNumber != null && chip.count > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) AssistantPalette.AccentBlue else AssistantPalette.AccentIris
+                                    )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    title: String,
+    accent: Color,
+    count: Int
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(accent)
+        )
+        Text(
+            text = "$title · $count",
+            style = MaterialTheme.typography.labelLarge,
+            color = AssistantPalette.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun EmptyStateCard(
+    title: String,
+    subtitle: String
+) {
+    ObsidianCard {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = AssistantPalette.TextPrimary
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = AssistantPalette.TextSecondary
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskRowCard(
     task: TodayTaskItem,
+    isActiveHighlight: Boolean,
+    tab: MainTab,
     busy: Boolean,
-    onOpenDraft: () -> Unit,
     onComplete: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val accentColor = when (task.escalationLevel) {
-        EscalationLevel.FULLSCREEN_LOCK -> AssistantPalette.Danger
-        EscalationLevel.VOICE_NAG -> AssistantPalette.Warning
-        EscalationLevel.SOFT_PUSH -> AssistantPalette.AccentBlue
+    val barColor = when {
+        tab == MainTab.DONE -> AssistantPalette.Success
+        tab == MainTab.MISSED -> AssistantPalette.Warning
+        task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK -> AssistantPalette.Danger
+        isActiveHighlight -> AssistantPalette.AccentBlue
+        else -> AssistantPalette.BorderStrong
     }
-    val canMutate = task.status !in setOf("completed", "cancelled", "failed_abandoned")
+    val cardBorder = when {
+        isActiveHighlight && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK ->
+            AssistantPalette.Danger.copy(alpha = 0.45f)
+        isActiveHighlight -> AssistantPalette.AccentBlue.copy(alpha = 0.4f)
+        else -> AssistantPalette.BorderSubtle
+    }
+    val timeSourceIso = if (tab == MainTab.DONE) {
+        task.completedAtLocalIso ?: task.scheduledAtLocalIso
+    } else {
+        task.scheduledAtLocalIso
+    }
+    val taskDate = TaskOverviewOrganizer.parseTaskLocalDate(task.scheduledAtLocalIso)
+    val deadlineTag = if (tab == MainTab.PLAN) {
+        TaskOverviewOrganizer.formatDeadlineTag(task.deadlineLocalIso, taskDate)
+    } else {
+        null
+    }
 
-    ObsidianCard(
-        borderColor = if (task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
-            AssistantPalette.Danger.copy(alpha = 0.35f)
-        } else {
-            AssistantPalette.BorderSubtle
+    val badges = buildList {
+        if (tab == MainTab.PLAN && task.status == "in_progress") {
+            add("В работе" to AssistantPalette.AccentBlue)
         }
-    ) {
+        if (deadlineTag != null) {
+            add(deadlineTag to AssistantPalette.Warning)
+        }
+        if (tab == MainTab.PLAN && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
+            add("Важно" to AssistantPalette.Danger)
+        }
+        if (tab == MainTab.PLAN && (task.status == "snoozed" || task.snoozeCount > 0)) {
+            add("Перенесено" to AssistantPalette.TextMuted)
+        }
+    }
+
+    ObsidianCard(borderColor = cardBorder) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .width(3.dp)
-                    .size(width = 3.dp, height = 42.dp)
+                    .size(width = 3.dp, height = 36.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(accentColor)
+                    .background(barColor)
             )
 
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.width(52.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = task.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = AssistantPalette.TextPrimary
+                    text = TaskOverviewOrganizer.formatTimeOnly(timeSourceIso),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (tab == MainTab.DONE) AssistantPalette.TextMuted else AssistantPalette.TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 Text(
-                    text = listOfNotNull(
-                        formatLocalTime(task.scheduledAtLocalIso),
-                        task.deadlineLocalIso?.let { "дедлайн ${formatLocalTime(it)}" },
-                        "${task.durationMin} мин",
-                        categoryLabel(task.category),
-                        task.recurrenceRule?.takeIf { it.isNotBlank() }?.let { "↻ $it" }
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AssistantPalette.TextSecondary
-                )
-                Text(
-                    text = "${escalationLabel(task.escalationLevel)} · ${statusLabel(task.status)}" +
-                        if (task.snoozeCount > 0) " · переносов ${task.snoozeCount}" else "",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AssistantPalette.TextMuted
+                    text = TaskOverviewOrganizer.formatDuration(task.durationMin),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AssistantPalette.TextMuted,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
-            if (canMutate) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (tab == MainTab.DONE) AssistantPalette.TextSecondary else AssistantPalette.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (badges.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        badges.forEach { (label, color) ->
+                            StatusPill(label = label, color = color)
+                        }
+                    }
+                }
+            }
+
+            when (tab) {
+                MainTab.PLAN -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ActionCircleButton(
                         icon = AppIcons.Check,
                         description = "Выполнено",
@@ -467,8 +729,44 @@ private fun TaskRowCard(
                         onClick = onCancel
                     )
                 }
+
+                MainTab.MISSED -> ActionCircleButton(
+                    icon = AppIcons.Check,
+                    description = "Отметить выполненным",
+                    tint = AssistantPalette.Success,
+                    enabled = !busy,
+                    onClick = onComplete
+                )
+
+                MainTab.DONE -> Icon(
+                    imageVector = AppIcons.Check,
+                    contentDescription = "Выполнено",
+                    tint = AssistantPalette.Success.copy(alpha = 0.75f),
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun StatusPill(
+    label: String,
+    color: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = color.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+        )
     }
 }
 
@@ -527,37 +825,4 @@ private fun ActionCircleButton(
             )
         }
     }
-}
-
-private fun formatLocalTime(iso: String): String {
-    if (iso.length >= 16 && 'T' in iso) {
-        val datePart = iso.substring(5, 10)
-        val timePart = iso.substring(11, 16)
-        return "$datePart $timePart"
-    }
-    return iso
-}
-
-private fun categoryLabel(category: String): String = when (category) {
-    "study_routine" -> "Рутина"
-    "study_exam" -> "Экзамен"
-    "project" -> "Проект"
-    "life" -> "Личное"
-    else -> category
-}
-
-private fun statusLabel(status: String): String = when (status) {
-    "pending" -> "Ожидает"
-    "in_progress" -> "В работе"
-    "snoozed" -> "Перенесено"
-    "delegated" -> "В работе ИИ"
-    "completed" -> "Выполнено"
-    "failed_abandoned" -> "Сорвано"
-    else -> status
-}
-
-private fun escalationLabel(level: EscalationLevel): String = when (level) {
-    EscalationLevel.SOFT_PUSH -> "Мягко"
-    EscalationLevel.VOICE_NAG -> "Пинок"
-    EscalationLevel.FULLSCREEN_LOCK -> "Критично"
 }

@@ -13,16 +13,22 @@ import kotlin.math.abs
  */
 object TodayTaskAlarmSync {
     private val ACTIVE_STATUSES = setOf("pending", "in_progress", "snoozed", "delegated")
+    private val TERMINAL_STATUSES = setOf("completed", "cancelled", "failed_abandoned")
+    private const val MAX_LOOKAHEAD_MS = 48L * 3600_000L
 
     suspend fun sync(context: Context, tasks: List<TodayTaskItem>, nowMs: Long = System.currentTimeMillis()) =
         withContext(Dispatchers.IO) {
             val appContext = context.applicationContext
             for (task in tasks) {
+                if (task.status in TERMINAL_STATUSES) {
+                    runCatching { EscalationAlarmScheduler.cancelForTask(appContext, task.id) }
+                    continue
+                }
                 if (task.status !in ACTIVE_STATUSES) continue
                 val triggerEpochMs = runCatching {
                     OffsetDateTime.parse(task.scheduledAtLocalIso).toInstant().toEpochMilli()
                 }.getOrNull() ?: continue
-                if (triggerEpochMs <= nowMs) continue
+                if (triggerEpochMs <= nowMs || triggerEpochMs > nowMs + MAX_LOOKAHEAD_MS) continue
 
                 val existing = EscalationAlarmScheduler.current(appContext, task.id)
                 val hasDeadline = task.deadlineLocalIso != null

@@ -70,9 +70,20 @@ async def run_archivist_cycle(state: AppState, *, now: datetime | None = None) -
             logger.error("Nightly archivist failed user=%s day=%s error=%s", user_id, run_date, type(exc).__name__)
 
 
+async def expire_missed_tasks_cycle(state: AppState) -> None:
+    try:
+        async with asyncio.timeout(CLEANUP_TIMEOUT_SECONDS):
+            count = await MemoryRepository(state.db_pool).expire_missed_tasks_all_users()
+        if count:
+            logger.info("Expired missed tasks count=%s", count)
+    except Exception as exc:
+        logger.error("Missed task expiry failed error=%s", type(exc).__name__)
+
+
 async def run_archivist_scheduler(state: AppState) -> None:
     while True:
         await cleanup_expired_sessions(state)
+        await expire_missed_tasks_cycle(state)
         try:
             await run_archivist_cycle(state)
         except Exception as exc:

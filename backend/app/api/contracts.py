@@ -206,10 +206,21 @@ class TodayTaskItem(BaseModel):
     recurrence_rule: Optional[str] = None
 
 
+class OverviewTaskItem(TodayTaskItem):
+    completed_at_local_iso: Optional[str] = None
+
+
 class TodayTasksResponse(BaseModel):
     timezone: str
     current_resistance_level: int
     tasks: List[TodayTaskItem] = Field(default_factory=list)
+
+
+class TasksOverviewResponse(BaseModel):
+    timezone: str
+    generated_at_local_iso: str
+    expired_count: int = 0
+    tasks: List[OverviewTaskItem] = Field(default_factory=list)
 
 
 class HomeworkReviewResponse(BaseModel):

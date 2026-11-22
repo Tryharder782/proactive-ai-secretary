@@ -18,8 +18,8 @@ import ai.lifemanager.escalator.net.BackendResult
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
+import ai.lifemanager.escalator.net.dto.TasksOverviewResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
-import ai.lifemanager.escalator.net.dto.TodayTasksResponse
 import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.onboarding.OnboardingSettings
 import ai.lifemanager.escalator.onboarding.SetupCapability
@@ -65,11 +65,7 @@ class MainActivity : ComponentActivity() {
     private val userOpenedSetup = mutableStateOf(false)
     private val showMaterials = mutableStateOf(false)
     private val showTodayTasks = mutableStateOf(false)
-    private val todayTasks = mutableStateOf<TodayTasksResponse?>(null)
-    private val scheduleBriefing = mutableStateOf<ai.lifemanager.escalator.net.dto.ScheduleBriefingResponse?>(null)
-    private val activeDraftTaskId = mutableStateOf<String?>(null)
-    private val activeDraftTaskTitle = mutableStateOf<String?>(null)
-    private val activeDraftMarkdown = mutableStateOf<String?>(null)
+    private val tasksOverview = mutableStateOf<TasksOverviewResponse?>(null)
     private val materialSubject = mutableStateOf("")
     private val materialTitle = mutableStateOf("")
     private val materialContent = mutableStateOf("")
@@ -165,22 +161,15 @@ class MainActivity : ComponentActivity() {
                 )
             } else if (showTodayTasks.value) {
                 TodayTasksScreen(
-                    state = todayTasks.value,
-                    briefing = scheduleBriefing.value,
+                    overview = tasksOverview.value,
                     busy = busy.value,
                     message = message.value,
-                    activeDraftTaskTitle = activeDraftTaskTitle.value,
-                    activeDraftMarkdown = activeDraftMarkdown.value,
                     onRefresh = ::refreshTodayTasks,
-                    onOpenHomeworkDraft = ::openHomeworkDraft,
-                    onMarkHomeworkReviewed = ::markHomeworkReviewed,
-                    onCloseHomeworkDraft = ::closeHomeworkDraft,
                     onStartTask = ::startTodayTask,
                     onCompleteTask = ::completeTodayTask,
                     onCancelTask = ::cancelTodayTask,
                     onBack = {
                         message.value = null
-                        closeHomeworkDraft()
                         showTodayTasks.value = false
                     }
                 )
@@ -297,13 +286,7 @@ class MainActivity : ComponentActivity() {
             try {
                 EscalationAlarmScheduler.restore(applicationContext)
                 if (!showSetup.value && settings.isCoreSetupComplete(items.value)) {
-                    when (val res = restClient().fetchTodayTasks()) {
-                        is BackendResult.Success -> {
-                            todayTasks.value = res.value
-                            TodayTaskAlarmSync.sync(applicationContext, res.value.tasks)
-                        }
-                        is BackendResult.Failure -> Unit
-                    }
+                    reloadTasksOverview(reportError = false)
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -555,73 +538,31 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private suspend fun reloadTasksOverview(reportError: Boolean = true): Boolean {
+        return when (val res = restClient().fetchTasksOverview()) {
+            is BackendResult.Success -> {
+                tasksOverview.value = res.value
+                TodayTaskAlarmSync.sync(applicationContext, res.value.tasks)
+                true
+            }
+            is BackendResult.Failure -> {
+                if (reportError) message.value = res.message
+                false
+            }
+        }
+    }
+
     private fun refreshTodayTasks() {
         if (busy.value) return
         busy.value = true
-        lifecycleScope.launch {
-            try {
-                when (val res = restClient().fetchTodayTasks()) {
-                    is BackendResult.Success -> {
-                        todayTasks.value = res.value
-                        TodayTaskAlarmSync.sync(applicationContext, res.value.tasks)
-                    }
-                    is BackendResult.Failure -> message.value = res.message
-                }
-                val briefingRes = restClient().fetchScheduleBriefing()
-                if (briefingRes is BackendResult.Success) {
-                    scheduleBriefing.value = briefingRes.value
-                }
-            } finally {
-                busy.value = false
-            }
-        }
-    }
-
-    private fun openHomeworkDraft(task: TodayTaskItem) {
-        if (busy.value) return
-        busy.value = true
         message.value = null
         lifecycleScope.launch {
             try {
-                when (val res = restClient().fetchHomeworkArtifact(task.id)) {
-                    is BackendResult.Success -> {
-                        activeDraftTaskId.value = task.id
-                        activeDraftTaskTitle.value = task.title
-                        activeDraftMarkdown.value = res.value
-                    }
-                    is BackendResult.Failure -> message.value = res.message
-                }
+                reloadTasksOverview(reportError = true)
             } finally {
                 busy.value = false
             }
         }
-    }
-
-    private fun markHomeworkReviewed() {
-        val taskId = activeDraftTaskId.value ?: return
-        if (busy.value) return
-        busy.value = true
-        message.value = null
-        lifecycleScope.launch {
-            try {
-                when (val res = restClient().markHomeworkReviewed(taskId)) {
-                    is BackendResult.Success -> {
-                        runCatching { EscalationAlarmScheduler.cancelForTask(applicationContext, taskId) }
-                        removeTodayTask(taskId)
-                        message.value = "Черновик проверен, задача завершена."
-                    }
-                    is BackendResult.Failure -> message.value = res.message
-                }
-            } finally {
-                busy.value = false
-            }
-        }
-    }
-
-    private fun closeHomeworkDraft() {
-        activeDraftTaskId.value = null
-        activeDraftTaskTitle.value = null
-        activeDraftMarkdown.value = null
     }
 
     private fun startTodayTask(task: TodayTaskItem) {
@@ -633,7 +574,7 @@ class MainActivity : ComponentActivity() {
                 when (val res = restClient().startTask(task.id)) {
                     is BackendResult.Success -> {
                         res.value.alarmDirective?.let { EscalationAlarmScheduler.scheduleFromDirective(applicationContext, it) }
-                        refreshTodayTasks()
+                        reloadTasksOverview(reportError = false)
                         message.value = "В работе: ${task.title} (напомню проверить)"
                     }
                     is BackendResult.Failure -> message.value = res.message
@@ -653,7 +594,30 @@ class MainActivity : ComponentActivity() {
                 when (val res = restClient().completeTask(task.id, completionNote = completionNote)) {
                     is BackendResult.Success -> {
                         runCatching { EscalationAlarmScheduler.cancelForTask(applicationContext, task.id) }
-                        removeTodayTask(task.id)
+                        if (!reloadTasksOverview(reportError = false)) {
+                            tasksOverview.value = tasksOverview.value?.let { cur ->
+                                cur.copy(
+                                    tasks = cur.tasks.map { item ->
+                                        if (item.id == task.id) {
+                                            val localCompleted = res.value.completedAtIso?.let { raw ->
+                                                runCatching {
+                                                    java.time.OffsetDateTime.parse(raw)
+                                                        .atZoneSameInstant(java.time.ZoneId.of(cur.timezone))
+                                                        .toOffsetDateTime()
+                                                        .toString()
+                                                }.getOrNull()
+                                            }
+                                            item.copy(
+                                                status = "completed",
+                                                completedAtLocalIso = localCompleted ?: item.scheduledAtLocalIso
+                                            )
+                                        } else {
+                                            item
+                                        }
+                                    }
+                                )
+                            }
+                        }
                         message.value = "Выполнено: ${task.title}"
                     }
                     is BackendResult.Failure -> message.value = res.message
@@ -673,7 +637,11 @@ class MainActivity : ComponentActivity() {
                 when (val res = restClient().cancelTask(task.id)) {
                     is BackendResult.Success -> {
                         runCatching { EscalationAlarmScheduler.cancelForTask(applicationContext, task.id) }
-                        removeTodayTask(task.id)
+                        if (!reloadTasksOverview(reportError = false)) {
+                            tasksOverview.value = tasksOverview.value?.let { cur ->
+                                cur.copy(tasks = cur.tasks.filterNot { it.id == task.id })
+                            }
+                        }
                         message.value = "Отменено: ${task.title}"
                     }
                     is BackendResult.Failure -> message.value = res.message
@@ -681,15 +649,6 @@ class MainActivity : ComponentActivity() {
             } finally {
                 busy.value = false
             }
-        }
-    }
-
-    private fun removeTodayTask(taskId: String) {
-        todayTasks.value = todayTasks.value?.let { current ->
-            current.copy(tasks = current.tasks.filterNot { it.id == taskId })
-        }
-        if (activeDraftTaskId.value == taskId) {
-            closeHomeworkDraft()
         }
     }
 

@@ -13,7 +13,13 @@ from app.db.repository import MemoryRepository
 from app.main import create_app
 from app.runtime import AppState
 from app.schemas.persona import UserPersonaState
-from app.schemas.tools import CreateTaskArgs, DelegateHomeworkWorkerArgs, RescheduleTaskArgs
+from app.schemas.tools import (
+    CancelTaskArgs,
+    CompleteTaskArgs,
+    CreateTaskArgs,
+    DelegateHomeworkWorkerArgs,
+    RescheduleTaskArgs,
+)
 from tests.test_interactions import USER_ID, state  # noqa: F401
 
 
@@ -236,4 +242,164 @@ async def test_review_homework_artifact_marks_task_completed_and_logs_episodic_e
         )
         == 1
     )
+
+
+async def test_tasks_overview_endpoint_requires_bearer_and_forwards_bounds(
+    state: AppState,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = {
+        "timezone": "Asia/Tokyo",
+        "generated_at_local_iso": "2026-11-22T19:30+09:00",
+        "expired_count": 1,
+        "tasks": [
+            {
+                "id": "00000000-0000-0000-0000-000000000033",
+                "title": "Проверить тест",
+                "category": "study_routine",
+                "status": "completed",
+                "scheduled_at_local_iso": "2026-11-22T18:00+09:00",
+                "deadline_local_iso": None,
+                "completed_at_local_iso": "2026-11-22T18:20+09:00",
+                "duration_min": 20,
+                "escalation_level": "soft_push",
+                "snooze_count": 0,
+                "excuse_history": [],
+                "fallback_action": None,
+                "delegatable_to_ai": False,
+                "homework_ready": False,
+                "recurrence_rule": None,
+            }
+        ],
+    }
+    repo = Mock(list_tasks_overview=AsyncMock(return_value=payload))
+    monkeypatch.setattr(tasks, "MemoryRepository", Mock(return_value=repo))
+
+    app = create_app()
+    app.state.runtime = state
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as unauth_http:
+        assert (await unauth_http.get("/api/v1/tasks/overview")).status_code == 401
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+        headers={"Authorization": "Bearer test-device-token"},
+    ) as http:
+        res = await http.get("/api/v1/tasks/overview?days_back=10&days_ahead=5")
+        assert res.status_code == 200
+        assert res.json() == payload
+        repo.list_tasks_overview.assert_awaited_once_with(USER_ID, days_back=10, days_ahead=5)
+
+
+@pytest.mark.integration
+async def test_expire_missed_tasks_and_overview_lifecycle(
+    database_repo: tuple[MemoryRepository, asyncpg.Connection],
+) -> None:
+    repo, conn = database_repo
+    owner = await conn.fetchval("INSERT INTO user_persona_state DEFAULT VALUES RETURNING user_id")
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+
+    # Create tasks whose slots already ended earlier, plus one future deadline and one completed/cancelled item.
+    pending_overdue_id = await repo.create_task_record(
+        owner,
+        CreateTaskArgs(
+            title="Забрать вещи",
+            category="life",
+            scheduled_at_iso=(now - timedelta(hours=3)).isoformat(),
+            duration_min=15,
+            escalation_level="soft_push",
+        ),
+    )
+    deadline_open_id = await repo.create_task_record(
+        owner,
+        CreateTaskArgs(
+            title="Домашка с дедлайном",
+            category="study_routine",
+            scheduled_at_iso=(now - timedelta(hours=2)).isoformat(),
+            deadline_iso=(now + timedelta(hours=2)).isoformat(),
+            duration_min=30,
+            escalation_level="voice_nag",
+        ),
+    )
+    in_progress_id = await repo.create_task_record(
+        owner,
+        CreateTaskArgs(
+            title="Код в работе",
+            category="project",
+            scheduled_at_iso=(now - timedelta(minutes=30)).isoformat(),
+            duration_min=30,
+            escalation_level="soft_push",
+        ),
+    )
+    await repo.start_task_record(owner, in_progress_id, check_in_after_min=5)
+    upcoming_id = await repo.create_task_record(
+        owner,
+        CreateTaskArgs(
+            title="Завтрашний зал",
+            category="life",
+            scheduled_at_iso=(now + timedelta(days=2)).isoformat(),
+            duration_min=75,
+            escalation_level="soft_push",
+        ),
+    )
+    completed_id = await repo.create_task_record(
+        owner,
+        CreateTaskArgs(
+            title="Сделано сегодня",
+            category="project",
+            scheduled_at_iso=(now - timedelta(hours=1)).isoformat(),
+            duration_min=20,
+            escalation_level="soft_push",
+        ),
+    )
+    await repo.complete_task_record(owner, CompleteTaskArgs(task_id=completed_id))
+    cancelled_id = await repo.create_task_record(
+        owner,
+        CreateTaskArgs(
+            title="Отменённая",
+            category="life",
+            scheduled_at_iso=(now + timedelta(hours=4)).isoformat(),
+            duration_min=15,
+            escalation_level="soft_push",
+        ),
+    )
+    await repo.cancel_task_record(owner, CancelTaskArgs(task_id=cancelled_id))
+
+    # Just-created/updated rows are protected from instant expiry by GREATEST(..., updated_at).
+    assert await repo.expire_missed_tasks(owner, now_utc=now) == 0
+
+    # At now + 45m: pending_overdue (past slot+30m & updated_at+30m) expires; deadline_open & in_progress (<2h) stay active.
+    t_45m = now + timedelta(minutes=45)
+    assert await repo.expire_missed_tasks(owner, now_utc=t_45m) == 1
+    assert await conn.fetchval("SELECT status::text FROM tasks_state_machine WHERE id=$1", pending_overdue_id) == "failed_abandoned"
+    assert await conn.fetchval("SELECT status::text FROM tasks_state_machine WHERE id=$1", deadline_open_id) == "pending"
+    assert await conn.fetchval("SELECT status::text FROM tasks_state_machine WHERE id=$1", in_progress_id) == "in_progress"
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM episodic_logs WHERE user_id=$1 AND task_id=$2 AND event_type='task_auto_missed'",
+            owner,
+            pending_overdue_id,
+        )
+        == 1
+    )
+
+    # At now + 3h: deadline_open (+30m past deadline) and in_progress (+2h past slot end) both expire in list_tasks_overview.
+    overview = await repo.list_tasks_overview(owner, now_utc=now + timedelta(hours=3))
+    assert overview["expired_count"] == 2
+    by_id = {item["id"]: item for item in overview["tasks"]}
+    assert cancelled_id not in by_id
+    assert by_id[pending_overdue_id]["status"] == "failed_abandoned"
+    assert by_id[deadline_open_id]["status"] == "failed_abandoned"
+    assert by_id[in_progress_id]["status"] == "failed_abandoned"
+    assert by_id[upcoming_id]["status"] == "pending"
+    assert by_id[completed_id]["status"] == "completed"
+    assert by_id[completed_id]["completed_at_local_iso"] is not None
+
+    # A missed task can still be recovered as completed when the user marks it done.
+    recovered = await repo.complete_task_record(owner, CompleteTaskArgs(task_id=pending_overdue_id))
+    assert recovered["status"] == "completed"
 

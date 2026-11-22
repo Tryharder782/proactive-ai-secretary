@@ -143,6 +143,9 @@ class BackendOrchestratorRestClient(
     suspend fun fetchTodayTasks(): BackendResult<TodayTasksResponse> =
         get("/api/v1/tasks/today")
 
+    suspend fun fetchTasksOverview(): BackendResult<ai.lifemanager.escalator.net.dto.TasksOverviewResponse> =
+        get("/api/v1/tasks/overview")
+
     suspend fun fetchScheduleBriefing(): BackendResult<ScheduleBriefingResponse> =
         get("/api/v1/schedule/briefing")
 

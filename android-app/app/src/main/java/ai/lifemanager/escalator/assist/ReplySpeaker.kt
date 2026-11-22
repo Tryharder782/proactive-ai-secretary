@@ -1,5 +1,6 @@
 package ai.lifemanager.escalator.assist
 
+import ai.lifemanager.escalator.voice.DictationBeepSuppressor
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -127,6 +128,7 @@ class ReplySpeaker(
         activeUtteranceId = utteranceId
         val maxLen = TextToSpeech.getMaxSpeechInputLength().coerceAtLeast(1)
         val speechText = if (text.length > maxLen) text.take(maxLen) else text
+        DictationBeepSuppressor.restoreImmediately(appContext)
         setSpeaking(true)
         val result = engine.speak(speechText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         if (result != TextToSpeech.SUCCESS) {
