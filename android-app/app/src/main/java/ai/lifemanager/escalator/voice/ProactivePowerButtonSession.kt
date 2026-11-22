@@ -571,6 +571,7 @@ class ProactivePowerButtonSession(
         val current = dictationClient
         dictationClient = null
         current?.close()
+        releaseCapture()
         dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
     }
 

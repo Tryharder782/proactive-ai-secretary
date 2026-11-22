@@ -21,6 +21,7 @@ class ReplySpeaker(
     private var speaking = false
     private var closed = false
     private var pendingPlainText: String? = null
+    private var activeUtteranceId: String? = null
 
     fun toggle(markdownText: String) {
         runOnMain {
@@ -51,26 +52,42 @@ class ReplySpeaker(
                             engine?.setLanguage(Locale.forLanguageTag("ru-RU"))
                             engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                                 override fun onStart(utteranceId: String?) {
-                                    runOnMain { if (!closed) setSpeaking(true) }
+                                    runOnMain { if (!closed && utteranceId == activeUtteranceId) setSpeaking(true) }
                                 }
 
                                 override fun onDone(utteranceId: String?) {
-                                    runOnMain { setSpeaking(false) }
+                                    runOnMain {
+                                        if (utteranceId == activeUtteranceId) {
+                                            activeUtteranceId = null
+                                            setSpeaking(false)
+                                        }
+                                    }
                                 }
 
                                 @Deprecated("Required override for API < 26 compatibility")
                                 override fun onError(utteranceId: String?) {
-                                    runOnMain { setSpeaking(false) }
+                                    runOnMain {
+                                        if (utteranceId == activeUtteranceId) {
+                                            activeUtteranceId = null
+                                            setSpeaking(false)
+                                        }
+                                    }
                                 }
 
                                 override fun onError(utteranceId: String?, errorCode: Int) {
-                                    runOnMain { setSpeaking(false) }
+                                    runOnMain {
+                                        if (utteranceId == activeUtteranceId) {
+                                            activeUtteranceId = null
+                                            setSpeaking(false)
+                                        }
+                                    }
                                 }
                             })
                             speakPending()
                         } else {
                             ready = false
                             pendingPlainText = null
+                            activeUtteranceId = null
                             setSpeaking(false)
                         }
                     }
@@ -88,6 +105,7 @@ class ReplySpeaker(
             if (closed) return@runOnMain
             closed = true
             pendingPlainText = null
+            activeUtteranceId = null
             ready = false
             initializing = false
             setSpeaking(false)
@@ -101,18 +119,25 @@ class ReplySpeaker(
         val text = pendingPlainText ?: return
         pendingPlainText = null
         val engine = tts ?: run {
+            activeUtteranceId = null
             setSpeaking(false)
             return
         }
+        val utteranceId = UUID.randomUUID().toString()
+        activeUtteranceId = utteranceId
+        val maxLen = TextToSpeech.getMaxSpeechInputLength().coerceAtLeast(1)
+        val speechText = if (text.length > maxLen) text.take(maxLen) else text
         setSpeaking(true)
-        val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        val result = engine.speak(speechText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         if (result != TextToSpeech.SUCCESS) {
+            activeUtteranceId = null
             setSpeaking(false)
         }
     }
 
     private fun stopInternal() {
         pendingPlainText = null
+        activeUtteranceId = null
         runCatching { tts?.stop() }
         setSpeaking(false)
     }

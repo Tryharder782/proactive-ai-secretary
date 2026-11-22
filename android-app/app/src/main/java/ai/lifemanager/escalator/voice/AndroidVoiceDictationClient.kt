@@ -55,6 +55,7 @@ class AndroidVoiceDictationClient(
             callbacks.onState(DictationState(phase = DictationState.Phase.LISTENING))
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
@@ -169,14 +170,13 @@ class AndroidVoiceDictationClient(
         override fun onResults(results: Bundle?) {
             if (closed || !listening) return
             listening = false
-            val userStopped = stoppedByUser
             stoppedByUser = false
             val finalText = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
                 ?.trim()
                 .orEmpty()
-                .ifEmpty { if (userStopped) lastPartialText else "" }
+                .ifEmpty { lastPartialText }
             lastPartialText = ""
             callbacks.onState(DictationState(phase = DictationState.Phase.IDLE))
             if (finalText.isNotBlank()) {
@@ -194,6 +194,9 @@ class AndroidVoiceDictationClient(
 
             if (error == SpeechRecognizer.ERROR_CLIENT && userStopped) {
                 callbacks.onState(DictationState(phase = DictationState.Phase.IDLE))
+                if (recoveredPartial.isNotBlank()) {
+                    callbacks.onFinalResult(recoveredPartial)
+                }
                 return
             }
             val isTimeout = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
