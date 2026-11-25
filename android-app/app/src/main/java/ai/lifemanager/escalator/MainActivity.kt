@@ -25,7 +25,9 @@ import ai.lifemanager.escalator.onboarding.OnboardingSettings
 import ai.lifemanager.escalator.onboarding.SetupCapability
 import ai.lifemanager.escalator.onboarding.SetupItem
 import ai.lifemanager.escalator.onboarding.SetupScreen
+import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer
 import ai.lifemanager.escalator.tasks.TodayTasksScreen
+import ai.lifemanager.escalator.ui.theme.AppUiStyleStore
 import ai.lifemanager.escalator.voice.AndroidVoiceDictationClient
 import ai.lifemanager.escalator.voice.DictationState
 import ai.lifemanager.escalator.voice.VoiceDictationCallbacks
@@ -38,6 +40,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -107,6 +110,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ClientDiagnosticsReporter.installCrashHandler()
+        AppUiStyleStore.init(applicationContext)
         refresh()
         val coreComplete = settings.isCoreSetupComplete(items.value)
         val enteredHomeBefore = requestedPermissions.getBoolean(KEY_ENTERED_HOME, false)
@@ -141,6 +145,23 @@ class MainActivity : ComponentActivity() {
             level = "info"
         )
         setContent {
+            BackHandler(
+                enabled = showMaterials.value ||
+                    showTodayTasks.value ||
+                    (showSetup.value && userOpenedSetup.value)
+            ) {
+                message.value = null
+                when {
+                    showMaterials.value -> showMaterials.value = false
+                    showTodayTasks.value -> showTodayTasks.value = false
+                    showSetup.value && userOpenedSetup.value -> enterAssistantHome()
+                }
+            }
+            val coreCompleteNow = settings.isCoreSetupComplete(items.value)
+            val activeTasksCount = tasksOverview.value?.let {
+                TaskOverviewOrganizer.organize(it).activeCount
+            } ?: 0
+
             if (showMaterials.value) {
                 StudyMaterialsScreen(
                     subjectTag = materialSubject.value,
@@ -171,7 +192,9 @@ class MainActivity : ComponentActivity() {
                     onBack = {
                         message.value = null
                         showTodayTasks.value = false
-                    }
+                    },
+                    onOpenSetup = ::openSetupFromNav,
+                    setupNeedsAttention = !coreCompleteNow
                 )
             } else if (showSetup.value) {
                 SetupScreen(
@@ -187,23 +210,19 @@ class MainActivity : ComponentActivity() {
                         capability?.let { settings.runtimePermission(it)?.let(::requestPermission) }
                     },
                     onDismissRationale = { rationale.value = null },
-                    onOpenTodayTasks = {
-                        message.value = null
-                        showMaterials.value = false
-                        showTodayTasks.value = true
-                        refreshTodayTasks()
-                    },
+                    onOpenTodayTasks = ::openTasksFromNav,
                     onOpenAssistantHome = ::enterAssistantHome,
                     buildDescription = "APK ${BuildConfig.VERSION_NAME} / ${BuildConfig.BUILD_TYPE}\n" +
                         "${BuildConfig.SOURCE_REVISION}" +
                         (if (BuildConfig.SOURCE_DIRTY) " (с локальными изменениями)" else "") +
                         "\n${AppConfig.backendBaseUrl}\n${serverStatus.value}",
-                    onCheckServer = ::checkServer
+                    onCheckServer = ::checkServer,
+                    activeTaskCount = activeTasksCount
                 )
             } else {
                 AssistantHomeScreen(
                     setupItems = items.value,
-                    coreSetupComplete = settings.isCoreSetupComplete(items.value),
+                    coreSetupComplete = coreCompleteNow,
                     textInput = assistantTextInput.value,
                     onTextInputChange = { assistantTextInput.value = it },
                     attachedImage = attachedImage.value,
@@ -237,20 +256,14 @@ class MainActivity : ComponentActivity() {
                     onStopDictation = { closeDictation() },
                     onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
                     onOpenStudySprint = ::openStudySprint,
-                    onOpenTodayTasks = {
-                        message.value = null
-                        showMaterials.value = false
-                        showTodayTasks.value = true
-                        refreshTodayTasks()
-                    },
-                    onOpenSetup = {
-                        closeDictation()
-                        replySpeaker.stop()
-                        message.value = null
-                        userOpenedSetup.value = true
-                        showSetup.value = true
-                    },
-                    onSnackbarConsumed = { message.value = null }
+                    onOpenTodayTasks = ::openTasksFromNav,
+                    onOpenSetup = ::openSetupFromNav,
+                    onSnackbarConsumed = { message.value = null },
+                    tasksOverview = tasksOverview.value,
+                    taskActionBusy = busy.value,
+                    onStartTask = ::startTodayTask,
+                    onCompleteTask = ::completeTodayTask,
+                    onQuickPrompt = { submitAssistantText(overrideText = it) }
                 )
             }
         }
@@ -314,6 +327,27 @@ class MainActivity : ComponentActivity() {
         requestedPermissions.edit().putBoolean(KEY_ENTERED_HOME, true).apply()
         userOpenedSetup.value = false
         showSetup.value = false
+    }
+
+    private fun openTasksFromNav() {
+        closeDictation()
+        replySpeaker.stop()
+        message.value = null
+        showMaterials.value = false
+        userOpenedSetup.value = false
+        showSetup.value = false
+        showTodayTasks.value = true
+        refreshTodayTasks()
+    }
+
+    private fun openSetupFromNav() {
+        closeDictation()
+        replySpeaker.stop()
+        message.value = null
+        showMaterials.value = false
+        showTodayTasks.value = false
+        userOpenedSetup.value = true
+        showSetup.value = true
     }
 
     private fun launchImagePicker() {
@@ -395,6 +429,9 @@ class MainActivity : ComponentActivity() {
                         textToolError.value = outcome.warningMessage != null
                         if (outcome.studyTaskId != null) activeStudyTaskId.value = outcome.studyTaskId
                         clearAttachedImage()
+                        if (outcome.toolBadge != null) {
+                            lifecycleScope.launch { reloadTasksOverview(reportError = false) }
+                        }
                     }
                     is AssistantTurnOutcome.Cancelled -> {
                         textReply.value = "Запрос отменён."

@@ -206,7 +206,7 @@ fun StudyMaterialsScreen(
                                 enabled = !busy,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = AssistantPalette.AccentBlue,
-                                    contentColor = AssistantPalette.Canvas
+                                    contentColor = AssistantPalette.OnAccent
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {

@@ -99,7 +99,6 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                 DraggableExpandableSheet(
                     resetKey = sessionGenerationState.longValue,
                     onDismiss = ::finishOverlay,
-                    scrimAlpha = 0.55f,
                     headerContent = {
                         Text(
                             text = stringResource(R.string.app_name),

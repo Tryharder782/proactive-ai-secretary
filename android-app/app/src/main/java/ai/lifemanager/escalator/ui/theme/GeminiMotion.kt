@@ -94,6 +94,7 @@ fun FleetingThinkingBar(
             ),
             label = "geminiLineShift"
         )
+        val spectrum = AssistantPalette.GeminiSpectrum
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -104,7 +105,7 @@ fun FleetingThinkingBar(
             val startX = (shift * 2f - 0.5f) * w
             drawRect(
                 brush = Brush.linearGradient(
-                    colors = AssistantPalette.GeminiSpectrum,
+                    colors = spectrum,
                     start = Offset(startX, 0f),
                     end = Offset(startX + w, 0f)
                 ),
@@ -169,6 +170,17 @@ fun VoiceStatusOrb(
 
     val rainbowAlpha = if (stage.isModelProcessing) maxOf(0.55f, flareAlpha.value) else flareAlpha.value
     val isActive = stage != VoiceTurnStage.IDLE && stage != VoiceTurnStage.ERROR
+    val tokens = LocalAssistantTokens.current
+    val discColor = if (isActive) tokens.surfaceElevated else tokens.surface
+    val baseStrokeColor = when (stage) {
+        VoiceTurnStage.ERROR -> tokens.danger.copy(alpha = 0.75f)
+        VoiceTurnStage.LISTENING -> tokens.accentPrimary.copy(alpha = listenPulse)
+        VoiceTurnStage.SPEAKING -> tokens.accentPrimary.copy(alpha = 0.75f)
+        VoiceTurnStage.CONNECTING -> tokens.accentSecondary.copy(alpha = 0.6f)
+        VoiceTurnStage.PAUSED -> tokens.borderStrong
+        else -> tokens.borderSubtle
+    }
+    val spectrum = tokens.spectrum
 
     Box(
         contentAlignment = Alignment.Center,
@@ -181,30 +193,19 @@ fun VoiceStatusOrb(
         Canvas(modifier = Modifier.matchParentSize()) {
             val strokePx = 2.dp.toPx()
             val radius = (this.size.minDimension - strokePx) / 2f
-            // Base obsidian disc
             drawCircle(
-                color = if (isActive) AssistantPalette.SurfaceElevated else AssistantPalette.Surface,
+                color = discColor,
                 radius = radius
             )
-            // Quiet structural border
-            val baseStrokeColor = when (stage) {
-                VoiceTurnStage.ERROR -> AssistantPalette.Danger.copy(alpha = 0.75f)
-                VoiceTurnStage.LISTENING -> AssistantPalette.AccentBlue.copy(alpha = listenPulse)
-                VoiceTurnStage.SPEAKING -> AssistantPalette.AccentBlue.copy(alpha = 0.75f)
-                VoiceTurnStage.CONNECTING -> AssistantPalette.AccentIris.copy(alpha = 0.6f)
-                VoiceTurnStage.PAUSED -> AssistantPalette.BorderStrong
-                else -> AssistantPalette.BorderSubtle
-            }
             drawCircle(
                 color = baseStrokeColor,
                 radius = radius,
                 style = Stroke(width = strokePx)
             )
-            // Fleeting multi-color Gemini rim
             if (rainbowAlpha > 0.02f) {
                 rotate(spinDegrees) {
                     drawCircle(
-                        brush = Brush.sweepGradient(AssistantPalette.GeminiSpectrum),
+                        brush = Brush.sweepGradient(spectrum),
                         radius = radius,
                         alpha = rainbowAlpha,
                         style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
@@ -299,10 +300,12 @@ fun ObsidianCard(
     containerColor: Color = AssistantPalette.Surface,
     content: @Composable () -> Unit
 ) {
+    val tokens = LocalAssistantTokens.current
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(tokens.cardCorner),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = tokens.cardElevation,
+        border = BorderStroke(tokens.cardBorderWidth, borderColor),
         modifier = modifier
     ) {
         content()

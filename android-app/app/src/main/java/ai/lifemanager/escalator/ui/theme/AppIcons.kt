@@ -340,6 +340,17 @@ object AppIcons {
         }
     }
 
+    val Play: ImageVector by lazy {
+        fillIcon("Play") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(8f, 6f)
+                lineTo(18.5f, 12f)
+                lineTo(8f, 18f)
+                close()
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

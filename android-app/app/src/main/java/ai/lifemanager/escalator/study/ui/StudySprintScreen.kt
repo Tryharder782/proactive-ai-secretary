@@ -126,7 +126,7 @@ fun StudySprintScreen(
                         enabled = !state.busy && state.draft.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = AssistantPalette.AccentBlue,
-                            contentColor = AssistantPalette.Canvas
+                            contentColor = AssistantPalette.OnAccent
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -208,7 +208,7 @@ fun StudySprintScreen(
                         onClick = onCloseConfirmed,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = AssistantPalette.AccentBlue,
-                            contentColor = AssistantPalette.Canvas
+                            contentColor = AssistantPalette.OnAccent
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {

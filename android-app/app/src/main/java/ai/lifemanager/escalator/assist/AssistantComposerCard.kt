@@ -1,13 +1,15 @@
 package ai.lifemanager.escalator.assist
 
 import ai.lifemanager.escalator.ui.theme.AppIcons
+import ai.lifemanager.escalator.ui.theme.AppUiStyle
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
+import ai.lifemanager.escalator.ui.theme.LocalAppUiStyle
+import ai.lifemanager.escalator.ui.theme.LocalAssistantTokens
 import ai.lifemanager.escalator.ui.theme.ObsidianCard
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,13 +40,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +91,9 @@ fun AssistantComposerCard(
     modifier: Modifier = Modifier,
     fillAvailableHeight: Boolean = false
 ) {
+    val style = LocalAppUiStyle.current
+    val tokens = LocalAssistantTokens.current
+    val haptic = LocalHapticFeedback.current
     val canSend = !busy && (text.isNotBlank() || attachedImage != null)
     val replyScrollState = rememberScrollState()
     LaunchedEffect(reply, lastSubmittedPrompt) {
@@ -94,6 +104,24 @@ fun AssistantComposerCard(
         studyTaskId != null ||
         hasActiveSession ||
         !lastSubmittedPrompt.isNullOrBlank()
+
+    val controlSize = if (style == AppUiStyle.OBSIDIAN) 38.dp else 48.dp
+    val controlShape = when (style) {
+        AppUiStyle.FOCUS -> RoundedCornerShape(tokens.controlCorner)
+        else -> CircleShape
+    }
+    val composerShape = when (style) {
+        AppUiStyle.OBSIDIAN -> RoundedCornerShape(tokens.cardCorner)
+        AppUiStyle.FOCUS -> RoundedCornerShape(tokens.cardCorner)
+        AppUiStyle.PAPER -> RoundedCornerShape(28.dp)
+    }
+    val replyStripeColor = when {
+        isToolError -> tokens.danger
+        reply != null -> tokens.accentPrimary
+        else -> tokens.borderStrong
+    }
+    val chipCorner = tokens.chipCorner
+    val chipMinHeight = if (style == AppUiStyle.OBSIDIAN) 0.dp else 44.dp
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = modifier.fillMaxWidth()) {
         if (hasReplyCard) {
@@ -112,19 +140,62 @@ fun AssistantComposerCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (fillAvailableHeight) Modifier.fillMaxHeight() else Modifier)
+                        .then(
+                            if (style == AppUiStyle.FOCUS) {
+                                Modifier.drawBehind {
+                                    drawRect(
+                                        color = replyStripeColor,
+                                        size = Size(3.dp.toPx(), size.height)
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
                         .verticalScroll(replyScrollState)
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(
+                            horizontal = if (style == AppUiStyle.PAPER) 18.dp else 14.dp,
+                            vertical = if (style == AppUiStyle.PAPER) 16.dp else 14.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (style == AppUiStyle.PAPER) 10.dp else 8.dp)
                 ) {
                     FleetingThinkingBar(active = false, flareKey = reply ?: toolBadge)
                     if (!lastSubmittedPrompt.isNullOrBlank()) {
-                        Text(
-                            text = "Вы: $lastSubmittedPrompt",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AssistantPalette.TextSecondary,
-                            maxLines = if (fillAvailableHeight) Int.MAX_VALUE else 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        when (style) {
+                            AppUiStyle.FOCUS -> Text(
+                                text = "ВЫ · $lastSubmittedPrompt",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                color = tokens.accentPrimary,
+                                maxLines = if (fillAvailableHeight) Int.MAX_VALUE else 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            AppUiStyle.PAPER -> Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = tokens.surfaceElevated,
+                                border = BorderStroke(1.dp, tokens.borderSubtle),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Вы: $lastSubmittedPrompt",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tokens.textSecondary,
+                                    maxLines = if (fillAvailableHeight) Int.MAX_VALUE else 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+
+                            AppUiStyle.OBSIDIAN -> Text(
+                                text = "Вы: $lastSubmittedPrompt",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AssistantPalette.TextSecondary,
+                                maxLines = if (fillAvailableHeight) Int.MAX_VALUE else 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     if (reply != null) {
                         Row(
@@ -135,11 +206,15 @@ fun AssistantComposerCard(
                                 imageVector = AppIcons.Sparkle,
                                 contentDescription = null,
                                 tint = AssistantPalette.AccentBlue,
-                                modifier = Modifier.padding(top = 2.dp).size(16.dp)
+                                modifier = Modifier.padding(top = 3.dp).size(16.dp)
                             )
                             MarkdownText(
                                 markdown = reply,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = if (style == AppUiStyle.PAPER) {
+                                    MaterialTheme.typography.bodyLarge
+                                } else {
+                                    MaterialTheme.typography.bodyMedium
+                                },
                                 color = AssistantPalette.TextPrimary,
                                 modifier = Modifier.weight(1f)
                             )
@@ -147,7 +222,7 @@ fun AssistantComposerCard(
                     }
                     if (toolBadge != null) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(if (style == AppUiStyle.FOCUS) 8.dp else 12.dp),
                             color = if (isToolError) {
                                 AssistantPalette.Danger.copy(alpha = 0.12f)
                             } else {
@@ -189,10 +264,13 @@ fun AssistantComposerCard(
                             if (studyTaskId != null && onOpenStudySprint != null) {
                                 OutlinedButton(
                                     onClick = { onOpenStudySprint(studyTaskId) },
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    shape = RoundedCornerShape(tokens.controlCorner),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                     border = BorderStroke(1.dp, AssistantPalette.AccentBlue.copy(alpha = 0.55f)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AssistantPalette.AccentBlue),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (style == AppUiStyle.OBSIDIAN) Modifier else Modifier.heightIn(min = 48.dp))
                                 ) {
                                     Text(
                                         text = "Открыть учебный спринт",
@@ -205,7 +283,7 @@ fun AssistantComposerCard(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (reply != null && onToggleSpeakReply != null) {
                                         Surface(
-                                            shape = RoundedCornerShape(999.dp),
+                                            shape = RoundedCornerShape(chipCorner),
                                             color = if (isSpeakingReply) {
                                                 AssistantPalette.AccentBlue.copy(alpha = 0.16f)
                                             } else {
@@ -220,13 +298,14 @@ fun AssistantComposerCard(
                                                 }
                                             ),
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .then(if (chipMinHeight > 0.dp) Modifier.heightIn(min = chipMinHeight) else Modifier)
+                                                .clip(RoundedCornerShape(chipCorner))
                                                 .clickable(role = Role.Button, onClick = onToggleSpeakReply)
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = if (isSpeakingReply) AppIcons.Stop else AppIcons.Volume,
@@ -246,21 +325,24 @@ fun AssistantComposerCard(
                                     }
                                     if (hasActiveSession && onResetSession != null && !busy) {
                                         Surface(
-                                            shape = RoundedCornerShape(999.dp),
+                                            shape = RoundedCornerShape(chipCorner),
                                             color = AssistantPalette.SurfaceElevated,
                                             border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .then(if (chipMinHeight > 0.dp) Modifier.heightIn(min = chipMinHeight) else Modifier)
+                                                .clip(RoundedCornerShape(chipCorner))
                                                 .clickable(role = Role.Button, onClick = onResetSession)
                                         ) {
-                                            Text(
-                                                text = "Новый диалог",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = AssistantPalette.TextSecondary,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                            )
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "Новый диалог",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = AssistantPalette.TextSecondary,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -275,17 +357,18 @@ fun AssistantComposerCard(
 
         if (screenChipLabel != null && attachedImage == null && onAttachScreenChip != null) {
             Surface(
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(chipCorner),
                 color = AssistantPalette.SurfaceElevated,
                 border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .then(if (chipMinHeight > 0.dp) Modifier.heightIn(min = chipMinHeight) else Modifier)
+                    .clip(RoundedCornerShape(chipCorner))
                     .clickable(enabled = !busy, role = Role.Button, onClick = onAttachScreenChip)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     if (screenChipPreview != null) {
                         Image(
@@ -315,16 +398,27 @@ fun AssistantComposerCard(
             }
         }
 
-        ObsidianCard(
-            borderColor = when {
-                isListening -> AssistantPalette.AccentBlue.copy(alpha = 0.7f)
-                busy -> AssistantPalette.AccentIris.copy(alpha = 0.55f)
-                else -> AssistantPalette.BorderSubtle
-            },
-            containerColor = AssistantPalette.Surface
+        Surface(
+            shape = composerShape,
+            color = AssistantPalette.Surface,
+            shadowElevation = if (style == AppUiStyle.PAPER) 3.dp else 0.dp,
+            border = BorderStroke(
+                tokens.cardBorderWidth,
+                when {
+                    isListening -> AssistantPalette.AccentBlue.copy(alpha = 0.7f)
+                    busy -> AssistantPalette.AccentIris.copy(alpha = 0.55f)
+                    else -> AssistantPalette.BorderSubtle
+                }
+            ),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = if (style == AppUiStyle.PAPER) 14.dp else 12.dp,
+                        vertical = 10.dp
+                    ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FleetingThinkingBar(active = busy || isListening, flareKey = reply)
@@ -381,12 +475,12 @@ fun AssistantComposerCard(
                             modifier = Modifier.weight(1f)
                         )
                         Surface(
-                            shape = CircleShape,
+                            shape = controlShape,
                             color = AssistantPalette.SurfaceElevated,
                             border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
+                                .size(if (style == AppUiStyle.OBSIDIAN) 30.dp else 44.dp)
+                                .clip(controlShape)
                                 .semantics { contentDescription = "Убрать вложение" }
                                 .clickable(enabled = !busy, role = Role.Button, onClick = onClearAttachment)
                         ) {
@@ -395,7 +489,7 @@ fun AssistantComposerCard(
                                     imageVector = AppIcons.Close,
                                     contentDescription = null,
                                     tint = AssistantPalette.TextSecondary,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
@@ -410,17 +504,17 @@ fun AssistantComposerCard(
 
                 Row(
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (onAttachAction != null) {
                         Surface(
-                            shape = CircleShape,
+                            shape = controlShape,
                             color = AssistantPalette.SurfaceElevated,
                             border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
+                                .size(controlSize)
+                                .clip(controlShape)
                                 .semantics { contentDescription = primaryAttachLabel }
                                 .clickable(enabled = !busy, role = Role.Button, onClick = onAttachAction)
                         ) {
@@ -429,7 +523,7 @@ fun AssistantComposerCard(
                                     imageVector = AppIcons.ImageAttach,
                                     contentDescription = null,
                                     tint = AssistantPalette.TextSecondary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(if (style == AppUiStyle.OBSIDIAN) 18.dp else 20.dp)
                                 )
                             }
                         }
@@ -438,8 +532,9 @@ fun AssistantComposerCard(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 38.dp, max = 120.dp)
-                            .padding(vertical = 8.dp)
+                            .heightIn(min = controlSize, max = 120.dp)
+                            .padding(vertical = if (style == AppUiStyle.OBSIDIAN) 8.dp else 12.dp),
+                        contentAlignment = Alignment.CenterStart
                     ) {
                         if (text.isEmpty()) {
                             Text(
@@ -470,12 +565,12 @@ fun AssistantComposerCard(
 
                     if (busy) {
                         Surface(
-                            shape = CircleShape,
+                            shape = controlShape,
                             color = AssistantPalette.SurfaceInteractive,
                             border = BorderStroke(1.dp, AssistantPalette.Danger.copy(alpha = 0.55f)),
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
+                                .size(controlSize)
+                                .clip(controlShape)
                                 .semantics { contentDescription = "Остановить запрос" }
                                 .clickable(role = Role.Button, onClick = onCancel)
                         ) {
@@ -484,33 +579,38 @@ fun AssistantComposerCard(
                                     imageVector = AppIcons.Stop,
                                     contentDescription = null,
                                     tint = AssistantPalette.Danger,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(if (style == AppUiStyle.OBSIDIAN) 18.dp else 20.dp)
                                 )
                             }
                         }
                     } else {
                         if (onToggleVoiceInput != null) {
                             Surface(
-                                shape = CircleShape,
+                                shape = controlShape,
                                 color = if (isListening) AssistantPalette.AccentBlue else AssistantPalette.SurfaceElevated,
                                 border = BorderStroke(
                                     1.dp,
                                     if (isListening) AssistantPalette.AccentBlue else AssistantPalette.BorderSubtle
                                 ),
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
+                                    .size(controlSize)
+                                    .clip(controlShape)
                                     .semantics {
                                         contentDescription = if (isListening) "Завершить и отправить голос" else "Голосовой ввод"
                                     }
-                                    .clickable(role = Role.Button, onClick = onToggleVoiceInput)
+                                    .clickable(role = Role.Button) {
+                                        if (style != AppUiStyle.OBSIDIAN) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        onToggleVoiceInput()
+                                    }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = AppIcons.Mic,
                                         contentDescription = null,
-                                        tint = if (isListening) AssistantPalette.Canvas else AssistantPalette.TextPrimary,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = if (isListening) AssistantPalette.OnAccent else AssistantPalette.TextPrimary,
+                                        modifier = Modifier.size(if (style == AppUiStyle.OBSIDIAN) 18.dp else 20.dp)
                                     )
                                 }
                             }
@@ -518,21 +618,26 @@ fun AssistantComposerCard(
 
                         if (canSend && (!isListening || attachedImage != null)) {
                             Surface(
-                                shape = CircleShape,
+                                shape = controlShape,
                                 color = AssistantPalette.TextPrimary,
                                 border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
+                                    .size(controlSize)
+                                    .clip(controlShape)
                                     .semantics { contentDescription = "Отправить" }
-                                    .clickable(role = Role.Button, onClick = onSubmit)
+                                    .clickable(role = Role.Button) {
+                                        if (style != AppUiStyle.OBSIDIAN) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        onSubmit()
+                                    }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = AppIcons.ArrowUp,
                                         contentDescription = null,
-                                        tint = AssistantPalette.Canvas,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = if (tokens.isDark) AssistantPalette.Canvas else AssistantPalette.Surface,
+                                        modifier = Modifier.size(if (style == AppUiStyle.OBSIDIAN) 18.dp else 20.dp)
                                     )
                                 }
                             }

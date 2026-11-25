@@ -73,13 +73,12 @@ fun FullScreenEscalationLockScreen(
         escalationLevel.equals("voice_nag", ignoreCase = true) -> "Настойчивое напоминание"
         else -> "Мягкое напоминание"
     }
-    val accentBorder = if (isHardLock) {
-        AssistantPalette.Danger.copy(alpha = 0.50f)
-    } else {
-        AssistantPalette.AccentBlue.copy(alpha = 0.35f)
-    }
-
     AssistantTheme {
+        val accentBorder = if (isHardLock) {
+            AssistantPalette.Danger.copy(alpha = 0.50f)
+        } else {
+            AssistantPalette.AccentBlue.copy(alpha = 0.35f)
+        }
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = AssistantPalette.Canvas
@@ -227,7 +226,7 @@ fun FullScreenEscalationLockScreen(
                                                 enabled = actionsEnabled && !actionBusy && onMarkCompleted != null,
                                                 colors = ButtonDefaults.buttonColors(
                                                     containerColor = AssistantPalette.Success,
-                                                    contentColor = AssistantPalette.Canvas
+                                                    contentColor = AssistantPalette.OnSuccess
                                                 ),
                                                 modifier = Modifier.weight(1f)
                                             ) {
@@ -256,7 +255,7 @@ fun FullScreenEscalationLockScreen(
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = AssistantPalette.Success,
-                                        contentColor = AssistantPalette.Canvas
+                                        contentColor = AssistantPalette.OnSuccess
                                     ),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                                 ) {
@@ -286,7 +285,7 @@ fun FullScreenEscalationLockScreen(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = AssistantPalette.AccentBlue,
-                                    contentColor = AssistantPalette.Canvas
+                                    contentColor = AssistantPalette.OnAccent
                                 ),
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                             ) {
@@ -312,7 +311,7 @@ fun FullScreenEscalationLockScreen(
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = AssistantPalette.Success,
-                                        contentColor = AssistantPalette.Canvas
+                                        contentColor = AssistantPalette.OnSuccess
                                     ),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                                 ) {

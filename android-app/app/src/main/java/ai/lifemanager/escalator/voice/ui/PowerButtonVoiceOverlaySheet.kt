@@ -6,8 +6,11 @@ import ai.lifemanager.escalator.assist.AssistantComposerCard
 import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
+import ai.lifemanager.escalator.ui.theme.AppUiStyle
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.AssistantTheme
+import ai.lifemanager.escalator.ui.theme.LocalAppUiStyle
+import ai.lifemanager.escalator.ui.theme.LocalAssistantTokens
 import android.graphics.Bitmap
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -61,6 +64,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -100,28 +104,42 @@ fun PowerButtonVoiceOverlaySheet(
         dictationErrorMessage != null -> "Микрофон"
         else -> "Ассистент"
     }
-    val statusDotColor = when {
-        isListening -> AssistantPalette.AccentBlue
-        textBusy -> AssistantPalette.AccentIris
-        dictationErrorMessage != null -> AssistantPalette.Danger
-        else -> AssistantPalette.TextMuted
-    }
 
     AssistantTheme {
+        val style = LocalAppUiStyle.current
+        val tokens = LocalAssistantTokens.current
+        val statusDotColor = when {
+            isListening -> tokens.accentPrimary
+            textBusy -> tokens.accentSecondary
+            dictationErrorMessage != null -> tokens.danger
+            else -> tokens.textMuted
+        }
+        val pillCorner = if (style == AppUiStyle.FOCUS) tokens.chipCorner else 999.dp
+        val headerMinHeight = if (style == AppUiStyle.OBSIDIAN) 0.dp else 40.dp
+
         DraggableExpandableSheet(
             resetKey = scrollResetKey,
             onDismiss = onDismiss,
-            scrimAlpha = 0.58f,
             headerContent = {
+                if (style == AppUiStyle.FOCUS && isListening) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(tokens.accentPrimary)
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = AssistantPalette.SurfaceElevated,
-                        border = BorderStroke(1.dp, AssistantPalette.BorderSubtle)
+                        shape = RoundedCornerShape(pillCorner),
+                        color = if (style == AppUiStyle.PAPER) tokens.surface else tokens.surfaceElevated,
+                        shadowElevation = if (style == AppUiStyle.PAPER) 1.dp else 0.dp,
+                        border = BorderStroke(1.dp, tokens.borderSubtle),
+                        modifier = if (headerMinHeight > 0.dp) Modifier.heightIn(min = headerMinHeight) else Modifier
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -136,8 +154,12 @@ fun PowerButtonVoiceOverlaySheet(
                             )
                             Text(
                                 text = statusLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = AssistantPalette.TextPrimary,
+                                style = if (style == AppUiStyle.FOCUS) {
+                                    MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                                } else {
+                                    MaterialTheme.typography.labelMedium
+                                },
+                                color = tokens.textPrimary,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -147,28 +169,30 @@ fun PowerButtonVoiceOverlaySheet(
                     Spacer(modifier = Modifier.weight(1f))
 
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = AssistantPalette.SurfaceElevated,
-                        border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                        shape = RoundedCornerShape(pillCorner),
+                        color = if (style == AppUiStyle.PAPER) tokens.surface else tokens.surfaceElevated,
+                        shadowElevation = if (style == AppUiStyle.PAPER) 1.dp else 0.dp,
+                        border = BorderStroke(1.dp, tokens.borderSubtle),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .then(if (headerMinHeight > 0.dp) Modifier.heightIn(min = headerMinHeight) else Modifier)
+                            .clip(RoundedCornerShape(pillCorner))
                             .clickable(role = Role.Button, onClick = onDismiss)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Icon(
                                 imageVector = AppIcons.Close,
                                 contentDescription = null,
-                                tint = AssistantPalette.TextSecondary,
+                                tint = tokens.textSecondary,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = "Закрыть",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = AssistantPalette.TextSecondary,
+                                color = tokens.textSecondary,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -179,7 +203,7 @@ fun PowerButtonVoiceOverlaySheet(
             bodyContent = { fillExpanded ->
                 if (!dictationErrorMessage.isNullOrBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(tokens.controlCorner),
                         color = AssistantPalette.Danger.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, AssistantPalette.Danger.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
@@ -249,14 +273,18 @@ fun PowerButtonVoiceOverlaySheet(
 fun DraggableExpandableSheet(
     resetKey: Any,
     onDismiss: () -> Unit,
-    scrimAlpha: Float = 0.58f,
+    scrimAlpha: Float? = null,
     headerContent: @Composable () -> Unit,
     bodyContent: @Composable ColumnScope.(fillExpanded: Boolean) -> Unit
 ) {
+    val style = LocalAppUiStyle.current
+    val tokens = LocalAssistantTokens.current
+    val effectiveScrimAlpha = scrimAlpha ?: tokens.scrimAlpha
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
+            .background(Color.Black.copy(alpha = effectiveScrimAlpha))
             .imePadding(),
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -280,7 +308,7 @@ fun DraggableExpandableSheet(
         val flingVelocityPx = with(density) { 450.dp.toPx() }
 
         val topCornerRadius by animateDpAsState(
-            targetValue = if (isExpanded) 0.dp else 28.dp,
+            targetValue = if (isExpanded) 0.dp else tokens.sheetTopCorner,
             animationSpec = tween(durationMillis = 200),
             label = "sheetTopCorner"
         )
@@ -322,8 +350,9 @@ fun DraggableExpandableSheet(
         Surface(
             modifier = sheetSizeModifier,
             shape = RoundedCornerShape(topStart = topCornerRadius, topEnd = topCornerRadius),
-            color = AssistantPalette.Canvas,
-            border = BorderStroke(1.dp, AssistantPalette.BorderSubtle)
+            color = tokens.canvas,
+            shadowElevation = if (style == AppUiStyle.PAPER) 8.dp else 0.dp,
+            border = BorderStroke(1.dp, tokens.borderSubtle)
         ) {
             Column(
                 modifier = Modifier
@@ -380,7 +409,7 @@ fun DraggableExpandableSheet(
                                 .width(44.dp)
                                 .height(4.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(AssistantPalette.BorderStrong)
+                                .background(tokens.borderStrong)
                         )
                     }
 

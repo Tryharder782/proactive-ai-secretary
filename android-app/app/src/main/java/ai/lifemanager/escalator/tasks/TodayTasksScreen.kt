@@ -6,12 +6,19 @@ import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer.MainTab
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
+import ai.lifemanager.escalator.ui.theme.AppNavDestination
+import ai.lifemanager.escalator.ui.theme.AppUiStyle
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.AssistantTheme
+import ai.lifemanager.escalator.ui.theme.AssistantThemeTokens
 import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
+import ai.lifemanager.escalator.ui.theme.LocalAppUiStyle
+import ai.lifemanager.escalator.ui.theme.LocalAssistantTokens
 import ai.lifemanager.escalator.ui.theme.ObsidianCard
+import ai.lifemanager.escalator.ui.theme.StyleNavigationBar
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +30,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,18 +43,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,12 +60,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -74,7 +85,9 @@ fun TodayTasksScreen(
     onStartTask: (TodayTaskItem) -> Unit = {},
     onCompleteTask: (TodayTaskItem, String?) -> Unit = { _, _ -> },
     onCancelTask: (TodayTaskItem) -> Unit = {},
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSetup: (() -> Unit)? = null,
+    setupNeedsAttention: Boolean = false
 ) {
     val snackbar = remember { SnackbarHostState() }
     var activeTab by remember { mutableStateOf(MainTab.PLAN) }
@@ -88,15 +101,36 @@ fun TodayTasksScreen(
     }
 
     AssistantTheme {
+        val style = LocalAppUiStyle.current
+        val tokens = LocalAssistantTokens.current
+        val haptic = LocalHapticFeedback.current
+        val showBottomNav = style != AppUiStyle.OBSIDIAN && onOpenSetup != null
+
         Scaffold(
-            containerColor = AssistantPalette.Canvas,
-            snackbarHost = { SnackbarHost(snackbar) }
+            containerColor = tokens.canvas,
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                if (showBottomNav) {
+                    StyleNavigationBar(
+                        current = AppNavDestination.TASKS,
+                        activeTaskCount = organized?.activeCount ?: 0,
+                        setupNeedsAttention = setupNeedsAttention,
+                        onSelect = { dest ->
+                            when (dest) {
+                                AppNavDestination.HOME -> onBack()
+                                AppNavDestination.TASKS -> Unit
+                                AppNavDestination.SETTINGS -> onOpenSetup?.invoke()
+                            }
+                        }
+                    )
+                }
+            }
         ) { innerPadding ->
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .then(if (showBottomNav) Modifier else Modifier.navigationBarsPadding())
                     .padding(innerPadding),
                 contentAlignment = Alignment.TopCenter
             ) {
@@ -113,52 +147,20 @@ fun TodayTasksScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f).padding(end = 8.dp)
-                            ) {
-                                HeaderIconCircle(
-                                    icon = AppIcons.Back,
-                                    description = "Назад",
-                                    onClick = onBack
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Задачи",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = AssistantPalette.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    organized?.let { org ->
-                                        val summaryLine = if (org.activeCount > 0) {
-                                            "Сейчас: ${org.activeCount} · В плане: ${org.planCount}"
-                                        } else {
-                                            "В плане: ${org.planCount}"
-                                        }
-                                        Text(
-                                            text = summaryLine,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = AssistantPalette.TextMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                        TasksHeader(
+                            style = style,
+                            tokens = tokens,
+                            organized = organized,
+                            busy = busy,
+                            showBackButton = !showBottomNav,
+                            onBack = onBack,
+                            onRefresh = {
+                                if (style != AppUiStyle.OBSIDIAN) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
+                                onRefresh()
                             }
-                            HeaderIconCircle(
-                                icon = AppIcons.Refresh,
-                                description = "Обновить",
-                                enabled = !busy,
-                                onClick = onRefresh
-                            )
-                        }
+                        )
                     }
 
                     item {
@@ -168,11 +170,18 @@ fun TodayTasksScreen(
                     if (organized != null) {
                         item {
                             TaskTabBar(
+                                style = style,
+                                tokens = tokens,
                                 activeTab = activeTab,
                                 planCount = organized.planCount,
                                 doneCount = organized.doneCount,
                                 missedCount = organized.missedCount,
-                                onSelectTab = { activeTab = it }
+                                onSelectTab = { tab ->
+                                    if (style != AppUiStyle.OBSIDIAN) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    activeTab = tab
+                                }
                             )
                         }
                     }
@@ -192,9 +201,16 @@ fun TodayTasksScreen(
                         activeTab == MainTab.PLAN -> {
                             item {
                                 WeekdayFilterStrip(
+                                    style = style,
+                                    tokens = tokens,
                                     chips = organized.dayChips,
                                     selectedDate = selectedPlanDate,
-                                    onSelectDate = { selectedPlanDate = it }
+                                    onSelectDate = { date ->
+                                        if (style != AppUiStyle.OBSIDIAN) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        selectedPlanDate = date
+                                    }
                                 )
                             }
 
@@ -209,13 +225,16 @@ fun TodayTasksScreen(
                                 if (organized.activeTasks.isNotEmpty()) {
                                     item {
                                         SectionHeader(
+                                            style = style,
                                             title = "Активные",
-                                            accent = AssistantPalette.AccentBlue,
+                                            accent = tokens.accentPrimary,
                                             count = organized.activeTasks.size
                                         )
                                     }
                                     items(organized.activeTasks, key = { "active-${it.id}" }) { task ->
-                                        TaskRowCard(
+                                        StyledTaskRow(
+                                            style = style,
+                                            tokens = tokens,
                                             task = task,
                                             isActiveHighlight = true,
                                             tab = MainTab.PLAN,
@@ -227,10 +246,20 @@ fun TodayTasksScreen(
                                                         confirmNote = ""
                                                         confirmingTask = it
                                                     },
-                                                    onDirectComplete = { onCompleteTask(it, null) }
+                                                    onDirectComplete = {
+                                                        if (style != AppUiStyle.OBSIDIAN) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        }
+                                                        onCompleteTask(it, null)
+                                                    }
                                                 )
                                             },
-                                            onCancel = { onCancelTask(task) }
+                                            onCancel = {
+                                                if (style != AppUiStyle.OBSIDIAN) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                onCancelTask(task)
+                                            }
                                         )
                                     }
                                 }
@@ -239,13 +268,16 @@ fun TodayTasksScreen(
                                     organized.upcomingByDay.forEach { group ->
                                         item(key = "up-hdr-${group.date}") {
                                             SectionHeader(
+                                                style = style,
                                                 title = group.header,
-                                                accent = AssistantPalette.TextMuted,
+                                                accent = tokens.textMuted,
                                                 count = group.tasks.size
                                             )
                                         }
                                         items(group.tasks, key = { "up-${it.id}" }) { task ->
-                                            TaskRowCard(
+                                            StyledTaskRow(
+                                                style = style,
+                                                tokens = tokens,
                                                 task = task,
                                                 isActiveHighlight = false,
                                                 tab = MainTab.PLAN,
@@ -257,10 +289,20 @@ fun TodayTasksScreen(
                                                             confirmNote = ""
                                                             confirmingTask = it
                                                         },
-                                                        onDirectComplete = { onCompleteTask(it, null) }
+                                                        onDirectComplete = {
+                                                            if (style != AppUiStyle.OBSIDIAN) {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                            onCompleteTask(it, null)
+                                                        }
                                                     )
                                                 },
-                                                onCancel = { onCancelTask(task) }
+                                                onCancel = {
+                                                    if (style != AppUiStyle.OBSIDIAN) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                    onCancelTask(task)
+                                                }
                                             )
                                         }
                                     }
@@ -280,13 +322,16 @@ fun TodayTasksScreen(
                                 organized.doneByDay.forEach { group ->
                                     item(key = "done-hdr-${group.date}") {
                                         SectionHeader(
+                                            style = style,
                                             title = group.header,
-                                            accent = AssistantPalette.Success,
+                                            accent = tokens.success,
                                             count = group.tasks.size
                                         )
                                     }
                                     items(group.tasks, key = { "done-${it.id}" }) { task ->
-                                        TaskRowCard(
+                                        StyledTaskRow(
+                                            style = style,
+                                            tokens = tokens,
                                             task = task,
                                             isActiveHighlight = false,
                                             tab = MainTab.DONE,
@@ -319,18 +364,26 @@ fun TodayTasksScreen(
                                 organized.missedByDay.forEach { group ->
                                     item(key = "missed-hdr-${group.date}") {
                                         SectionHeader(
+                                            style = style,
                                             title = group.header,
-                                            accent = AssistantPalette.Warning,
+                                            accent = tokens.warning,
                                             count = group.tasks.size
                                         )
                                     }
                                     items(group.tasks, key = { "missed-${it.id}" }) { task ->
-                                        TaskRowCard(
+                                        StyledTaskRow(
+                                            style = style,
+                                            tokens = tokens,
                                             task = task,
                                             isActiveHighlight = false,
                                             tab = MainTab.MISSED,
                                             busy = busy,
-                                            onComplete = { onCompleteTask(task, null) },
+                                            onComplete = {
+                                                if (style != AppUiStyle.OBSIDIAN) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                onCompleteTask(task, null)
+                                            },
                                             onCancel = {}
                                         )
                                     }
@@ -341,83 +394,137 @@ fun TodayTasksScreen(
                 }
             }
         }
-    }
 
-    confirmingTask?.let { pending ->
-        val hasDeadline = pending.deadlineLocalIso != null
-        val canStartFirst = pending.status != "in_progress" && (hasDeadline || pending.durationMin >= 20)
-        AlertDialog(
-            onDismissRequest = { if (!busy) confirmingTask = null },
-            containerColor = AssistantPalette.SurfaceElevated,
-            titleContentColor = AssistantPalette.TextPrimary,
-            textContentColor = AssistantPalette.TextSecondary,
-            title = {
-                Text(
-                    if (hasDeadline) "Точно выполнено и сдано к дедлайну?"
-                    else "Задача действительно завершена?"
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = buildString {
-                            append("«${pending.title}»")
-                            pending.deadlineLocalIso?.let {
-                                val label = TaskOverviewOrganizer.formatDeadlineTag(it, null) ?: it
-                                append("\nДедлайн: $label")
-                            }
-                            if (pending.status != "in_progress") {
-                                append("\nОценка по времени: ${TaskOverviewOrganizer.formatDuration(pending.durationMin)}")
-                            }
-                        }
-                    )
-                    OutlinedTextField(
-                        value = confirmNote,
-                        onValueChange = { confirmNote = it.take(160) },
-                        singleLine = true,
-                        placeholder = { Text("Что сделано / где сдано (необязательно)") },
-                        modifier = Modifier.fillMaxWidth()
+        confirmingTask?.let { pending ->
+            TaskCompletionConfirmDialog(
+                task = pending,
+                busy = busy,
+                completionNote = confirmNote,
+                onCompletionNoteChange = { confirmNote = it },
+                onConfirmComplete = { note ->
+                    confirmingTask = null
+                    onCompleteTask(pending, note)
+                },
+                onStartTask = {
+                    confirmingTask = null
+                    onStartTask(pending)
+                },
+                onDismiss = { confirmingTask = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TasksHeader(
+    style: AppUiStyle,
+    tokens: AssistantThemeTokens,
+    organized: TaskOverviewOrganizer.Organized?,
+    busy: Boolean,
+    showBackButton: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val iconShape = if (style == AppUiStyle.FOCUS) RoundedCornerShape(tokens.controlCorner) else CircleShape
+    val iconSize = if (style == AppUiStyle.OBSIDIAN) 38.dp else 48.dp
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
+            ) {
+                if (showBackButton) {
+                    HeaderActionIcon(
+                        icon = AppIcons.Back,
+                        description = "Назад",
+                        shape = iconShape,
+                        size = iconSize,
+                        tokens = tokens,
+                        onClick = onBack
                     )
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val note = confirmNote.trim().takeIf { it.isNotEmpty() }
-                        confirmingTask = null
-                        onCompleteTask(pending, note)
-                    },
-                    enabled = !busy,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AssistantPalette.Success,
-                        contentColor = AssistantPalette.Canvas
-                    )
-                ) {
-                    Text("Да, выполнено")
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (canStartFirst) {
-                        TextButton(
-                            onClick = {
-                                confirmingTask = null
-                                onStartTask(pending)
-                            },
-                            enabled = !busy
-                        ) {
-                            Text("Начать сейчас")
-                        }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (style == AppUiStyle.FOCUS) {
+                        Text(
+                            text = "ПЛАН · НЕДЕЛЯ",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                            color = tokens.accentPrimary,
+                            maxLines = 1
+                        )
                     }
-                    TextButton(
-                        onClick = { confirmingTask = null },
-                        enabled = !busy
-                    ) {
-                        Text("Отмена")
+                    Text(
+                        text = "Задачи",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = tokens.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    organized?.let { org ->
+                        val summaryLine = when (style) {
+                            AppUiStyle.FOCUS -> if (org.activeCount > 0) {
+                                "АКТ ${org.activeCount} · ПЛАН ${org.planCount} · ГОТОВО ${org.doneCount}"
+                            } else {
+                                "ПЛАН ${org.planCount} · ГОТОВО ${org.doneCount}"
+                            }
+
+                            AppUiStyle.PAPER -> "Выполнено ${org.doneCount} · Осталось ${org.planCount}"
+                            AppUiStyle.OBSIDIAN -> if (org.activeCount > 0) {
+                                "Сейчас: ${org.activeCount} · В плане: ${org.planCount}"
+                            } else {
+                                "В плане: ${org.planCount}"
+                            }
+                        }
+                        Text(
+                            text = summaryLine,
+                            style = if (style == AppUiStyle.FOCUS) {
+                                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                            } else {
+                                MaterialTheme.typography.bodySmall
+                            },
+                            color = tokens.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
-        )
+            HeaderActionIcon(
+                icon = AppIcons.Refresh,
+                description = "Обновить",
+                enabled = !busy,
+                shape = iconShape,
+                size = iconSize,
+                tokens = tokens,
+                shadowElevation = if (style == AppUiStyle.PAPER) 2.dp else 0.dp,
+                onClick = onRefresh
+            )
+        }
+
+        if (style == AppUiStyle.PAPER && organized != null) {
+            val total = organized.planCount + organized.doneCount
+            val fraction = if (total > 0) (organized.doneCount.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(tokens.surfaceElevated)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction = fraction)
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(tokens.success)
+                )
+            }
+        }
     }
 }
 
@@ -435,47 +542,144 @@ private fun requestComplete(
 
 @Composable
 private fun TaskTabBar(
+    style: AppUiStyle,
+    tokens: AssistantThemeTokens,
     activeTab: MainTab,
     planCount: Int,
     doneCount: Int,
     missedCount: Int,
     onSelectTab: (MainTab) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = AssistantPalette.Surface,
-        border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            listOf(
-                Triple(MainTab.PLAN, "План", planCount),
-                Triple(MainTab.DONE, "Готово", doneCount),
-                Triple(MainTab.MISSED, "Пропущено", missedCount)
-            ).forEach { (tab, title, count) ->
-                val selected = activeTab == tab
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (selected) AssistantPalette.SurfaceElevated else Color.Transparent,
-                    border = if (selected) BorderStroke(1.dp, AssistantPalette.BorderStrong) else null,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(role = Role.Tab) { onSelectTab(tab) }
+    val tabs = listOf(
+        Triple(MainTab.PLAN, "План", planCount),
+        Triple(MainTab.DONE, "Готово", doneCount),
+        Triple(MainTab.MISSED, "Пропущено", missedCount)
+    )
+    when (style) {
+        AppUiStyle.OBSIDIAN -> {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = tokens.surface,
+                border = BorderStroke(1.dp, tokens.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = if (count > 0) "$title ($count)" else title,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) AssistantPalette.TextPrimary else AssistantPalette.TextMuted,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        softWrap = false,
-                        modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp)
-                    )
+                    tabs.forEach { (tab, title, count) ->
+                        val selected = activeTab == tab
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) tokens.surfaceElevated else Color.Transparent,
+                            border = if (selected) BorderStroke(1.dp, tokens.borderStrong) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(role = Role.Tab) { onSelectTab(tab) }
+                        ) {
+                            Text(
+                                text = if (count > 0) "$title ($count)" else title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) tokens.textPrimary else tokens.textMuted,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                softWrap = false,
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        AppUiStyle.FOCUS -> {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    tabs.forEach { (tab, title, count) ->
+                        val selected = activeTab == tab
+                        val indicatorColor = when (tab) {
+                            MainTab.PLAN -> tokens.accentPrimary
+                            MainTab.DONE -> tokens.success
+                            MainTab.MISSED -> tokens.warning
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clickable(role = Role.Tab) { onSelectTab(tab) }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .padding(horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (count > 0) "$title [$count]" else title,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    color = if (selected) indicatorColor else tokens.textMuted,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    softWrap = false
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .background(if (selected) indicatorColor else Color.Transparent)
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = tokens.borderSubtle, thickness = 1.dp)
+            }
+        }
+
+        AppUiStyle.PAPER -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                tabs.forEach { (tab, title, count) ->
+                    val selected = activeTab == tab
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) tokens.accentPrimary else tokens.surface,
+                        shadowElevation = if (selected) 2.dp else 0.dp,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) tokens.accentPrimary else tokens.borderSubtle
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(role = Role.Tab) { onSelectTab(tab) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (count > 0) "$title ($count)" else title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) tokens.onAccent else tokens.textSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -484,43 +688,69 @@ private fun TaskTabBar(
 
 @Composable
 private fun WeekdayFilterStrip(
+    style: AppUiStyle,
+    tokens: AssistantThemeTokens,
     chips: List<TaskOverviewOrganizer.DayChip>,
     selectedDate: LocalDate?,
     onSelectDate: (LocalDate?) -> Unit
 ) {
+    val chipShape = when (style) {
+        AppUiStyle.FOCUS -> RoundedCornerShape(tokens.chipCorner)
+        AppUiStyle.PAPER -> RoundedCornerShape(18.dp)
+        AppUiStyle.OBSIDIAN -> RoundedCornerShape(14.dp)
+    }
+
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         items(chips, key = { it.date?.toString() ?: "all" }) { chip ->
             val selected = chip.date == selectedDate
+            val bgColor = when {
+                selected && style == AppUiStyle.PAPER -> tokens.textPrimary
+                selected -> tokens.accentPrimary.copy(alpha = 0.16f)
+                else -> tokens.surface
+            }
             val borderColor = when {
-                selected -> AssistantPalette.AccentBlue.copy(alpha = 0.75f)
-                chip.isToday -> AssistantPalette.BorderStrong
-                else -> AssistantPalette.BorderSubtle
+                selected && style == AppUiStyle.PAPER -> tokens.textPrimary
+                selected -> tokens.accentPrimary.copy(alpha = 0.80f)
+                chip.isToday -> tokens.borderStrong
+                else -> tokens.borderSubtle
             }
-            val bgColor = if (selected) {
-                AssistantPalette.AccentBlue.copy(alpha = 0.16f)
-            } else {
-                AssistantPalette.Surface
+            val weekdayColor = when {
+                selected && style == AppUiStyle.PAPER -> tokens.surface.copy(alpha = 0.82f)
+                selected -> tokens.accentPrimary
+                else -> tokens.textMuted
             }
+            val numeralColor = when {
+                selected && style == AppUiStyle.PAPER -> tokens.surface
+                selected -> tokens.textPrimary
+                else -> tokens.textSecondary
+            }
+
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = chipShape,
                 color = bgColor,
+                shadowElevation = if (style == AppUiStyle.PAPER && !selected) 1.dp else 0.dp,
                 border = BorderStroke(1.dp, borderColor),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
+                    .then(if (style == AppUiStyle.OBSIDIAN) Modifier else Modifier.heightIn(min = 50.dp))
+                    .clip(chipShape)
                     .clickable(role = Role.Button) { onSelectDate(chip.date) }
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = chip.weekdayShort,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) AssistantPalette.AccentBlue else AssistantPalette.TextMuted,
+                        style = if (style == AppUiStyle.FOCUS) {
+                            MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                        } else {
+                            MaterialTheme.typography.labelMedium
+                        },
+                        color = weekdayColor,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -530,8 +760,15 @@ private fun WeekdayFilterStrip(
                     ) {
                         Text(
                             text = chip.dayNumber ?: "${chip.count}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (selected) AssistantPalette.TextPrimary else AssistantPalette.TextSecondary,
+                            style = if (style == AppUiStyle.FOCUS) {
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            } else {
+                                MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                            },
+                            color = numeralColor,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -541,7 +778,11 @@ private fun WeekdayFilterStrip(
                                     .size(6.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (selected) AssistantPalette.AccentBlue else AssistantPalette.AccentIris
+                                        when {
+                                            selected && style == AppUiStyle.PAPER -> tokens.accentPrimary
+                                            selected -> tokens.accentPrimary
+                                            else -> tokens.accentSecondary
+                                        }
                                     )
                             )
                         }
@@ -554,6 +795,7 @@ private fun WeekdayFilterStrip(
 
 @Composable
 private fun SectionHeader(
+    style: AppUiStyle,
     title: String,
     accent: Color,
     count: Int
@@ -566,12 +808,16 @@ private fun SectionHeader(
         Box(
             modifier = Modifier
                 .size(7.dp)
-                .clip(CircleShape)
+                .clip(if (style == AppUiStyle.FOCUS) RoundedCornerShape(2.dp) else CircleShape)
                 .background(accent)
         )
         Text(
-            text = "$title · $count",
-            style = MaterialTheme.typography.labelLarge,
+            text = if (style == AppUiStyle.FOCUS) "$title · [$count]" else "$title · $count",
+            style = if (style == AppUiStyle.FOCUS) {
+                MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace)
+            } else {
+                MaterialTheme.typography.labelLarge
+            },
             color = AssistantPalette.TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -603,9 +849,10 @@ private fun EmptyStateCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TaskRowCard(
+private fun StyledTaskRow(
+    style: AppUiStyle,
+    tokens: AssistantThemeTokens,
     task: TodayTaskItem,
     isActiveHighlight: Boolean,
     tab: MainTab,
@@ -614,17 +861,17 @@ private fun TaskRowCard(
     onCancel: () -> Unit
 ) {
     val barColor = when {
-        tab == MainTab.DONE -> AssistantPalette.Success
-        tab == MainTab.MISSED -> AssistantPalette.Warning
-        task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK -> AssistantPalette.Danger
-        isActiveHighlight -> AssistantPalette.AccentBlue
-        else -> AssistantPalette.BorderStrong
+        tab == MainTab.DONE -> tokens.success
+        tab == MainTab.MISSED -> tokens.warning
+        task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK -> tokens.danger
+        isActiveHighlight -> tokens.accentPrimary
+        else -> tokens.borderStrong
     }
     val cardBorder = when {
         isActiveHighlight && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK ->
-            AssistantPalette.Danger.copy(alpha = 0.45f)
-        isActiveHighlight -> AssistantPalette.AccentBlue.copy(alpha = 0.4f)
-        else -> AssistantPalette.BorderSubtle
+            tokens.danger.copy(alpha = 0.48f)
+        isActiveHighlight -> tokens.accentPrimary.copy(alpha = 0.42f)
+        else -> tokens.borderSubtle
     }
     val timeSourceIso = if (tab == MainTab.DONE) {
         task.completedAtLocalIso ?: task.scheduledAtLocalIso
@@ -640,19 +887,75 @@ private fun TaskRowCard(
 
     val badges = buildList {
         if (tab == MainTab.PLAN && task.status == "in_progress") {
-            add("В работе" to AssistantPalette.AccentBlue)
+            add("В работе" to tokens.accentPrimary)
         }
         if (deadlineTag != null) {
-            add(deadlineTag to AssistantPalette.Warning)
+            add(deadlineTag to tokens.warning)
         }
         if (tab == MainTab.PLAN && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
-            add("Важно" to AssistantPalette.Danger)
+            add("Важно" to tokens.danger)
         }
         if (tab == MainTab.PLAN && (task.status == "snoozed" || task.snoozeCount > 0)) {
-            add("Перенесено" to AssistantPalette.TextMuted)
+            add("Перенесено" to tokens.textMuted)
         }
     }
 
+    when (style) {
+        AppUiStyle.OBSIDIAN -> ObsidianTaskRowCard(
+            tokens = tokens,
+            task = task,
+            tab = tab,
+            busy = busy,
+            barColor = barColor,
+            cardBorder = cardBorder,
+            timeSourceIso = timeSourceIso,
+            badges = badges,
+            onComplete = onComplete,
+            onCancel = onCancel
+        )
+
+        AppUiStyle.FOCUS -> FocusTimelineTaskCard(
+            tokens = tokens,
+            task = task,
+            tab = tab,
+            busy = busy,
+            railColor = barColor,
+            cardBorder = cardBorder,
+            timeSourceIso = timeSourceIso,
+            badges = badges,
+            onComplete = onComplete,
+            onCancel = onCancel
+        )
+
+        AppUiStyle.PAPER -> PaperChecklistTaskCard(
+            tokens = tokens,
+            task = task,
+            tab = tab,
+            busy = busy,
+            accentColor = barColor,
+            cardBorder = cardBorder,
+            timeSourceIso = timeSourceIso,
+            badges = badges,
+            onComplete = onComplete,
+            onCancel = onCancel
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ObsidianTaskRowCard(
+    tokens: AssistantThemeTokens,
+    task: TodayTaskItem,
+    tab: MainTab,
+    busy: Boolean,
+    barColor: Color,
+    cardBorder: Color,
+    timeSourceIso: String,
+    badges: List<Pair<String, Color>>,
+    onComplete: () -> Unit,
+    onCancel: () -> Unit
+) {
     ObsidianCard(borderColor = cardBorder) {
         Row(
             modifier = Modifier
@@ -676,14 +979,14 @@ private fun TaskRowCard(
                 Text(
                     text = TaskOverviewOrganizer.formatTimeOnly(timeSourceIso),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (tab == MainTab.DONE) AssistantPalette.TextMuted else AssistantPalette.TextPrimary,
+                    color = if (tab == MainTab.DONE) tokens.textMuted else tokens.textPrimary,
                     maxLines = 1,
                     softWrap = false
                 )
                 Text(
                     text = TaskOverviewOrganizer.formatDuration(task.durationMin),
                     style = MaterialTheme.typography.labelSmall,
-                    color = AssistantPalette.TextMuted,
+                    color = tokens.textMuted,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -696,7 +999,7 @@ private fun TaskRowCard(
                 Text(
                     text = task.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (tab == MainTab.DONE) AssistantPalette.TextSecondary else AssistantPalette.TextPrimary,
+                    color = if (tab == MainTab.DONE) tokens.textSecondary else tokens.textPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -706,7 +1009,7 @@ private fun TaskRowCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         badges.forEach { (label, color) ->
-                            StatusPill(label = label, color = color)
+                            StatusPill(label = label, color = color, cornerRadius = 999.dp)
                         }
                     }
                 }
@@ -714,35 +1017,297 @@ private fun TaskRowCard(
 
             when (tab) {
                 MainTab.PLAN -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ActionCircleButton(
+                    ActionTouchButton(
                         icon = AppIcons.Check,
                         description = "Выполнено",
-                        tint = AssistantPalette.Success,
+                        tint = tokens.success,
                         enabled = !busy,
+                        size = 34.dp,
+                        shape = CircleShape,
+                        tokens = tokens,
                         onClick = onComplete
                     )
-                    ActionCircleButton(
+                    ActionTouchButton(
                         icon = AppIcons.Close,
                         description = "Отменить",
-                        tint = AssistantPalette.TextMuted,
+                        tint = tokens.textMuted,
                         enabled = !busy,
+                        size = 34.dp,
+                        shape = CircleShape,
+                        tokens = tokens,
                         onClick = onCancel
                     )
                 }
 
-                MainTab.MISSED -> ActionCircleButton(
+                MainTab.MISSED -> ActionTouchButton(
                     icon = AppIcons.Check,
                     description = "Отметить выполненным",
-                    tint = AssistantPalette.Success,
+                    tint = tokens.success,
                     enabled = !busy,
+                    size = 34.dp,
+                    shape = CircleShape,
+                    tokens = tokens,
                     onClick = onComplete
                 )
 
                 MainTab.DONE -> Icon(
                     imageVector = AppIcons.Check,
                     contentDescription = "Выполнено",
-                    tint = AssistantPalette.Success.copy(alpha = 0.75f),
+                    tint = tokens.success.copy(alpha = 0.75f),
                     modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FocusTimelineTaskCard(
+    tokens: AssistantThemeTokens,
+    task: TodayTaskItem,
+    tab: MainTab,
+    busy: Boolean,
+    railColor: Color,
+    cardBorder: Color,
+    timeSourceIso: String,
+    badges: List<Pair<String, Color>>,
+    onComplete: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val actionShape = RoundedCornerShape(tokens.controlCorner)
+    val railStrokeColor = tokens.borderStrong
+
+    ObsidianCard(borderColor = cardBorder) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val railX = 16.dp.toPx()
+                    drawLine(
+                        color = railStrokeColor,
+                        start = Offset(railX, 0f),
+                        end = Offset(railX, size.height),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                }
+                .padding(start = 10.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(12.dp)
+                    .clip(CircleShape)
+                    .background(railColor)
+            )
+
+            Column(
+                modifier = Modifier.width(54.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = TaskOverviewOrganizer.formatTimeOnly(timeSourceIso),
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = if (tab == MainTab.DONE) tokens.textMuted else tokens.textPrimary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = TaskOverviewOrganizer.formatDuration(task.durationMin),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = tokens.textMuted,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (tab == MainTab.DONE) tokens.textSecondary else tokens.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (badges.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        badges.forEach { (label, color) ->
+                            StatusPill(label = label, color = color, cornerRadius = 6.dp)
+                        }
+                    }
+                }
+            }
+
+            when (tab) {
+                MainTab.PLAN -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionTouchButton(
+                        icon = AppIcons.Check,
+                        description = "Выполнено",
+                        tint = tokens.success,
+                        enabled = !busy,
+                        size = 48.dp,
+                        shape = actionShape,
+                        tokens = tokens,
+                        onClick = onComplete
+                    )
+                    ActionTouchButton(
+                        icon = AppIcons.Close,
+                        description = "Отменить",
+                        tint = tokens.textMuted,
+                        enabled = !busy,
+                        size = 48.dp,
+                        shape = actionShape,
+                        tokens = tokens,
+                        onClick = onCancel
+                    )
+                }
+
+                MainTab.MISSED -> ActionTouchButton(
+                    icon = AppIcons.Check,
+                    description = "Отметить выполненным",
+                    tint = tokens.success,
+                    enabled = !busy,
+                    size = 48.dp,
+                    shape = actionShape,
+                    tokens = tokens,
+                    onClick = onComplete
+                )
+
+                MainTab.DONE -> Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Check,
+                        contentDescription = "Выполнено",
+                        tint = tokens.success,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PaperChecklistTaskCard(
+    tokens: AssistantThemeTokens,
+    task: TodayTaskItem,
+    tab: MainTab,
+    busy: Boolean,
+    accentColor: Color,
+    cardBorder: Color,
+    timeSourceIso: String,
+    badges: List<Pair<String, Color>>,
+    onComplete: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val isDone = tab == MainTab.DONE
+    ObsidianCard(borderColor = cardBorder) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .semantics {
+                        contentDescription = when (tab) {
+                            MainTab.DONE -> "Выполнено"
+                            MainTab.MISSED -> "Отметить выполненным"
+                            MainTab.PLAN -> "Выполнено"
+                        }
+                    }
+                    .then(
+                        if (!isDone) {
+                            Modifier.clickable(enabled = !busy, role = Role.Checkbox, onClick = onComplete)
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                if (isDone) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(tokens.success)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Check,
+                            contentDescription = null,
+                            tint = tokens.onSuccess,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .border(width = 2.dp, color = accentColor, shape = CircleShape)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
+                    ),
+                    color = if (isDone) tokens.textMuted else tokens.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val timeMeta = "${TaskOverviewOrganizer.formatTimeOnly(timeSourceIso)} · ${TaskOverviewOrganizer.formatDuration(task.durationMin)}"
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = timeMeta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary
+                    )
+                    badges.forEach { (label, color) ->
+                        StatusPill(label = label, color = color, cornerRadius = 999.dp)
+                    }
+                }
+            }
+
+            if (tab == MainTab.PLAN) {
+                ActionTouchButton(
+                    icon = AppIcons.Close,
+                    description = "Отменить",
+                    tint = tokens.textMuted,
+                    enabled = !busy,
+                    size = 48.dp,
+                    shape = CircleShape,
+                    tokens = tokens,
+                    containerColor = Color.Transparent,
+                    borderColor = Color.Transparent,
+                    onClick = onCancel
                 )
             }
         }
@@ -752,10 +1317,11 @@ private fun TaskRowCard(
 @Composable
 private fun StatusPill(
     label: String,
-    color: Color
+    color: Color,
+    cornerRadius: androidx.compose.ui.unit.Dp
 ) {
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(cornerRadius),
         color = color.copy(alpha = 0.12f),
         border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
     ) {
@@ -771,19 +1337,24 @@ private fun StatusPill(
 }
 
 @Composable
-private fun HeaderIconCircle(
+private fun HeaderActionIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     enabled: Boolean = true,
+    shape: androidx.compose.ui.graphics.Shape,
+    size: androidx.compose.ui.unit.Dp,
+    tokens: AssistantThemeTokens,
+    shadowElevation: androidx.compose.ui.unit.Dp = 0.dp,
     onClick: () -> Unit
 ) {
     Surface(
-        shape = CircleShape,
-        color = AssistantPalette.Surface,
-        border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+        shape = shape,
+        color = tokens.surface,
+        shadowElevation = shadowElevation,
+        border = BorderStroke(1.dp, tokens.borderSubtle),
         modifier = Modifier
-            .size(38.dp)
-            .clip(CircleShape)
+            .size(size)
+            .clip(shape)
             .semantics { contentDescription = description }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     ) {
@@ -791,7 +1362,7 @@ private fun HeaderIconCircle(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = AssistantPalette.TextPrimary,
+                tint = tokens.textPrimary,
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -799,20 +1370,25 @@ private fun HeaderIconCircle(
 }
 
 @Composable
-private fun ActionCircleButton(
+private fun ActionTouchButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     description: String,
     tint: Color,
     enabled: Boolean,
+    size: androidx.compose.ui.unit.Dp,
+    shape: androidx.compose.ui.graphics.Shape,
+    tokens: AssistantThemeTokens,
+    containerColor: Color = tokens.surfaceElevated,
+    borderColor: Color = tokens.borderSubtle,
     onClick: () -> Unit
 ) {
     Surface(
-        shape = CircleShape,
-        color = AssistantPalette.SurfaceElevated,
-        border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+        shape = shape,
+        color = containerColor,
+        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
         modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
+            .size(size)
+            .clip(shape)
             .semantics { contentDescription = description }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     ) {
@@ -821,7 +1397,7 @@ private fun ActionCircleButton(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }

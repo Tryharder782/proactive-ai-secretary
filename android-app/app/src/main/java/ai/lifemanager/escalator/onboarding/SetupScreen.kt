@@ -3,10 +3,17 @@ package ai.lifemanager.escalator.onboarding
 import ai.lifemanager.escalator.R
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
+import ai.lifemanager.escalator.ui.theme.AppNavDestination
+import ai.lifemanager.escalator.ui.theme.AppUiStyle
+import ai.lifemanager.escalator.ui.theme.AppUiStyleStore
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.AssistantTheme
 import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
+import ai.lifemanager.escalator.ui.theme.LocalAppUiStyle
+import ai.lifemanager.escalator.ui.theme.LocalAssistantTokens
 import ai.lifemanager.escalator.ui.theme.ObsidianCard
+import ai.lifemanager.escalator.ui.theme.StyleNavigationBar
+import ai.lifemanager.escalator.ui.theme.UiStylePickerSection
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,10 +55,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -68,7 +78,8 @@ fun SetupScreen(
     onOpenTodayTasks: (() -> Unit)? = null,
     onOpenAssistantHome: (() -> Unit)? = null,
     buildDescription: String? = null,
-    onCheckServer: (() -> Unit)? = null
+    onCheckServer: (() -> Unit)? = null,
+    activeTaskCount: Int = 0
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
@@ -76,15 +87,41 @@ fun SetupScreen(
     val refreshLabel = stringResource(R.string.setup_refresh)
 
     AssistantTheme {
+        val context = LocalContext.current
+        val style = LocalAppUiStyle.current
+        val tokens = LocalAssistantTokens.current
+        val showBottomNav = style != AppUiStyle.OBSIDIAN &&
+            onOpenAssistantHome != null &&
+            onOpenTodayTasks != null
+        val setupNeedsAttention = items.any { it.status == SetupItem.Status.NEEDS_ACTION }
+        val headerIconShape = if (style == AppUiStyle.FOCUS) RoundedCornerShape(tokens.controlCorner) else CircleShape
+        val headerIconSize = if (style == AppUiStyle.OBSIDIAN) 38.dp else 48.dp
+
         Scaffold(
-            containerColor = AssistantPalette.Canvas,
-            snackbarHost = { SnackbarHost(snackbar) }
+            containerColor = tokens.canvas,
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                if (showBottomNav) {
+                    StyleNavigationBar(
+                        current = AppNavDestination.SETTINGS,
+                        activeTaskCount = activeTaskCount,
+                        setupNeedsAttention = setupNeedsAttention,
+                        onSelect = { dest ->
+                            when (dest) {
+                                AppNavDestination.HOME -> onOpenAssistantHome?.invoke()
+                                AppNavDestination.TASKS -> onOpenTodayTasks?.invoke()
+                                AppNavDestination.SETTINGS -> Unit
+                            }
+                        }
+                    )
+                }
+            }
         ) { innerPadding ->
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .then(if (showBottomNav) Modifier else Modifier.navigationBarsPadding())
                     .padding(innerPadding),
                 contentAlignment = Alignment.TopCenter
             ) {
@@ -111,39 +148,56 @@ fun SetupScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.weight(1f).padding(end = 8.dp)
                             ) {
-                                onOpenAssistantHome?.let { goHome ->
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = AssistantPalette.Surface,
-                                        border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .semantics { contentDescription = "К ассистенту" }
-                                            .clickable(role = Role.Button, onClick = goHome)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = AppIcons.Back,
-                                                contentDescription = null,
-                                                tint = AssistantPalette.TextPrimary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                if (!showBottomNav) {
+                                    onOpenAssistantHome?.let { goHome ->
+                                        Surface(
+                                            shape = headerIconShape,
+                                            color = tokens.surface,
+                                            border = BorderStroke(1.dp, tokens.borderSubtle),
+                                            modifier = Modifier
+                                                .size(headerIconSize)
+                                                .clip(headerIconShape)
+                                                .semantics { contentDescription = "К ассистенту" }
+                                                .clickable(role = Role.Button, onClick = goHome)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = AppIcons.Back,
+                                                    contentDescription = null,
+                                                    tint = tokens.textPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    if (style == AppUiStyle.FOCUS) {
+                                        Text(
+                                            text = "СИСТЕМА И ПУЛЬТ",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                                            color = tokens.accentPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
                                     Text(
                                         text = stringResource(R.string.setup_title),
                                         style = MaterialTheme.typography.headlineSmall,
-                                        color = AssistantPalette.TextPrimary,
+                                        color = tokens.textPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = stringResource(R.string.setup_progress, grantedCount, items.size),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AssistantPalette.TextMuted,
+                                        style = if (style == AppUiStyle.FOCUS) {
+                                            MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                                        } else {
+                                            MaterialTheme.typography.bodySmall
+                                        },
+                                        color = tokens.textMuted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -151,12 +205,13 @@ fun SetupScreen(
                             }
 
                             Surface(
-                                shape = CircleShape,
-                                color = AssistantPalette.Surface,
-                                border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                shape = headerIconShape,
+                                color = tokens.surface,
+                                shadowElevation = if (style == AppUiStyle.PAPER) 2.dp else 0.dp,
+                                border = BorderStroke(1.dp, tokens.borderSubtle),
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
+                                    .size(headerIconSize)
+                                    .clip(headerIconShape)
                                     .semantics { contentDescription = refreshLabel }
                                     .clickable(enabled = !busy, role = Role.Button, onClick = onRefresh)
                             ) {
@@ -164,7 +219,7 @@ fun SetupScreen(
                                     Icon(
                                         imageVector = AppIcons.Refresh,
                                         contentDescription = null,
-                                        tint = AssistantPalette.TextPrimary,
+                                        tint = tokens.textPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -176,7 +231,14 @@ fun SetupScreen(
                         FleetingThinkingBar(active = busy, flareKey = buildDescription)
                     }
 
-                    if (onOpenAssistantHome != null || onOpenTodayTasks != null || onOpenMaterials != null) {
+                    item {
+                        UiStylePickerSection(
+                            selected = style,
+                            onSelect = { AppUiStyleStore.select(context, it) }
+                        )
+                    }
+
+                    if (!showBottomNav && (onOpenAssistantHome != null || onOpenTodayTasks != null || onOpenMaterials != null)) {
                         item {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -188,7 +250,7 @@ fun SetupScreen(
                                     SetupNavChip(
                                         icon = AppIcons.Sparkle,
                                         label = "К ассистенту",
-                                        accent = AssistantPalette.AccentBlue,
+                                        accent = tokens.accentPrimary,
                                         onClick = it
                                     )
                                 }
@@ -196,7 +258,7 @@ fun SetupScreen(
                                     SetupNavChip(
                                         icon = AppIcons.Tasks,
                                         label = "Задачи",
-                                        accent = AssistantPalette.TextSecondary,
+                                        accent = tokens.textSecondary,
                                         onClick = it
                                     )
                                 }
@@ -204,7 +266,7 @@ fun SetupScreen(
                                     SetupNavChip(
                                         icon = AppIcons.Notes,
                                         label = "Конспекты",
-                                        accent = AssistantPalette.TextSecondary,
+                                        accent = tokens.textSecondary,
                                         onClick = it
                                     )
                                 }
@@ -217,9 +279,9 @@ fun SetupScreen(
                         val unavailable = item.status == SetupItem.Status.UNAVAILABLE
                         ObsidianCard(
                             borderColor = when {
-                                granted -> AssistantPalette.BorderSubtle
-                                unavailable -> AssistantPalette.BorderSubtle
-                                else -> AssistantPalette.Warning.copy(alpha = 0.35f)
+                                granted -> tokens.borderSubtle
+                                unavailable -> tokens.borderSubtle
+                                else -> tokens.warning.copy(alpha = 0.40f)
                             }
                         ) {
                             Column(
@@ -237,16 +299,16 @@ fun SetupScreen(
                                         imageVector = if (granted) AppIcons.Check else AppIcons.Settings,
                                         contentDescription = null,
                                         tint = when {
-                                            granted -> AssistantPalette.Success
-                                            unavailable -> AssistantPalette.TextMuted
-                                            else -> AssistantPalette.Warning
+                                            granted -> tokens.success
+                                            unavailable -> tokens.textMuted
+                                            else -> tokens.warning
                                         },
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = stringResource(item.capability.titleRes),
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = AssistantPalette.TextPrimary,
+                                        color = tokens.textPrimary,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
@@ -257,9 +319,9 @@ fun SetupScreen(
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = when (item.status) {
-                                            SetupItem.Status.GRANTED -> AssistantPalette.Success
-                                            SetupItem.Status.NEEDS_ACTION -> AssistantPalette.Warning
-                                            SetupItem.Status.UNAVAILABLE -> AssistantPalette.TextMuted
+                                            SetupItem.Status.GRANTED -> tokens.success
+                                            SetupItem.Status.NEEDS_ACTION -> tokens.warning
+                                            SetupItem.Status.UNAVAILABLE -> tokens.textMuted
                                         },
                                         maxLines = 1,
                                         softWrap = false
@@ -269,7 +331,7 @@ fun SetupScreen(
                                 Text(
                                     text = stringResource(item.capability.descriptionRes),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = AssistantPalette.TextSecondary
+                                    color = tokens.textSecondary
                                 )
 
                                 if (!unavailable) {
@@ -282,38 +344,41 @@ fun SetupScreen(
                                         stringResource(item.capability.actionRes)
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(999.dp),
+                                        shape = RoundedCornerShape(tokens.chipCorner),
                                         color = if (granted) {
-                                            AssistantPalette.SurfaceElevated
+                                            tokens.surfaceElevated
                                         } else {
-                                            AssistantPalette.AccentBlue.copy(alpha = 0.14f)
+                                            tokens.accentPrimary.copy(alpha = 0.14f)
                                         },
                                         border = BorderStroke(
                                             1.dp,
                                             if (granted) {
-                                                AssistantPalette.BorderSubtle
+                                                tokens.borderSubtle
                                             } else {
-                                                AssistantPalette.AccentBlue.copy(alpha = 0.50f)
+                                                tokens.accentPrimary.copy(alpha = 0.50f)
                                             }
                                         ),
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
+                                            .then(if (style == AppUiStyle.OBSIDIAN) Modifier else Modifier.heightIn(min = 44.dp))
+                                            .clip(RoundedCornerShape(tokens.chipCorner))
                                             .clickable(enabled = !busy, role = Role.Button) {
                                                 onAction(item.capability)
                                             }
                                     ) {
-                                        Text(
-                                            text = actionLabel,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (granted) {
-                                                AssistantPalette.TextSecondary
-                                            } else {
-                                                AssistantPalette.AccentBlue
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                        )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = actionLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (granted) {
+                                                    tokens.textSecondary
+                                                } else {
+                                                    tokens.accentPrimary
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -330,22 +395,28 @@ fun SetupScreen(
                                     Text(
                                         text = "Диагностика версии",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = AssistantPalette.TextPrimary
+                                        color = tokens.textPrimary
                                     )
                                     Text(
                                         text = buildDescription,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AssistantPalette.TextSecondary
+                                        style = if (style == AppUiStyle.FOCUS) {
+                                            MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                                        } else {
+                                            MaterialTheme.typography.bodySmall
+                                        },
+                                        color = tokens.textSecondary
                                     )
                                     onCheckServer?.let { check ->
                                         Button(
                                             onClick = check,
                                             enabled = !busy,
+                                            shape = RoundedCornerShape(tokens.controlCorner),
                                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = AssistantPalette.SurfaceInteractive,
-                                                contentColor = AssistantPalette.TextPrimary
-                                            )
+                                                containerColor = tokens.surfaceInteractive,
+                                                contentColor = tokens.textPrimary
+                                            ),
+                                            modifier = if (style == AppUiStyle.OBSIDIAN) Modifier else Modifier.heightIn(min = 48.dp)
                                         ) {
                                             Text("Проверить сервер", maxLines = 1, softWrap = false)
                                         }

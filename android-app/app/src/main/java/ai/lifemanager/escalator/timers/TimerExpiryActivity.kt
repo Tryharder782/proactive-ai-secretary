@@ -98,7 +98,7 @@ class TimerExpiryActivity : ComponentActivity() {
                                     enabled = !busy.value,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = AssistantPalette.AccentBlue,
-                                        contentColor = AssistantPalette.Canvas
+                                        contentColor = AssistantPalette.OnAccent
                                     ),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                                 ) {
