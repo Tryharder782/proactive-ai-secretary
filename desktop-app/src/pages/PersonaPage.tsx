@@ -1,5 +1,6 @@
 import { Anchor, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { GlassToggle } from "../components/GlassToggle";
 import { tauriApi } from "../lib/tauriBridge";
 import type {
   PersonaProfileResponse,
@@ -93,37 +94,32 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
 
   return (
     <div className="max-w-5xl mx-auto p-6 space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+      <header className="sticky top-3 z-20 p-4 glass-panel-strong flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="editorial-heading text-2xl font-bold">Профиль секретаря</h1>
-          <p className="text-sm mt-0.5" style={{ color: "var(--text-secondary)" }}>
+          <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>
             Layer 1 `UserPersonaState` — управляет тоном, приоритетами, сном и якорями
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <span
-            className="px-3 py-1.5 text-xs border theme-chip time-value"
+            className="px-3 py-1.5 text-xs border glass-pill time-value"
             style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--glass-elevated)",
+              borderColor: "var(--glass-border)",
               color: estimatedChars > 2400 ? "var(--status-warning)" : "var(--text-secondary)",
             }}
           >
-            Промпт-блок: {estimatedChars} симв.
-            {profile ? ` (сохранено: ${profile.compact_char_count})` : ""}
+            Промпт: {estimatedChars} симв.
+            {profile ? ` (${profile.compact_char_count})` : ""}
           </span>
 
           <button
             type="button"
             disabled={loading || !hasToken}
             onClick={() => void loadAll()}
-            className="p-2 border theme-control cursor-pointer disabled:opacity-50"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
+            className="p-2 glass-btn-secondary cursor-pointer disabled:opacity-50"
           >
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
           </button>
@@ -132,8 +128,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
             type="button"
             disabled={saving || !draft || !hasToken}
             onClick={() => void handleSave()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold theme-control cursor-pointer disabled:opacity-50"
-            style={{ backgroundColor: "var(--accent-primary)", color: "var(--on-accent)" }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold glass-btn-primary cursor-pointer disabled:opacity-50"
           >
             <Save size={14} />
             <span>{saving ? "Сохранение…" : "Сохранить профиль"}</span>
@@ -143,7 +138,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
 
       {error && (
         <div
-          className="p-3 text-xs theme-card"
+          className="p-3 text-xs glass-panel"
           style={{ borderColor: "var(--status-danger)", color: "var(--status-danger)" }}
         >
           {error}
@@ -152,7 +147,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
 
       {message && (
         <div
-          className="p-3 text-xs theme-card"
+          className="p-3 text-xs glass-panel"
           style={{ borderColor: "var(--status-success)", color: "var(--status-success)" }}
         >
           {message}
@@ -161,7 +156,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
 
       {draft && (
         <div className="space-y-5 text-xs">
-          <section className="p-5 theme-card space-y-4">
+          <section className="p-5 glass-panel space-y-4">
             <h2 className="text-base font-semibold">Личность и тон общения</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
@@ -180,12 +175,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 text-sm glass-input"
                 />
               </div>
 
@@ -205,12 +195,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border outline-none theme-control time-value"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 text-sm glass-input time-value"
                 />
               </div>
 
@@ -230,12 +215,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 text-sm glass-input"
                 />
               </div>
 
@@ -255,12 +235,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 text-sm glass-input"
                 />
               </div>
 
@@ -280,12 +255,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 text-sm glass-input"
                 />
               </div>
 
@@ -305,12 +275,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 text-sm glass-input"
                 />
               </div>
 
@@ -330,18 +295,13 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 text-sm border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 text-sm glass-input"
                 />
               </div>
             </div>
           </section>
 
-          <section className="p-5 theme-card space-y-4">
+          <section className="p-5 glass-panel space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold">Строгость и Nudge-предпочтения</h2>
               <span className="font-semibold" style={{ color: "var(--accent-primary)" }}>
@@ -350,19 +310,35 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
               </span>
             </div>
 
-            <input
-              type="range"
-              min={1}
-              max={5}
-              step={1}
-              value={draft.current_resistance_level}
-              onChange={(e) =>
-                setDraft({ ...draft, current_resistance_level: Number(e.target.value) })
-              }
-              className="w-full accent-[var(--accent-primary)] cursor-pointer"
-            />
+            {/* 5-step glowing Glass Strictness Meter */}
+            <div className="grid grid-cols-5 gap-2">
+              {[1, 2, 3, 4, 5].map((lvl) => {
+                const active = draft.current_resistance_level >= lvl;
+                const current = draft.current_resistance_level === lvl;
+                return (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setDraft({ ...draft, current_resistance_level: lvl })}
+                    className="py-2 text-xs font-semibold theme-control border cursor-pointer transition-all time-value"
+                    style={{
+                      backgroundColor: current
+                        ? "var(--accent-primary)"
+                        : active
+                          ? "var(--glass-interactive)"
+                          : "var(--glass-elevated)",
+                      borderColor: active ? "var(--accent-primary)" : "var(--glass-border)",
+                      color: current ? "var(--on-accent)" : "var(--text-primary)",
+                      boxShadow: current ? "var(--accent-glow)" : "none",
+                    }}
+                  >
+                    {lvl}
+                  </button>
+                );
+              })}
+            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-center">
               <div>
                 <label className="block mb-1" style={{ color: "var(--text-secondary)" }}>
                   Обычные задачи
@@ -378,12 +354,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 glass-input"
                 >
                   <option value="soft_nudge">Мягкое напоминание</option>
                   <option value="voice_nag">Голосовое напоминание</option>
@@ -408,12 +379,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 glass-input"
                 >
                   <option value="soft_nudge">Мягкое</option>
                   <option value="voice_nag">Голос</option>
@@ -421,26 +387,25 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                 </select>
               </div>
 
-              <label className="flex items-center gap-2 pt-5 cursor-pointer">
-                <input
-                  type="checkbox"
+              <div className="pt-3">
+                <GlassToggle
                   checked={draft.nudge_preferences.proactive_delegation_offers}
-                  onChange={(e) =>
+                  onChange={(v) =>
                     setDraft({
                       ...draft,
                       nudge_preferences: {
                         ...draft.nudge_preferences,
-                        proactive_delegation_offers: e.target.checked,
+                        proactive_delegation_offers: v,
                       },
                     })
                   }
+                  label="Предлагать черновики ДЗ"
                 />
-                <span>Проактивно предлагать черновики ДЗ</span>
-              </label>
+              </div>
             </div>
           </section>
 
-          <section className="p-5 theme-card space-y-4">
+          <section className="p-5 glass-panel space-y-4">
             <h2 className="text-base font-semibold">Ритм дня, сон и типичные длительности</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
@@ -456,12 +421,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       daily_routine: { ...draft.daily_routine, sleep_window: e.target.value },
                     })
                   }
-                  className="w-full px-3 py-2 border outline-none theme-control time-value"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 glass-input time-value"
                 />
               </div>
 
@@ -485,12 +445,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full px-3 py-2 border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full px-3 py-2 glass-input"
                 />
               </div>
 
@@ -514,12 +469,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full p-2.5 border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full p-2.5 glass-input"
                 />
               </div>
 
@@ -543,26 +493,18 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                       },
                     })
                   }
-                  className="w-full p-2.5 border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="w-full p-2.5 glass-input"
                 />
               </div>
             </div>
 
-            <div className="space-y-2 pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+            <div className="space-y-2 pt-3 border-t" style={{ borderColor: "var(--glass-border)" }}>
               <div className="font-semibold" style={{ color: "var(--text-secondary)" }}>
                 Типичные длительности дел (минут)
               </div>
               <div className="flex flex-wrap gap-2">
                 {Object.entries(draft.daily_routine.typical_durations_min).map(([k, v]) => (
-                  <div
-                    key={k}
-                    className="flex items-center gap-2 px-3 py-1.5 border theme-elevated"
-                  >
+                  <div key={k} className="flex items-center gap-2 px-3 py-1.5 glass-elevated">
                     <span className="font-mono">{k}</span>
                     <input
                       type="number"
@@ -581,8 +523,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                           },
                         })
                       }
-                      className="w-16 px-1.5 py-0.5 border rounded bg-transparent time-value"
-                      style={{ borderColor: "var(--border-subtle)" }}
+                      className="w-16 px-1.5 py-0.5 glass-input time-value"
                     />
                     <button
                       type="button"
@@ -594,7 +535,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                           daily_routine: { ...draft.daily_routine, typical_durations_min: copy },
                         });
                       }}
-                      className="cursor-pointer"
+                      className="cursor-pointer hover:opacity-80"
                       style={{ color: "var(--text-muted)" }}
                     >
                       <Trash2 size={13} />
@@ -609,11 +550,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                   value={newDurKey}
                   onChange={(e) => setNewDurKey(e.target.value)}
                   placeholder="Ключ (напр. commute)"
-                  className="px-2.5 py-1.5 border outline-none theme-control"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                  }}
+                  className="px-2.5 py-1.5 glass-input"
                 />
                 <input
                   type="number"
@@ -621,11 +558,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                   max={480}
                   value={newDurVal}
                   onChange={(e) => setNewDurVal(e.target.value)}
-                  className="w-20 px-2.5 py-1.5 border outline-none theme-control time-value"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                  }}
+                  className="w-20 px-2.5 py-1.5 glass-input time-value"
                 />
                 <button
                   type="button"
@@ -645,11 +578,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                     });
                     setNewDurKey("");
                   }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 border theme-control cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--border-subtle)",
-                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 glass-btn-secondary cursor-pointer"
                 >
                   <Plus size={13} />
                   <span>Добавить</span>
@@ -658,7 +587,7 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
             </div>
           </section>
 
-          <section className="p-5 theme-card space-y-3">
+          <section className="p-5 glass-panel space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Anchor size={16} style={{ color: "var(--accent-primary)" }} />
@@ -670,19 +599,14 @@ export function PersonaPage({ hasToken }: PersonaPageProps) {
                 type="button"
                 disabled={seeding || !hasToken}
                 onClick={() => void handleSeedAnchors()}
-                className="px-3 py-1.5 text-xs border theme-control cursor-pointer disabled:opacity-50"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
+                className="px-3 py-1.5 text-xs glass-btn-secondary cursor-pointer disabled:opacity-50"
               >
                 {seeding ? "Синхронизация…" : "Восстановить базовые якоря"}
               </button>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {anchors.map((a) => (
-                <div key={a.id} className="p-2.5 border theme-elevated flex justify-between gap-2">
+                <div key={a.id} className="p-3 glass-elevated flex justify-between gap-2">
                   <div>
                     <div className="font-medium">{a.title}</div>
                     <div className="text-[11px] time-value" style={{ color: "var(--text-muted)" }}>

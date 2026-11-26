@@ -96,29 +96,44 @@ export function FocusPillWindow() {
     }
   };
 
+  const dotColor =
+    activeTask?.status === "in_progress" ? "var(--status-success)" : "var(--accent-primary)";
+
   return (
-    <div className="h-full w-full p-1.5 flex items-center">
+    <div className="h-full w-full p-2 flex items-center">
       <div
         data-tauri-drag-region
-        className="w-full h-full px-3.5 py-2 theme-card flex items-center justify-between gap-2.5 shadow-xl select-none"
-        style={{ borderColor: "var(--border-strong)" }}
+        className="w-full h-full px-4 py-2 rounded-full glass-panel-strong flex items-center justify-between gap-2.5 select-none relative overflow-hidden"
+        style={{ borderColor: "var(--glass-border-strong)" }}
       >
-        <div className="min-w-0 flex-1 pointer-events-none">
-          <div className="flex items-center gap-1.5">
+        <div
+          aria-hidden="true"
+          className="absolute -left-6 -top-6 w-24 h-24 rounded-full pointer-events-none"
+          style={{
+            background: "radial-gradient(circle, var(--orb-1) 0%, transparent 72%)",
+            filter: "blur(18px)",
+          }}
+        />
+
+        <div data-tauri-drag-region className="min-w-0 flex-1 relative z-10">
+          <div data-tauri-drag-region className="flex items-center gap-2">
             <span
-              className="w-2 h-2 rounded-full shrink-0"
+              data-tauri-drag-region
+              className="w-2.5 h-2.5 rounded-full shrink-0"
               style={{
-                backgroundColor:
-                  activeTask?.status === "in_progress"
-                    ? "var(--status-success)"
-                    : "var(--accent-primary)",
+                backgroundColor: dotColor,
+                boxShadow: `0 0 10px ${dotColor}`,
               }}
             />
-            <span className="text-xs font-semibold truncate">
+            <span data-tauri-drag-region className="text-xs font-semibold truncate">
               {activeTask ? activeTask.title : "Нет активной задачи"}
             </span>
           </div>
-          <div className="text-[11px] time-value flex items-center gap-2" style={{ color: "var(--text-secondary)" }}>
+          <div
+            data-tauri-drag-region
+            className="text-[11px] time-value flex items-center gap-2 pl-4.5"
+            style={{ color: "var(--text-secondary)" }}
+          >
             <span>{remainingText}</span>
             {activeTask?.status === "in_progress" && (
               <span style={{ color: "var(--accent-primary)" }}>• в работе</span>
@@ -126,15 +141,14 @@ export function FocusPillWindow() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 relative z-10">
           {activeTask && (
             <>
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleComplete()}
-                className="p-1.5 rounded-lg cursor-pointer disabled:opacity-50"
-                style={{ backgroundColor: "var(--status-success)", color: "var(--on-success)" }}
+                className="w-7 h-7 rounded-full flex items-center justify-center glass-btn-success cursor-pointer disabled:opacity-50"
                 title={activeTask.deadline_local_iso ? "Подтвердить в главном окне" : "Готово"}
               >
                 <Check size={13} />
@@ -143,12 +157,7 @@ export function FocusPillWindow() {
                 type="button"
                 disabled={busy}
                 onClick={() => void handleSnooze()}
-                className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-50"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
+                className="w-7 h-7 rounded-full flex items-center justify-center glass-btn-secondary cursor-pointer disabled:opacity-50"
                 title="+15 минут"
               >
                 <Clock size={13} />
@@ -158,20 +167,15 @@ export function FocusPillWindow() {
           <button
             type="button"
             onClick={() => void tauriApi.showMainWindow()}
-            className="p-1.5 rounded-lg border cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
+            className="w-7 h-7 rounded-full flex items-center justify-center glass-btn-secondary cursor-pointer"
             title="Открыть главное окно"
           >
-            <Maximize2 size={13} />
+            <Maximize2 size={12} />
           </button>
           <button
             type="button"
             onClick={() => void tauriApi.hideFocusPill()}
-            className="p-1 rounded hover:opacity-80 cursor-pointer"
+            className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-white/10 cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             title="Скрыть капсулу"
           >

@@ -21,9 +21,7 @@ export function CommandBarWindow() {
       }
     };
     window.addEventListener("keydown", onKey);
-    const unlistenP = subscribeEvent("command-bar-opened", () => {
-      // keep existing state or refocus naturally
-    });
+    const unlistenP = subscribeEvent("command-bar-opened", () => {});
 
     return () => {
       window.removeEventListener("keydown", onKey);
@@ -61,92 +59,124 @@ export function CommandBarWindow() {
   };
 
   return (
-    <div className="h-full w-full p-2 flex flex-col gap-2 overflow-hidden">
+    <div className="h-full w-full p-3 flex flex-col overflow-hidden">
       <div
-        className="flex items-center justify-between px-3.5 py-2 theme-card shrink-0"
-        data-tauri-drag-region
+        className="h-full w-full p-3 flex flex-col gap-2.5 overflow-hidden relative rounded-[26px] glass-panel-strong"
+        style={{
+          borderColor: "var(--glass-border-strong)",
+        }}
       >
-        <div className="flex items-center gap-2 pointer-events-none">
-          <span
-            className="w-2.5 h-2.5 rounded-full"
-            style={{ backgroundImage: "var(--spectrum-gradient)" }}
-          />
-          <span className="text-xs font-semibold">Секретарь • Быстрая команда</span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={async () => {
-              await tauriApi.showMainWindow();
-              await tauriApi.hideCommandBar();
-            }}
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] border theme-control cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
-          >
-            <ExternalLink size={12} />
-            <span>Главное окно</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void tauriApi.hideCommandBar()}
-            className="p-1 rounded hover:opacity-80 cursor-pointer"
-            style={{ color: "var(--text-muted)" }}
-            aria-label="Скрыть (Esc)"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      </div>
-
-      <div className="shrink-0">
-        <AssistantComposer
-          compact
-          autoFocus
-          hideCommandBarOnCapture
-          interactionId={interactionId}
-          onResetSession={() => setInteractionId(null)}
-          onSubmit={handleSubmit}
+        {/* Subtle internal aurora sheen for crisp Glassmorphism depth */}
+        <div
+          aria-hidden="true"
+          className="absolute -top-20 -right-16 w-56 h-56 rounded-full pointer-events-none"
+          style={{
+            background: "radial-gradient(circle, var(--orb-1) 0%, transparent 72%)",
+            filter: "blur(40px)",
+          }}
         />
-      </div>
+        <div
+          aria-hidden="true"
+          className="absolute -bottom-20 -left-16 w-52 h-52 rounded-full pointer-events-none"
+          style={{
+            background: "radial-gradient(circle, var(--orb-2) 0%, transparent 72%)",
+            filter: "blur(40px)",
+          }}
+        />
 
-      {reply && (
-        <div className="flex-1 min-h-0 p-3.5 theme-card flex flex-col gap-2 overflow-hidden">
-          <div className="flex items-center justify-between shrink-0">
-            <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-              Ответ
+        <div
+          className="relative z-10 flex items-center justify-between px-3 py-1.5 glass-elevated shrink-0"
+          data-tauri-drag-region
+        >
+          <div data-tauri-drag-region className="flex items-center gap-2">
+            <span
+              data-tauri-drag-region
+              className="w-2.5 h-2.5 rounded-full"
+              style={{ backgroundImage: "var(--spectrum-gradient)", boxShadow: "var(--accent-glow)" }}
+            />
+            <span data-tauri-drag-region className="text-xs font-semibold">
+              Секретарь • Быстрая команда
             </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                if (speaking) {
-                  stopSpokenAudio();
-                  setSpeaking(false);
-                } else {
-                  setSpeaking(true);
-                  speakRussianText(reply, replyWav, () => setSpeaking(false));
-                }
+              onClick={async () => {
+                await tauriApi.showMainWindow();
+                await tauriApi.hideCommandBar();
               }}
-              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] border theme-control cursor-pointer"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-subtle)",
-                color: speaking ? "var(--accent-primary)" : "var(--text-secondary)",
-              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] glass-btn-secondary cursor-pointer"
             >
-              {speaking ? <VolumeX size={12} /> : <Volume2 size={12} />}
-              <span>{speaking ? "Стоп" : "Озвучить"}</span>
+              <ExternalLink size={12} />
+              <span>Главное окно</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void tauriApi.hideCommandBar()}
+              className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+              aria-label="Скрыть (Esc)"
+            >
+              <X size={15} />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto pr-1">
-            <MarkdownView content={reply} compact />
-          </div>
         </div>
-      )}
+
+        <div className="relative z-10 shrink-0">
+          <AssistantComposer
+            compact
+            autoFocus
+            hideCommandBarOnCapture
+            interactionId={interactionId}
+            onResetSession={() => setInteractionId(null)}
+            onSubmit={handleSubmit}
+          />
+        </div>
+
+        {reply ? (
+          <div className="relative z-10 flex-1 min-h-0 p-3.5 glass-elevated flex flex-col gap-2 overflow-hidden">
+            <div className="flex items-center justify-between shrink-0">
+              <span
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Ответ
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (speaking) {
+                    stopSpokenAudio();
+                    setSpeaking(false);
+                  } else {
+                    setSpeaking(true);
+                    speakRussianText(reply, replyWav, () => setSpeaking(false));
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] glass-btn-secondary cursor-pointer"
+                style={{
+                  color: speaking ? "var(--accent-primary)" : undefined,
+                }}
+              >
+                {speaking ? <VolumeX size={12} /> : <Volume2 size={12} />}
+                <span>{speaking ? "Стоп" : "Озвучить"}</span>
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto pr-1">
+              <MarkdownView content={reply} compact />
+            </div>
+          </div>
+        ) : (
+          <div
+            className="relative z-10 flex-1 flex items-end justify-between px-2 pb-0.5 text-[11px]"
+            style={{ color: "var(--text-muted)" }}
+          >
+            <span>Enter — отправить • Shift+Enter — новая строка</span>
+            <span>Ctrl+V — скрин • Esc — скрыть</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

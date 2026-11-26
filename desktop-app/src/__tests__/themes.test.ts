@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applyThemeToDocument, ASSISTANT_THEMES, normalizeUiStyle } from "../styles/themes";
 
-describe("ASSISTANT_THEMES", () => {
-  it("matches exact Android AssistantThemeTokens hex colors and structural flags", () => {
+describe("ASSISTANT_THEMES (Glassmorphism)", () => {
+  it("preserves exact Android anchor hex colors and structural flags", () => {
     expect(ASSISTANT_THEMES.obsidian.canvas).toBe("#07080B");
     expect(ASSISTANT_THEMES.obsidian.surface).toBe("#101218");
     expect(ASSISTANT_THEMES.obsidian.accentPrimary).toBe("#60A5FA");
@@ -27,6 +27,17 @@ describe("ASSISTANT_THEMES", () => {
     expect(ASSISTANT_THEMES.paper.useEditorialSerifHeaders).toBe(true);
   });
 
+  it("defines translucent optical glass surfaces, blur radii, and aurora orbs for all 3 themes", () => {
+    for (const style of ["obsidian", "focus", "paper"] as const) {
+      const t = ASSISTANT_THEMES[style];
+      expect(t.glassSurface).toContain("rgba(");
+      expect(t.glassBorder).toContain("rgba(");
+      expect(t.orbPrimary).toContain("rgba(");
+      expect(t.glassBlurPx).toBeGreaterThanOrEqual(20);
+      expect(t.glassSaturatePct).toBeGreaterThanOrEqual(150);
+    }
+  });
+
   it("normalizes unknown style strings back to obsidian", () => {
     expect(normalizeUiStyle("FOCUS")).toBe("focus");
     expect(normalizeUiStyle("Paper")).toBe("paper");
@@ -34,12 +45,15 @@ describe("ASSISTANT_THEMES", () => {
     expect(normalizeUiStyle(null)).toBe("obsidian");
   });
 
-  it("applies CSS custom properties onto target root element", () => {
+  it("applies both base and optical glass CSS custom properties onto target root", () => {
     const el = document.createElement("div");
-    applyThemeToDocument("focus", el);
-    expect(el.getAttribute("data-theme")).toBe("focus");
-    expect(el.style.getPropertyValue("--bg-canvas")).toBe("#000000");
-    expect(el.style.getPropertyValue("--accent-primary")).toBe("#F59E0B");
-    expect(el.style.getPropertyValue("--radius-card")).toBe("12px");
+    applyThemeToDocument("paper", el);
+    expect(el.getAttribute("data-theme")).toBe("paper");
+    expect(el.style.getPropertyValue("--bg-canvas")).toBe("#F5F2EB");
+    expect(el.style.getPropertyValue("--accent-primary")).toBe("#B4431F");
+    expect(el.style.getPropertyValue("--glass-surface")).toBe("rgba(255, 255, 255, 0.64)");
+    expect(el.style.getPropertyValue("--glass-blur")).toBe("32px");
+    expect(el.style.getPropertyValue("--glass-saturate")).toBe("200%");
+    expect(el.style.getPropertyValue("--orb-1")).toContain("rgba(");
   });
 });

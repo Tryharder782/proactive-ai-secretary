@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { LiveAudioEngine } from "../lib/audioEngine";
 import { subscribeEvent, tauriApi } from "../lib/tauriBridge";
 import type { CapturedImageResult } from "../types/api";
+import { GlassToggle } from "./GlassToggle";
 
 interface LiveTranscriptItem {
   id: string;
@@ -22,7 +23,9 @@ export function LiveVoicePanel({
   lockedTaskId = null,
   onTasksMutated,
 }: LiveVoicePanelProps) {
-  const [connState, setConnState] = useState<"disconnected" | "connecting" | "connected" | "error">("disconnected");
+  const [connState, setConnState] = useState<
+    "disconnected" | "connecting" | "connected" | "error"
+  >("disconnected");
   const [turnState, setTurnState] = useState<string>("idle");
   const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
   const [pttMode, setPttMode] = useState(false);
@@ -41,7 +44,12 @@ export function LiveVoicePanel({
 
     const unlistenPromises = [
       subscribeEvent<{ state: string; message?: string | null }>("live-status", (ev) => {
-        if (ev.state === "connecting" || ev.state === "connected" || ev.state === "disconnected" || ev.state === "error") {
+        if (
+          ev.state === "connecting" ||
+          ev.state === "connected" ||
+          ev.state === "disconnected" ||
+          ev.state === "error"
+        ) {
           setConnState(ev.state);
         }
         if (ev.message) setError(ev.message);
@@ -57,7 +65,9 @@ export function LiveVoicePanel({
       subscribeEvent<Record<string, unknown>>("live-json", (frame) => {
         const type = String(frame.type ?? "");
         if (type === "session_ready") {
-          setLiveSessionId(typeof frame.live_session_id === "string" ? frame.live_session_id : null);
+          setLiveSessionId(
+            typeof frame.live_session_id === "string" ? frame.live_session_id : null
+          );
         } else if (type === "turn_state") {
           setTurnState(String(frame.state ?? "idle"));
         } else if (type === "transcript") {
@@ -80,7 +90,10 @@ export function LiveVoicePanel({
                 };
                 return updated;
               }
-              return [...prev.slice(-40), { id: crypto.randomUUID(), source, text: txt, finished }];
+              return [
+                ...prev.slice(-40),
+                { id: crypto.randomUUID(), source, text: txt, finished },
+              ];
             });
           }
         } else if (type === "tool_result") {
@@ -186,50 +199,88 @@ export function LiveVoicePanel({
 
   return (
     <div className="space-y-4">
-      <div className="p-6 theme-card flex flex-col items-center text-center gap-5">
-        <div
-          className="w-28 h-28 rounded-full flex items-center justify-center transition-transform duration-150 shadow-lg"
-          style={{
-            backgroundImage: "var(--spectrum-gradient)",
-            transform: `scale(${1 + volume * 0.22})`,
-            opacity: connState === "connected" ? 1 : 0.65,
-          }}
-        >
+      <div className="p-7 glass-panel-strong flex flex-col items-center text-center gap-6 relative overflow-hidden">
+        {/* Liquid Glass Multi-Ring Audio Orb */}
+        <div className="relative flex items-center justify-center w-44 h-44">
           <div
-            className="w-24 h-24 rounded-full flex items-center justify-center"
-            style={{ backgroundColor: "var(--bg-canvas)" }}
+            className="absolute inset-0 rounded-full transition-transform duration-150"
+            style={{
+              background: "radial-gradient(circle, var(--orb-1) 0%, transparent 72%)",
+              transform: `scale(${1 + volume * 0.45})`,
+              opacity: connState === "connected" ? 0.9 : 0.35,
+            }}
+          />
+          <div
+            className="absolute inset-3 rounded-full border transition-transform duration-150"
+            style={{
+              borderColor: "var(--glass-border-strong)",
+              transform: `scale(${1 + volume * 0.28})`,
+              opacity: connState === "connected" ? 0.75 : 0.25,
+            }}
+          />
+          <div
+            className="relative w-32 h-32 rounded-full p-1 transition-transform duration-150 shadow-2xl"
+            style={{
+              backgroundImage: "var(--spectrum-gradient)",
+              transform: `scale(${1 + volume * 0.18})`,
+              boxShadow: connState === "connected" ? "var(--accent-glow)" : "none",
+              opacity: connState === "connected" ? 1 : 0.72,
+            }}
           >
-            <Radio
-              size={34}
+            <div
+              className="w-full h-full rounded-full flex flex-col items-center justify-center gap-1 backdrop-blur-xl"
               style={{
-                color:
-                  connState === "connected" ? "var(--accent-primary)" : "var(--text-muted)",
+                backgroundColor: "var(--glass-surface)",
+                boxShadow: "inset 0 2px 8px rgba(255, 255, 255, 0.2)",
               }}
-            />
+            >
+              <Radio
+                size={34}
+                style={{
+                  color:
+                    connState === "connected" ? "var(--accent-primary)" : "var(--text-muted)",
+                }}
+              />
+            </div>
           </div>
         </div>
 
-        <div className="space-y-1">
-          <div className="text-base font-semibold">
+        <div className="space-y-1.5">
+          <span
+            className="inline-flex items-center gap-2 px-3 py-1 text-xs font-semibold glass-pill border"
+            style={{
+              backgroundColor: "var(--glass-elevated)",
+              borderColor: "var(--glass-border)",
+              color:
+                connState === "connected" ? "var(--accent-primary)" : "var(--text-secondary)",
+            }}
+          >
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{
+                backgroundColor:
+                  connState === "connected" ? "var(--status-success)" : "var(--text-muted)",
+              }}
+            />
             {connState === "connected"
               ? turnLabel[turnState] ?? turnState
               : connState === "connecting"
                 ? "Подключение к Live Voice…"
                 : "Голосовой канал отключён"}
-          </div>
-          <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
+          </span>
+          <div className="text-xs time-value" style={{ color: "var(--text-muted)" }}>
             16 кГц PCM вверх • 24 кГц PCM ответ • Авторизация Bearer в WebSocket
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-2.5">
+        {/* Circular Glass Control Dock */}
+        <div className="flex flex-wrap items-center justify-center gap-2.5 p-2 glass-elevated rounded-2xl">
           {connState !== "connected" ? (
             <button
               type="button"
               disabled={connState === "connecting" || !hasToken}
               onClick={() => void handleConnect()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold theme-control cursor-pointer disabled:opacity-50"
-              style={{ backgroundColor: "var(--status-success)", color: "var(--on-success)" }}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold glass-btn-success cursor-pointer disabled:opacity-50"
             >
               <PhoneCall size={16} />
               <span>{connState === "connecting" ? "Подключаюсь…" : "Начать разговор"}</span>
@@ -240,12 +291,9 @@ export function LiveVoicePanel({
                 <button
                   type="button"
                   onClick={() => setMicMuted((m) => !m)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border theme-control cursor-pointer"
-                  style={{
-                    backgroundColor: micMuted ? "var(--bg-elevated)" : "var(--accent-primary)",
-                    borderColor: micMuted ? "var(--border-strong)" : "var(--accent-primary)",
-                    color: micMuted ? "var(--text-primary)" : "var(--on-accent)",
-                  }}
+                  className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium cursor-pointer ${
+                    micMuted ? "glass-btn-secondary" : "glass-btn-primary"
+                  }`}
                 >
                   {micMuted ? <MicOff size={16} /> : <Mic size={16} />}
                   <span>{micMuted ? "Микрофон выкл" : "Микрофон вкл"}</span>
@@ -258,14 +306,15 @@ export function LiveVoicePanel({
                   onMouseLeave={() => {
                     if (pttHolding) handlePttEnd();
                   }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold theme-control cursor-pointer select-none"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold glass-btn-primary cursor-pointer select-none"
                   style={{
                     backgroundColor: pttHolding ? "var(--status-warning)" : "var(--accent-primary)",
-                    color: "var(--on-accent)",
                   }}
                 >
                   <Mic size={16} />
-                  <span>{pttHolding ? "Говорите… (отпустите)" : "Удерживайте, чтобы говорить"}</span>
+                  <span>
+                    {pttHolding ? "Говорите… (отпустите)" : "Удерживайте, чтобы говорить"}
+                  </span>
                 </button>
               )}
 
@@ -273,12 +322,7 @@ export function LiveVoicePanel({
                 type="button"
                 disabled={!liveSessionId}
                 onClick={() => void handleAttachScreen()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs border theme-control cursor-pointer disabled:opacity-50"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs glass-btn-secondary cursor-pointer disabled:opacity-50"
               >
                 <Camera size={15} />
                 <span>Показать экран голосу</span>
@@ -287,8 +331,7 @@ export function LiveVoicePanel({
               <button
                 type="button"
                 onClick={() => void handleDisconnect()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium theme-control cursor-pointer"
-                style={{ backgroundColor: "var(--status-danger)", color: "var(--on-danger)" }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium glass-btn-danger cursor-pointer"
               >
                 <PhoneOff size={16} />
                 <span>Завершить</span>
@@ -297,21 +340,20 @@ export function LiveVoicePanel({
           )}
         </div>
 
-        <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: "var(--text-secondary)" }}>
-          <input
-            type="checkbox"
+        <div className="w-full max-w-xs">
+          <GlassToggle
             checked={pttMode}
-            onChange={(e) => setPttMode(e.target.checked)}
+            onChange={setPttMode}
+            label="Режим Push-to-Talk (рация)"
           />
-          <span>Режим Push-to-Talk (рация)</span>
-        </label>
+        </div>
 
         {attachedImage && (
-          <div className="flex items-center gap-3 p-2 border theme-elevated">
+          <div className="flex items-center gap-3 p-2.5 glass-elevated">
             <img
               src={`data:${attachedImage.image_mime_type};base64,${attachedImage.image_base64}`}
               alt="Экран в Live-сессии"
-              className="h-12 w-20 object-cover rounded"
+              className="h-12 w-20 object-cover rounded-lg"
             />
             <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
               Экран прикреплён к текущей голосовой сессии
@@ -319,7 +361,7 @@ export function LiveVoicePanel({
             <button
               type="button"
               onClick={() => void handleClearImage()}
-              className="p-1 cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
               style={{ color: "var(--text-muted)" }}
             >
               <Trash2 size={14} />
@@ -334,8 +376,11 @@ export function LiveVoicePanel({
         )}
       </div>
 
-      <div className="p-4 theme-card space-y-2.5">
-        <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+      <div className="p-4 glass-panel space-y-2.5">
+        <div
+          className="text-xs font-semibold uppercase tracking-wider"
+          style={{ color: "var(--text-muted)" }}
+        >
           Живая стенограмма
         </div>
         {transcripts.length === 0 ? (
@@ -347,7 +392,7 @@ export function LiveVoicePanel({
             {transcripts.map((item) => (
               <div
                 key={item.id}
-                className="p-2.5 text-xs theme-elevated flex items-start gap-2"
+                className="p-3 text-xs glass-elevated flex items-start gap-2.5"
               >
                 <span
                   className="font-semibold shrink-0"
@@ -360,7 +405,11 @@ export function LiveVoicePanel({
                           : "var(--accent-primary)",
                   }}
                 >
-                  {item.source === "user" ? "Вы:" : item.source === "tool" ? "Сервер:" : "Секретарь:"}
+                  {item.source === "user"
+                    ? "Вы:"
+                    : item.source === "tool"
+                      ? "Сервер:"
+                      : "Секретарь:"}
                 </span>
                 <span className="leading-relaxed">{item.text}</span>
               </div>

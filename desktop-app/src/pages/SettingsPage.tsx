@@ -1,8 +1,10 @@
 import {
+  ArrowRight,
   Bell,
   CheckCircle2,
   KeyRound,
   Keyboard,
+  Laptop,
   Palette,
   RefreshCw,
   Server,
@@ -10,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { GlassToggle } from "../components/GlassToggle";
 import { describeRoutingMode, formatFailoverHint } from "../lib/adaptiveRouter";
 import { tauriApi } from "../lib/tauriBridge";
 import { ASSISTANT_THEMES, type AppUiStyle } from "../styles/themes";
@@ -30,6 +33,7 @@ interface SettingsPageProps {
   onRoutingUpdated: (snap: RoutingSnapshot) => void;
   onTokenStateChanged: (has: boolean, masked: string | null) => void;
   onUiStyleChanged: (style: AppUiStyle) => void;
+  onHotkeyChanged?: (hotkey: string) => void;
 }
 
 const HOTKEY_PRESETS = ["Alt+Space", "Ctrl+Shift+Space", "Alt+Shift+Space"];
@@ -44,6 +48,7 @@ export function SettingsPage({
   onRoutingUpdated,
   onTokenStateChanged,
   onUiStyleChanged,
+  onHotkeyChanged,
 }: SettingsPageProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [tokenInput, setTokenInput] = useState("");
@@ -139,6 +144,7 @@ export function SettingsPage({
     try {
       const actual = await tauriApi.setGlobalHotkey(hk);
       setRegisteredHotkey(actual);
+      onHotkeyChanged?.(actual);
       setDraft((prev) => ({ ...prev, global_hotkey: actual }));
       if (actual !== hk) {
         setNotice(`Комбинация ${hk} занята системой. Активирована резервная клавиша: ${actual}.`);
@@ -166,13 +172,13 @@ export function SettingsPage({
       <header>
         <h1 className="editorial-heading text-2xl font-bold">Настройки</h1>
         <p className="text-sm mt-0.5" style={{ color: "var(--text-secondary)" }}>
-          Адаптивный роутинг ПК ↔ GCP, токен устройства, 3 стиля интерфейса и системные функции
+          Адаптивный роутинг ПК ↔ GCP, токен устройства, 3 стиля стекла и системные функции
         </p>
       </header>
 
       {error && (
         <div
-          className="p-3 text-xs theme-card"
+          className="p-3 text-xs glass-panel"
           style={{ borderColor: "var(--status-danger)", color: "var(--status-danger)" }}
         >
           {error}
@@ -181,15 +187,15 @@ export function SettingsPage({
 
       {notice && (
         <div
-          className="p-3 text-xs theme-card"
+          className="p-3 text-xs glass-panel"
           style={{ borderColor: "var(--status-success)", color: "var(--status-success)" }}
         >
           {notice}
         </div>
       )}
 
-      {/* 1. Adaptive Routing */}
-      <section className="p-5 theme-card space-y-4">
+      {/* 1. Adaptive Routing Glass Topology */}
+      <section className="p-5 glass-panel space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Server size={18} style={{ color: "var(--accent-primary)" }} />
@@ -199,12 +205,7 @@ export function SettingsPage({
             type="button"
             disabled={probing}
             onClick={() => void handleProbeAndCheck()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border theme-control cursor-pointer disabled:opacity-50"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs glass-btn-secondary cursor-pointer disabled:opacity-50"
           >
             <RefreshCw size={13} className={probing ? "animate-spin" : ""} />
             <span>Проверить сейчас</span>
@@ -220,10 +221,11 @@ export function SettingsPage({
                 key={mode}
                 type="button"
                 onClick={() => setDraft({ ...draft, routing_mode: mode })}
-                className="p-3 text-left border theme-control cursor-pointer space-y-1"
+                className="p-3.5 text-left glass-elevated cursor-pointer space-y-1 transition-all"
                 style={{
-                  backgroundColor: active ? "var(--bg-interactive)" : "var(--bg-elevated)",
-                  borderColor: active ? "var(--accent-primary)" : "var(--border-subtle)",
+                  backgroundColor: active ? "var(--glass-interactive)" : undefined,
+                  borderColor: active ? "var(--accent-primary)" : undefined,
+                  boxShadow: active ? "var(--accent-glow)" : undefined,
                 }}
               >
                 <div className="text-xs font-semibold">{info.title}</div>
@@ -235,6 +237,76 @@ export function SettingsPage({
           })}
         </div>
 
+        {/* Visual Routing Flow Diagram */}
+        {routing && (
+          <div className="p-3.5 glass-elevated flex flex-col md:flex-row items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 px-3 py-1.5 glass-pill border" style={{ borderColor: "var(--glass-border)" }}>
+              <Laptop size={14} style={{ color: "var(--accent-primary)" }} />
+              <span className="font-medium">Этот ПК</span>
+            </div>
+
+            <ArrowRight size={14} className="hidden md:block opacity-50" />
+
+            <div className="flex-1 w-full grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div
+                className="p-3 glass-elevated flex items-center justify-between"
+                style={{
+                  borderColor:
+                    routing.active_node === "local" ? "var(--status-success)" : undefined,
+                }}
+              >
+                <div>
+                  <div className="font-semibold">Локальный узел (ПК)</div>
+                  <div className="text-[11px] time-value" style={{ color: "var(--text-muted)" }}>
+                    {routing.local_health.reachable
+                      ? `Онлайн • ${routing.local_health.latency_ms ?? 0} мс`
+                      : routing.local_health.error ?? "Недоступен"}
+                  </div>
+                </div>
+                <span
+                  className="w-2.5 h-2.5 rounded-full"
+                  style={{
+                    backgroundColor: routing.local_health.reachable
+                      ? "var(--status-success)"
+                      : "var(--text-muted)",
+                    boxShadow: routing.local_health.reachable
+                      ? "0 0 10px var(--status-success)"
+                      : "none",
+                  }}
+                />
+              </div>
+
+              <div
+                className="p-3 glass-elevated flex items-center justify-between"
+                style={{
+                  borderColor:
+                    routing.active_node === "gcp" ? "var(--accent-info)" : undefined,
+                }}
+              >
+                <div>
+                  <div className="font-semibold">GCP Cloud</div>
+                  <div className="text-[11px] time-value" style={{ color: "var(--text-muted)" }}>
+                    {routing.gcp_health.reachable
+                      ? `Онлайн • ${routing.gcp_health.latency_ms ?? 0} мс`
+                      : routing.gcp_health.error ?? "Недоступен"}
+                  </div>
+                </div>
+                <span
+                  className="w-2.5 h-2.5 rounded-full"
+                  style={{
+                    backgroundColor: routing.gcp_health.reachable
+                      ? "var(--accent-info)"
+                      : "var(--status-danger)",
+                    boxShadow: routing.gcp_health.reachable
+                      ? "0 0 10px var(--accent-info)"
+                      : "none",
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div>
             <label className="block mb-1" style={{ color: "var(--text-secondary)" }}>
@@ -244,12 +316,7 @@ export function SettingsPage({
               type="url"
               value={draft.local_url}
               onChange={(e) => setDraft({ ...draft, local_url: e.target.value })}
-              className="w-full px-3 py-2 border outline-none theme-control time-value"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
+              className="w-full px-3 py-2 glass-input time-value"
             />
           </div>
           <div>
@@ -260,57 +327,10 @@ export function SettingsPage({
               type="url"
               value={draft.gcp_url}
               onChange={(e) => setDraft({ ...draft, gcp_url: e.target.value })}
-              className="w-full px-3 py-2 border outline-none theme-control time-value"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
+              className="w-full px-3 py-2 glass-input time-value"
             />
           </div>
         </div>
-
-        {routing && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            <div className="p-3 border theme-elevated flex items-center justify-between">
-              <div>
-                <div className="font-semibold">Локальный узел (ПК)</div>
-                <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                  {routing.local_health.reachable
-                    ? `Онлайн • ${routing.local_health.latency_ms ?? 0} мс`
-                    : routing.local_health.error ?? "Недоступен"}
-                </div>
-              </div>
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{
-                  backgroundColor: routing.local_health.reachable
-                    ? "var(--status-success)"
-                    : "var(--text-muted)",
-                }}
-              />
-            </div>
-
-            <div className="p-3 border theme-elevated flex items-center justify-between">
-              <div>
-                <div className="font-semibold">GCP Cloud</div>
-                <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                  {routing.gcp_health.reachable
-                    ? `Онлайн • ${routing.gcp_health.latency_ms ?? 0} мс`
-                    : routing.gcp_health.error ?? "Недоступен"}
-                </div>
-              </div>
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{
-                  backgroundColor: routing.gcp_health.reachable
-                    ? "var(--status-success)"
-                    : "var(--status-danger)",
-                }}
-              />
-            </div>
-          </div>
-        )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
@@ -321,22 +341,23 @@ export function SettingsPage({
             type="button"
             disabled={saving}
             onClick={() => void handleSaveSettings()}
-            className="px-4 py-2 text-xs font-semibold theme-control cursor-pointer disabled:opacity-50"
-            style={{ backgroundColor: "var(--accent-primary)", color: "var(--on-accent)" }}
+            className="px-4 py-2 text-xs font-semibold glass-btn-primary cursor-pointer disabled:opacity-50"
           >
             {saving ? "Сохранение…" : "Сохранить адреса и режим"}
           </button>
         </div>
       </section>
 
-      {/* 2. Device Token */}
-      <section className="p-5 theme-card space-y-3">
+      {/* 2. Credential Vault Glass Card */}
+      <section className="p-5 glass-panel space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyRound size={18} style={{ color: "var(--accent-primary)" }} />
-            <h2 className="text-base font-semibold">Токен устройства (Windows Credential Manager)</h2>
+            <h2 className="text-base font-semibold">
+              Токен устройства (Windows Credential Manager)
+            </h2>
           </div>
-          <div className="flex items-center gap-1.5 text-xs">
+          <div className="flex items-center gap-1.5 text-xs px-2.5 py-1 glass-pill glass-elevated">
             <ShieldCheck
               size={15}
               style={{ color: hasToken ? "var(--status-success)" : "var(--text-muted)" }}
@@ -353,19 +374,13 @@ export function SettingsPage({
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
             placeholder="Вставьте device_api_token…"
-            className="flex-1 min-w-[240px] px-3 py-2 text-xs border outline-none theme-control"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
-            }}
+            className="flex-1 min-w-[240px] px-3 py-2 text-xs glass-input"
           />
           <button
             type="button"
             disabled={!tokenInput.trim()}
             onClick={() => void handleSaveToken()}
-            className="px-4 py-2 text-xs font-semibold theme-control cursor-pointer disabled:opacity-50"
-            style={{ backgroundColor: "var(--accent-primary)", color: "var(--on-accent)" }}
+            className="px-4 py-2 text-xs font-semibold glass-btn-primary cursor-pointer disabled:opacity-50"
           >
             Сохранить токен
           </button>
@@ -373,12 +388,7 @@ export function SettingsPage({
             <button
               type="button"
               onClick={() => void handleClearToken()}
-              className="inline-flex items-center gap-1 px-3 py-2 text-xs border theme-control cursor-pointer"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--status-danger)",
-                color: "var(--status-danger)",
-              }}
+              className="inline-flex items-center gap-1 px-3 py-2 text-xs glass-btn-danger cursor-pointer"
             >
               <Trash2 size={13} />
               <span>Удалить</span>
@@ -387,11 +397,11 @@ export function SettingsPage({
         </div>
       </section>
 
-      {/* 3. UI Style Picker (Obsidian / Focus / Paper) */}
-      <section className="p-5 theme-card space-y-4">
+      {/* 3. Glassmorphism Theme Gallery */}
+      <section className="p-5 glass-panel space-y-4">
         <div className="flex items-center gap-2">
           <Palette size={18} style={{ color: "var(--accent-primary)" }} />
-          <h2 className="text-base font-semibold">Стиль интерфейса</h2>
+          <h2 className="text-base font-semibold">Стиль стекла и интерфейса</h2>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -403,7 +413,7 @@ export function SettingsPage({
                 key={id}
                 type="button"
                 onClick={() => void handleStylePick(id)}
-                className="p-4 text-left border cursor-pointer transition-all space-y-3"
+                className="relative overflow-hidden p-4 text-left border cursor-pointer transition-all space-y-3"
                 style={{
                   borderRadius: `${t.cardCorner}px`,
                   backgroundColor: t.canvas,
@@ -412,7 +422,25 @@ export function SettingsPage({
                   boxShadow: active ? `0 0 0 2px ${t.accentPrimary}` : "none",
                 }}
               >
-                <div className="flex items-center justify-between">
+                {/* Mini aurora orbs inside preview */}
+                <div
+                  aria-hidden="true"
+                  className="absolute -top-6 -right-6 w-24 h-24 rounded-full pointer-events-none"
+                  style={{
+                    background: `radial-gradient(circle, ${t.orbPrimary} 0%, transparent 70%)`,
+                    filter: "blur(14px)",
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute -bottom-6 -left-6 w-20 h-20 rounded-full pointer-events-none"
+                  style={{
+                    background: `radial-gradient(circle, ${t.orbSecondary} 0%, transparent 70%)`,
+                    filter: "blur(14px)",
+                  }}
+                />
+
+                <div className="relative z-10 flex items-center justify-between">
                   <span
                     className="font-bold text-sm"
                     style={{
@@ -426,13 +454,13 @@ export function SettingsPage({
                   {active && <CheckCircle2 size={16} style={{ color: t.accentPrimary }} />}
                 </div>
 
-                {/* Mini wireframe preview */}
                 <div
-                  className="p-2.5 border space-y-2"
+                  className="relative z-10 p-2.5 border space-y-2 backdrop-blur-md"
                   style={{
-                    backgroundColor: t.surface,
-                    borderColor: t.borderSubtle,
+                    backgroundColor: t.glassSurface,
+                    borderColor: t.glassBorderStrong,
                     borderRadius: `${t.controlCorner}px`,
+                    boxShadow: t.glassInnerRim,
                   }}
                 >
                   <div className="flex items-center justify-between">
@@ -441,17 +469,17 @@ export function SettingsPage({
                       style={{ backgroundColor: t.textPrimary, opacity: 0.85 }}
                     />
                     <div
-                      className="h-2.5 w-9 rounded text-[8px]"
+                      className="h-2.5 w-9 rounded"
                       style={{ backgroundColor: t.accentPrimary }}
                     />
                   </div>
                   <div
                     className="h-2 w-28 rounded"
-                    style={{ backgroundColor: t.textSecondary, opacity: 0.55 }}
+                    style={{ backgroundColor: t.textSecondary, opacity: 0.6 }}
                   />
                 </div>
 
-                <p className="text-[11px] leading-snug" style={{ color: t.textSecondary }}>
+                <p className="relative z-10 text-[11px] leading-snug" style={{ color: t.textSecondary }}>
                   {t.subtitle}
                 </p>
               </button>
@@ -461,7 +489,7 @@ export function SettingsPage({
       </section>
 
       {/* 4. Windows Desktop Features */}
-      <section className="p-5 theme-card space-y-4 text-xs">
+      <section className="p-5 glass-panel space-y-4 text-xs">
         <div className="flex items-center gap-2">
           <Keyboard size={18} style={{ color: "var(--accent-primary)" }} />
           <h2 className="text-base font-semibold">Функции Windows и горячие клавиши</h2>
@@ -481,14 +509,13 @@ export function SettingsPage({
                 key={hk}
                 type="button"
                 onClick={() => void handleApplyHotkey(hk)}
-                className="px-3 py-1.5 border theme-control cursor-pointer time-value"
+                className="px-3.5 py-1.5 glass-btn-secondary cursor-pointer time-value"
                 style={{
                   backgroundColor:
-                    registeredHotkey === hk ? "var(--bg-interactive)" : "var(--bg-elevated)",
+                    registeredHotkey === hk ? "var(--glass-interactive)" : undefined,
                   borderColor:
-                    registeredHotkey === hk ? "var(--accent-primary)" : "var(--border-subtle)",
-                  color:
-                    registeredHotkey === hk ? "var(--accent-primary)" : "var(--text-secondary)",
+                    registeredHotkey === hk ? "var(--accent-primary)" : undefined,
+                  color: registeredHotkey === hk ? "var(--accent-primary)" : undefined,
                 }}
               >
                 {hk}
@@ -497,42 +524,34 @@ export function SettingsPage({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={autostart}
-              onChange={(e) => void handleToggleAutostart(e.target.checked)}
-            />
-            <span>Запускать вместе с Windows (для адаптивного роутинга)</span>
-          </label>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-2 border-t" style={{ borderColor: "var(--glass-border)" }}>
+          <GlassToggle
+            checked={autostart}
+            onChange={(v) => void handleToggleAutostart(v)}
+            label="Запускать вместе с Windows"
+            description="Держит быстрый клиент и роутинг наготове"
+          />
 
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={draft.minimize_to_tray}
-              onChange={(e) => setDraft({ ...draft, minimize_to_tray: e.target.checked })}
-            />
-            <span>Сворачивать в системный трей при закрытии окна</span>
-          </label>
+          <GlassToggle
+            checked={draft.minimize_to_tray}
+            onChange={(v) => setDraft({ ...draft, minimize_to_tray: v })}
+            label="Сворачивать в системный трей"
+            description="Крестик скрывает окно в фон"
+          />
 
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={draft.notifications_enabled}
-              onChange={(e) => setDraft({ ...draft, notifications_enabled: e.target.checked })}
-            />
-            <span>Системные уведомления Windows о задачах и проверках</span>
-          </label>
+          <GlassToggle
+            checked={draft.notifications_enabled}
+            onChange={(v) => setDraft({ ...draft, notifications_enabled: v })}
+            label="Системные уведомления Windows"
+            description="Toast-напоминания о задачах и проверках"
+          />
 
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={draft.focus_pill_auto}
-              onChange={(e) => setDraft({ ...draft, focus_pill_auto: e.target.checked })}
-            />
-            <span>Показывать Капсулу фокуса при активной задаче</span>
-          </label>
+          <GlassToggle
+            checked={draft.focus_pill_auto}
+            onChange={(v) => setDraft({ ...draft, focus_pill_auto: v })}
+            label="Автопоказ Капсулы фокуса"
+            description="Показывать пилюлю при активной задаче"
+          />
         </div>
 
         <div className="flex justify-between items-center pt-1">
@@ -546,12 +565,7 @@ export function SettingsPage({
                 )
                 .catch((e) => setError(String(e)))
             }
-            className="inline-flex items-center gap-1.5 px-3 py-2 border theme-control cursor-pointer"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 glass-btn-secondary cursor-pointer"
           >
             <Bell size={13} />
             <span>Тестовое уведомление</span>
@@ -561,8 +575,7 @@ export function SettingsPage({
             type="button"
             disabled={saving}
             onClick={() => void handleSaveSettings()}
-            className="px-4 py-2 font-semibold theme-control cursor-pointer disabled:opacity-50"
-            style={{ backgroundColor: "var(--accent-primary)", color: "var(--on-accent)" }}
+            className="px-4 py-2 font-semibold glass-btn-primary cursor-pointer disabled:opacity-50"
           >
             Сохранить настройки
           </button>

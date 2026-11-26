@@ -26,19 +26,19 @@ export function DeadlineConfirmModal({
     : null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: "rgba(0, 0, 0, 0.65)", backdropFilter: "blur(4px)" }}
-    >
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 glass-scrim">
       <div
-        className="w-full max-w-md p-5 theme-card space-y-4"
-        style={{ borderColor: "var(--border-strong)" }}
+        className="w-full max-w-md p-6 glass-panel-strong space-y-4"
+        style={{ borderColor: "var(--glass-border-strong)" }}
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             <div
-              className="p-2 theme-control"
-              style={{ backgroundColor: "var(--bg-elevated)", color: "var(--status-warning)" }}
+              className="p-2.5 glass-elevated"
+              style={{
+                color: "var(--status-warning)",
+                boxShadow: "0 0 18px color-mix(in srgb, var(--status-warning) 26%, transparent)",
+              }}
             >
               <AlertTriangle size={20} />
             </div>
@@ -55,7 +55,7 @@ export function DeadlineConfirmModal({
           <button
             type="button"
             onClick={onCancel}
-            className="p-1.5 rounded hover:opacity-80 cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
             style={{ color: "var(--text-muted)" }}
             aria-label="Закрыть"
           >
@@ -75,12 +75,7 @@ export function DeadlineConfirmModal({
               value={actualMin}
               onChange={(e) => setActualMin(e.target.value)}
               placeholder={`По плану: ${task.duration_min} мин`}
-              className="w-full px-3 py-2 text-sm border outline-none theme-control"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
+              className="w-full px-3 py-2 text-sm glass-input time-value"
             />
           </div>
           <div>
@@ -93,12 +88,7 @@ export function DeadlineConfirmModal({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Например: загрузил PDF на Moodle"
-              className="w-full px-3 py-2 text-sm border outline-none theme-control"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
+              className="w-full px-3 py-2 text-sm glass-input"
             />
           </div>
         </div>
@@ -108,12 +98,7 @@ export function DeadlineConfirmModal({
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="px-3.5 py-2 text-sm border theme-control cursor-pointer disabled:opacity-50"
-            style={{
-              backgroundColor: "var(--bg-elevated)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
+            className="px-3.5 py-2 text-sm glass-btn-secondary cursor-pointer disabled:opacity-50"
           >
             Ещё нет
           </button>
@@ -127,11 +112,7 @@ export function DeadlineConfirmModal({
                 note.trim() || undefined
               );
             }}
-            className="px-4 py-2 text-sm font-semibold theme-control cursor-pointer disabled:opacity-50"
-            style={{
-              backgroundColor: "var(--status-success)",
-              color: "var(--on-success)",
-            }}
+            className="px-4 py-2 text-sm font-semibold glass-btn-success cursor-pointer disabled:opacity-50"
           >
             {busy ? "Сохранение…" : "Да, выполнено"}
           </button>

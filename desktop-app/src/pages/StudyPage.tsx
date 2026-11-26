@@ -9,7 +9,7 @@ import {
   Send,
   Upload,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type DragEvent } from "react";
 import { MarkdownView } from "../components/MarkdownView";
 import { tauriApi } from "../lib/tauriBridge";
 import type {
@@ -31,19 +31,17 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Material upload state
   const [subjectTag, setSubjectTag] = useState("");
   const [matTitle, setMatTitle] = useState("");
   const [matContent, setMatContent] = useState("");
   const [savingMat, setSavingMat] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
 
-  // Homework viewer state
   const [selectedHwId, setSelectedHwId] = useState<string | null>(null);
   const [artifact, setArtifact] = useState<ArtifactFetchResult | null>(null);
   const [artifactLoading, setArtifactLoading] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
 
-  // Exam sprint state
   const [sprint, setSprint] = useState<StudySessionRecoveryResponse | null>(null);
   const [sprintAnswer, setSprintAnswer] = useState("");
   const [sprintBusy, setSprintBusy] = useState(false);
@@ -75,21 +73,29 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
     [tasks]
   );
 
-  const examTasks = useMemo(
-    () => tasks.filter((t) => t.category === "study_exam"),
-    [tasks]
-  );
+  const examTasks = useMemo(() => tasks.filter((t) => t.category === "study_exam"), [tasks]);
 
   const estimatedTokens = Math.ceil(matContent.trim().length / 4);
+  const cacheProgressPct = Math.min(100, Math.round((estimatedTokens / 1024) * 100));
 
-  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const ingestFile = async (file: File) => {
     const text = await file.text();
     if (!matTitle.trim()) {
       setMatTitle(file.name.replace(/\.(md|txt)$/i, ""));
     }
     setMatContent(text);
+  };
+
+  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) await ingestFile(file);
+  };
+
+  const handleDrop = async (e: DragEvent<HTMLElement>) => {
+    e.preventDefault();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) await ingestFile(file);
   };
 
   const handleSaveMaterial = async () => {
@@ -209,10 +215,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
         </div>
 
         <div className="flex items-center gap-2">
-          <div
-            className="inline-flex p-0.5 border theme-control"
-            style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
-          >
+          <div className="inline-flex p-0.5 glass-elevated">
             {(
               [
                 { id: "materials", label: "Конспекты", icon: BookOpen },
@@ -226,10 +229,11 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
                   key={t.id}
                   type="button"
                   onClick={() => setSubTab(t.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium theme-control cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium theme-control cursor-pointer transition-all"
                   style={{
                     backgroundColor: subTab === t.id ? "var(--accent-primary)" : "transparent",
                     color: subTab === t.id ? "var(--on-accent)" : "var(--text-secondary)",
+                    boxShadow: subTab === t.id ? "var(--accent-glow)" : "none",
                   }}
                 >
                   <Icon size={13} />
@@ -243,12 +247,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
             type="button"
             disabled={loading || !hasToken}
             onClick={() => void loadStudyData()}
-            className="p-2 border theme-control cursor-pointer disabled:opacity-50"
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-secondary)",
-            }}
+            className="p-2 glass-btn-secondary cursor-pointer disabled:opacity-50"
             title="Обновить"
           >
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
@@ -258,7 +257,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
 
       {error && (
         <div
-          className="p-3 text-xs theme-card"
+          className="p-3 text-xs glass-panel"
           style={{ borderColor: "var(--status-danger)", color: "var(--status-danger)" }}
         >
           {error}
@@ -267,17 +266,22 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
 
       {subTab === "materials" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <section className="p-5 theme-card space-y-3">
+          <section
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => void handleDrop(e)}
+            className="p-5 glass-panel space-y-3 transition-all"
+            style={{
+              borderColor: dragActive ? "var(--accent-primary)" : undefined,
+              boxShadow: dragActive ? "var(--glass-shadow), var(--accent-glow)" : undefined,
+            }}
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold">Загрузить конспект</h2>
-              <label
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border theme-control cursor-pointer"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-secondary)",
-                }}
-              >
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs glass-btn-secondary cursor-pointer">
                 <Upload size={13} />
                 <span>Файл .md / .txt</span>
                 <input
@@ -295,67 +299,69 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
                 value={subjectTag}
                 onChange={(e) => setSubjectTag(e.target.value)}
                 placeholder="Предмет (напр. Derivatives)"
-                className="px-3 py-2 text-xs border outline-none theme-control"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
+                className="px-3 py-2 text-xs glass-input"
               />
               <input
                 type="text"
                 value={matTitle}
                 onChange={(e) => setMatTitle(e.target.value)}
                 placeholder="Название темы / лекции"
-                className="px-3 py-2 text-xs border outline-none theme-control"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
+                className="px-3 py-2 text-xs glass-input"
               />
             </div>
 
             <textarea
-              rows={11}
+              rows={10}
               value={matContent}
               onChange={(e) => setMatContent(e.target.value)}
-              placeholder="Вставьте конспект, силлабус или слайды в Markdown…"
-              className="w-full p-3 text-xs font-mono border outline-none theme-control resize-y"
-              style={{
-                backgroundColor: "var(--bg-elevated)",
-                borderColor: "var(--border-subtle)",
-                color: "var(--text-primary)",
-              }}
+              placeholder="Перетащите сюда файл .md/.txt или вставьте конспект…"
+              className="w-full p-3 text-xs font-mono glass-input resize-y"
             />
 
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs time-value" style={{ color: "var(--text-secondary)" }}>
-                ~{estimatedTokens} токенов •{" "}
+            {/* Animated Prefix Cache Progress Meter */}
+            <div className="p-2.5 glass-elevated space-y-1.5">
+              <div className="flex items-center justify-between text-xs time-value">
+                <span style={{ color: "var(--text-secondary)" }}>
+                  Оценка: ~{estimatedTokens} / 1024 токенов
+                </span>
                 <span
+                  className="font-semibold"
                   style={{
                     color:
                       estimatedTokens >= 1024 ? "var(--status-success)" : "var(--status-warning)",
                   }}
                 >
-                  {estimatedTokens >= 1024
-                    ? "Достаточно для Prefix Cache (≥1024)"
-                    : "Меньше 1024 токенов для авто-кэша"}
+                  {estimatedTokens >= 1024 ? "Prefix Cache 95% готов" : `${cacheProgressPct}% до порога кэша`}
                 </span>
               </div>
+              <div
+                className="h-1.5 rounded-full overflow-hidden"
+                style={{ backgroundColor: "var(--glass-input-bg)" }}
+              >
+                <div
+                  className="h-full rounded-full transition-all duration-200"
+                  style={{
+                    width: `${cacheProgressPct}%`,
+                    backgroundColor:
+                      estimatedTokens >= 1024 ? "var(--status-success)" : "var(--accent-primary)",
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end">
               <button
                 type="button"
                 disabled={savingMat || !hasToken}
                 onClick={() => void handleSaveMaterial()}
-                className="px-4 py-2 text-xs font-semibold theme-control cursor-pointer disabled:opacity-50"
-                style={{ backgroundColor: "var(--accent-primary)", color: "var(--on-accent)" }}
+                className="px-4 py-2 text-xs font-semibold glass-btn-primary cursor-pointer disabled:opacity-50"
               >
                 {savingMat ? "Сохранение…" : "Сохранить материал"}
               </button>
             </div>
           </section>
 
-          <section className="p-5 theme-card space-y-3">
+          <section className="p-5 glass-panel space-y-3">
             <h2 className="text-base font-semibold">
               Загруженные материалы ({materials.length})
             </h2>
@@ -366,13 +372,14 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
             ) : (
               <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
                 {materials.map((m) => (
-                  <div key={m.id} className="p-3 border theme-elevated space-y-1">
+                  <div key={m.id} className="p-3 glass-elevated space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold">{m.title}</span>
                       <span
-                        className="px-2 py-0.5 text-[10px] theme-chip"
+                        className="px-2.5 py-0.5 text-[10px] glass-pill border"
                         style={{
-                          backgroundColor: "var(--bg-interactive)",
+                          backgroundColor: "var(--glass-interactive)",
+                          borderColor: m.cache_eligible ? "var(--status-success)" : "var(--glass-border)",
                           color: m.cache_eligible ? "var(--status-success)" : "var(--text-muted)",
                         }}
                       >
@@ -392,7 +399,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
 
       {subTab === "homework" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <section className="p-4 theme-card space-y-2.5">
+          <section className="p-4 glass-panel space-y-2.5">
             <div className="text-sm font-semibold">Учебные задачи</div>
             {routineTasks.length === 0 ? (
               <div className="text-xs" style={{ color: "var(--text-muted)" }}>
@@ -405,16 +412,19 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
                     key={t.id}
                     type="button"
                     onClick={() => void handleOpenArtifact(t.id)}
-                    className="w-full p-3 text-left border theme-control cursor-pointer space-y-1"
+                    className="w-full p-3 text-left glass-elevated cursor-pointer space-y-1"
                     style={{
                       backgroundColor:
-                        selectedHwId === t.id ? "var(--bg-interactive)" : "var(--bg-elevated)",
+                        selectedHwId === t.id ? "var(--glass-interactive)" : undefined,
                       borderColor:
-                        selectedHwId === t.id ? "var(--accent-primary)" : "var(--border-subtle)",
+                        selectedHwId === t.id ? "var(--accent-primary)" : undefined,
                     }}
                   >
                     <div className="text-xs font-medium">{t.title}</div>
-                    <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--text-muted)" }}>
+                    <div
+                      className="flex items-center justify-between text-[11px]"
+                      style={{ color: "var(--text-muted)" }}
+                    >
                       <span>{t.status}</span>
                       {t.homework_ready && (
                         <span style={{ color: "var(--status-success)" }}>Готов черновик</span>
@@ -426,7 +436,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
             )}
           </section>
 
-          <section className="lg:col-span-2 p-5 theme-card space-y-3">
+          <section className="lg:col-span-2 p-5 glass-panel space-y-3">
             {!selectedHwId ? (
               <div className="text-sm" style={{ color: "var(--text-muted)" }}>
                 Выберите задачу слева, чтобы открыть или проверить черновик.
@@ -437,7 +447,10 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
               </div>
             ) : artifact?.ready && artifact.markdown ? (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: "var(--border-subtle)" }}>
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b"
+                  style={{ borderColor: "var(--glass-border)" }}
+                >
                   <span className="text-sm font-semibold">Готовый черновик (Markdown)</span>
                   <div className="flex items-center gap-2">
                     <button
@@ -448,12 +461,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
                           setTimeout(() => setCopiedMd(false), 1500);
                         });
                       }}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs border theme-control cursor-pointer"
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        borderColor: "var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs glass-btn-secondary cursor-pointer"
                     >
                       {copiedMd ? <Check size={13} /> : <Copy size={13} />}
                       <span>{copiedMd ? "Скопировано" : "Копировать"}</span>
@@ -461,8 +469,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
                     <button
                       type="button"
                       onClick={() => void handleReviewArtifact()}
-                      className="px-3.5 py-1.5 text-xs font-semibold theme-control cursor-pointer"
-                      style={{ backgroundColor: "var(--status-success)", color: "var(--on-success)" }}
+                      className="px-3.5 py-1.5 text-xs font-semibold glass-btn-success cursor-pointer"
                     >
                       Проверено и готово
                     </button>
@@ -474,7 +481,9 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
               </>
             ) : (
               <div className="space-y-1 text-sm">
-                <div className="font-semibold">Статус черновика: {artifact?.status ?? "не запрошен"}</div>
+                <div className="font-semibold">
+                  Статус черновика: {artifact?.status ?? "не запрошен"}
+                </div>
                 <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
                   {artifact?.message ?? "Фоновый воркер ещё не создал черновик для этой задачи."}
                 </p>
@@ -485,7 +494,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
       )}
 
       {subTab === "sprint" && (
-        <section className="p-5 theme-card space-y-4">
+        <section className="p-5 glass-panel space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold">Изолированный учебный спринт</h2>
@@ -497,8 +506,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
               type="button"
               disabled={sprintBusy || !hasToken}
               onClick={() => void handleCheckActiveSprint()}
-              className="px-3.5 py-2 text-xs font-semibold theme-control cursor-pointer disabled:opacity-50"
-              style={{ backgroundColor: "var(--accent-primary)", color: "var(--on-accent)" }}
+              className="px-3.5 py-2 text-xs font-semibold glass-btn-primary cursor-pointer disabled:opacity-50"
             >
               {sprintBusy ? "Проверка…" : "Найти активный спринт"}
             </button>
@@ -515,11 +523,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
                     key={t.id}
                     type="button"
                     onClick={() => void handleCheckActiveSprint(t.id)}
-                    className="px-3 py-1.5 text-xs border theme-control cursor-pointer"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-subtle)",
-                    }}
+                    className="px-3 py-1.5 text-xs glass-btn-secondary cursor-pointer"
                   >
                     {t.title} ({t.status})
                   </button>
@@ -529,10 +533,25 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
           )}
 
           {sprint?.is_completed && sprint.final_report && (
-            <div className="p-4 border theme-elevated space-y-2">
-              <div className="flex items-center gap-2 font-semibold text-base" style={{ color: "var(--status-success)" }}>
+            <div className="p-4 glass-elevated space-y-3">
+              <div
+                className="flex items-center gap-2 font-semibold text-base"
+                style={{ color: "var(--status-success)" }}
+              >
                 <Award size={18} />
                 <span>Спринт завершён • Освоение: {sprint.final_report.mastery_score}%</span>
+              </div>
+              <div
+                className="h-2 rounded-full overflow-hidden"
+                style={{ backgroundColor: "var(--glass-input-bg)" }}
+              >
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, sprint.final_report.mastery_score))}%`,
+                    backgroundColor: "var(--status-success)",
+                  }}
+                />
               </div>
               <p className="text-sm">{sprint.final_report.summary_for_orchestrator}</p>
               {sprint.final_report.weak_spots.length > 0 && (
@@ -545,7 +564,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
 
           {sprint && !sprint.is_completed && sprint.subagent_session && (
             <div className="space-y-3">
-              <div className="p-4 border theme-elevated space-y-2">
+              <div className="p-4 glass-elevated space-y-2">
                 <div className="flex justify-between text-xs" style={{ color: "var(--text-muted)" }}>
                   <span>Вопрос тьютора</span>
                   {sprint.remaining_seconds != null && (
@@ -562,12 +581,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
                 value={sprintAnswer}
                 onChange={(e) => setSprintAnswer(e.target.value)}
                 placeholder="Ваш ответ на вопрос тьютора…"
-                className="w-full p-3 text-sm border outline-none theme-control"
-                style={{
-                  backgroundColor: "var(--bg-elevated)",
-                  borderColor: "var(--border-subtle)",
-                  color: "var(--text-primary)",
-                }}
+                className="w-full p-3 text-sm glass-input"
               />
 
               <div className="flex justify-between gap-2">
@@ -575,12 +589,8 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
                   type="button"
                   disabled={sprintBusy}
                   onClick={() => void handleSendSprintTurn(true)}
-                  className="px-3.5 py-2 text-xs border theme-control cursor-pointer disabled:opacity-50"
-                  style={{
-                    backgroundColor: "var(--bg-elevated)",
-                    borderColor: "var(--status-warning)",
-                    color: "var(--status-warning)",
-                  }}
+                  className="px-3.5 py-2 text-xs glass-btn-secondary cursor-pointer disabled:opacity-50"
+                  style={{ borderColor: "var(--status-warning)", color: "var(--status-warning)" }}
                 >
                   Завершить спринт и получить отчёт
                 </button>
@@ -588,8 +598,7 @@ export function StudyPage({ hasToken, refreshTrigger }: StudyPageProps) {
                   type="button"
                   disabled={sprintBusy || !sprintAnswer.trim()}
                   onClick={() => void handleSendSprintTurn(false)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold theme-control cursor-pointer disabled:opacity-50"
-                  style={{ backgroundColor: "var(--accent-primary)", color: "var(--on-accent)" }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold glass-btn-primary cursor-pointer disabled:opacity-50"
                 >
                   <Send size={13} />
                   <span>Отправить ответ</span>
