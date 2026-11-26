@@ -42,7 +42,7 @@ def fixture_request() -> dict[str, Any]:
         ),
         "previous_interaction_id": None,
         "tools": ORCHESTRATOR_TOOL_DECLARATIONS,
-        "generation_config": {"thinking_level": "low", "max_output_tokens": 256, "tool_choice": "none"},
+        "generation_config": {"thinking_level": "medium", "max_output_tokens": 256, "tool_choice": "none"},
     }
 
 

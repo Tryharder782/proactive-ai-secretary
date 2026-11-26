@@ -818,3 +818,21 @@
 - **Verification:**
   - Backend: `ruff check .` clean (`All checks passed!`); non-DB `pytest -q` **458 passed, 145 skipped** (Docker Postgres stopped locally; migration `015`, production duplicate cleanup, and live probe verified during GCP release).
   - Android: `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` (`BUILD SUCCESSFUL`, **184 passed, 0 failed, 0 skipped** across `23` JUnit files including `TodayTaskAlarmSyncTest`).
+
+---
+
+## ADR-077 — Unify all text/tool/subagent/archivist roles on `gemini-4-hydrogen` (`thinking_level="medium"`) and remove Android double-hop routing (P-51)
+- **Date:** 2026-11-27
+- **Status:** Accepted
+- **Context:** Owner diagnostics (`02:16 JST`) showed requests taking up to `24.3s` (`elapsed_ms=24318`): `AssistantTurnCoordinator.kt` first called `POST /api/v1/assistant/question` (`5.5s`) to classify requests as `orchestrator_required`, and only then called `POST /api/v1/orchestrator/voice-turn` (`16.85s` across sequential tool rounds), while production was still running `gemini-3.8-flash` / `gemini-4-argon` / `gemini-3.5-flash-lite` due to both `config.py` defaults and explicit `.env` `MODEL_*` overrides. The owner explicitly requested removing `gemini-3.8-flash` and `gemini-4-argon` completely and using only `gemini-4-hydrogen` with `thinking_level="medium"` for tool-enabled/text LLM work.
+- **Decisions:**
+  - **Live capability probe:** Verified `gemini-4-hydrogen` (`thinking_level="medium"`) via Interactions API before editing: `function_call` (`requires_action`, `5313ms`, `35` thought tokens), `previous_interaction_id` tool-result continuation (`completed`, `5109ms`), and structured JSON `response_format` (`completed`, `4641ms`) all succeeded, and `sdk.CreateModelInteraction.model_validate` / `sdk.Interaction.model_validate` accept `"gemini-4-hydrogen"`.
+  - **Switch all text/tool/subagent/archivist roles to `gemini-4-hydrogen` + `thinking_level="medium"`:**
+    - Update `MODEL_ORCHESTRATOR`, `MODEL_SUBAGENT_TUTOR`, and `MODEL_ARCHIVIST_LITE` to `"gemini-4-hydrogen"` in `backend/app/config.py`, `.env.example`, local `.env`, and GCP `.env` (keeping specialized audio/vector models `gemini-3.8-live`, `gemini-3.8-flash-tts`, and `gemini-embedding-001` intact).
+    - Enforce `"thinking_level": "medium"` consistently across `backend/app/api/orchestrator.py` (retaining `force_deep_planning` on the schema for contract backwards compatibility), `backend/app/services/questions.py`, `backend/app/workers/archivist.py`, `backend/scripts/check_models.py`, and `backend/scripts/check_token_budget.py`.
+    - Update `backend/app/prompts.py` rule 4 so REST orchestrator turns answer ordinary questions and directly attached photos concisely in 1 call (forwarding only fresh weather or missing-image cases to `answer_question`), while removing hardcoded old model names in prompts (`prompt_char_div_4=1828 <= 1850`, `full_char_div_4=5137 <= 5650`).
+  - **Eliminate Android pre-hop in `AssistantTurnCoordinator.kt`:** Route `submit(...)` directly to `submitOrchestratorTurn(...)` instead of calling `restClient.answerQuestion(...)` first when `previousInteractionId == null`, while keeping `answerQuestion(...)` and AppFunctions (`BaseProactiveMcpAppFunctionService.kt`) intact.
+  - **Contract & test updates:** Validate configured models via `CreateModelInteraction.model_validate` in `test_smoke_and_contracts.py` (asserting `gemini-4-hydrogen` and excluding `gemini-3.8-flash` / `gemini-4-argon`), update `test_interactions.py`, `test_questions.py`, and `test_check_models.py` for `"thinking_level": "medium"`, and normalize `ActiveSubagentSession.model.default` in `test_app_structure.py` while keeping `openapi_b03.json` intact.
+- **Verification:**
+  - Backend: `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **458 passed, 145 skipped** (Docker Postgres stopped locally), `python -m scripts.check_token_budget` within all size guards (`1828 <= 1850`, `5137 <= 5650`).
+  - Android: `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` (`BUILD SUCCESSFUL`, **184 passed, 0 failed, 0 skipped** across `23` JUnit files).

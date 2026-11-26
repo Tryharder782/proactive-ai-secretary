@@ -131,13 +131,13 @@ async def test_orchestrator_tool_rounds_and_chaining(
     assert len(client.requests) == rounds + 1
     initial = client.requests[0]
     assert initial["previous_interaction_id"] == "resume-0"
-    assert initial["generation_config"] == {"thinking_level": "high" if deep else "low", "temperature": 0.3}
+    assert initial["generation_config"] == {"thinking_level": "medium", "temperature": 0.3}
     assert "ACTIVE_TASKS_36H" not in initial["system_instruction"]
     assert "ACTIVE_TASKS_36H" in initial["input"]
     assert all("messages" not in request for request in client.requests)
     for index, request in enumerate(client.requests[1:]):
         assert request["previous_interaction_id"] == f"turn-{index}"
-        assert request["generation_config"]["thinking_level"] == "low"
+        assert request["generation_config"]["thinking_level"] == "medium"
         assert len(request["input"]) == 1
         result = request["input"][0]
         assert result["type"] == "function_result"
@@ -266,6 +266,7 @@ async def test_archivist_uses_persona_json_schema(state: AppState, persona: User
     result = await run_nightly_archivist_consolidation(USER_ID, state=state)
     request = state.genai_client.requests[0]
     assert request["model"] == state.settings.model_archivist_lite
+    assert request["generation_config"] == {"thinking_level": "medium", "temperature": 0.2}
     assert request["response_format"] == {
         "type": "text",
         "mime_type": "application/json",

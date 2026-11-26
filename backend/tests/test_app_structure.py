@@ -197,6 +197,9 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert anchors_route["security"] == [{"HTTPBearer": []}]
     seed_anchors_route = actual["paths"].pop("/api/v1/schedule/anchors/seed-default")["post"]
     assert seed_anchors_route["security"] == [{"HTTPBearer": []}]
+    subagent_model_prop = actual["components"]["schemas"]["ActiveSubagentSession"]["properties"]["model"]
+    assert subagent_model_prop["default"] == "gemini-4-hydrogen"
+    subagent_model_prop["default"] = "gemini-4-argon"
     assert actual == baseline
 
 

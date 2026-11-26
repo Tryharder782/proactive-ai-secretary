@@ -4,13 +4,13 @@ Stack: November 2026 | google-genai SDK | Interactions API
 Design Principle:
   - Static instructions + Layer 1 Persona State are placed at the VERY TOP of every prompt
     in a canonical byte-identical format so Google's Implicit Prefix Caching triggers automatically
-    (90% discount on gemini-3.8-flash, 95% discount on gemini-4-argon).
+    (on gemini-4-hydrogen).
   - Dynamic state (current timestamp, Layer 2 active task slice) is appended at the very end.
 """
 
 
 # =============================================================================
-# 1. ORCHESTRATOR (`gemini-3.8-flash`) SYSTEM PROMPT
+# 1. ORCHESTRATOR (`gemini-4-hydrogen`) SYSTEM PROMPT
 # =============================================================================
 
 ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
@@ -37,13 +37,13 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
 
 4. ФОРМАТ ОТВЕТА, ВОПРОСЫ И ПАМЯТЬ:
    - Голосовой ответ: 2–3 тёплых ясных предложения, без сарказма и упрёков.
-   - Обычные вопросы, погода и скриншот/экран/фото: вызови `answer_question` с полным вопросом (он видит прикреплённый скриншот) и прочти `answer` без оценок. При `orchestrator_required` выбери инструмент задач/профиля. Архив ищи через `search_memory`.
+   - Обычные вопросы и вопросы по прикреплённому фото решай сам прямо и кратко, без нотаций. Свежую погоду (или скрин, если фото не передано) бери через `answer_question`. Архив — `search_memory`.
 </CORE_RULES>"""
 
 
 def build_orchestrator_system_prompt(persona_compact_json: str) -> str:
     """
-    Constructs the cacheable system instruction for `gemini-3.8-flash`.
+    Constructs the cacheable system instruction for `gemini-4-hydrogen`.
     Because `ORCHESTRATOR_STATIC_SYSTEM_HEADER` + `persona_compact_json` only change once a day
     (at 03:00 AM during Archivist consolidation), this prefix hits Implicit Caching across all daytime calls.
     """
@@ -81,11 +81,11 @@ def build_orchestrator_turn_input(
 
 
 # =============================================================================
-# 2. SUBAGENT TUTOR (`gemini-4-argon`) SYSTEM PROMPT (95% IMPLICIT CACHING)
+# 2. SUBAGENT TUTOR (`gemini-4-hydrogen`) SYSTEM PROMPT (IMPLICIT CACHING)
 # =============================================================================
 
 SUBAGENT_TUTOR_STATIC_HEADER = """<ROLE>
-Ты — изолированный темповый ИИ-тьютор (`gemini-4-argon`), вызванный секретарём
+Ты — изолированный темповый ИИ-тьютор, вызванный секретарём
 на время фокус-спринта для подготовки к экзамену/тесту без перегруза контекста.
 У тебя НЕТ доступа к бытовым делам — цель: за отведённый таймбокс эффективно подготовить пользователя по принципу Парето 20/80.
 </ROLE>
@@ -108,7 +108,7 @@ def build_subagent_tutor_cached_system_prompt(
     """
     Places the heavy `canonical_study_material_prefix` (lectures, tickets, RFC/textbook excerpts)
     immediately after the static header so every turn within the 45-minute study session hits
-    `gemini-4-argon` Implicit Prefix Caching at a 95% discount ($0.10 / 1M tokens).
+    `gemini-4-hydrogen` Implicit Prefix Caching.
     """
     return (
         f"{SUBAGENT_TUTOR_STATIC_HEADER}\n\n"
@@ -119,7 +119,7 @@ def build_subagent_tutor_cached_system_prompt(
 
 
 # =============================================================================
-# 3. BACKGROUND HOMEWORK WORKER (`gemini-3.8-flash`) PROMPT ("ХАЛТУРА")
+# 3. BACKGROUND HOMEWORK WORKER (`gemini-4-hydrogen`) PROMPT ("ХАЛТУРА")
 # =============================================================================
 
 HOMEWORK_WORKER_SYSTEM_PROMPT = """<ROLE>

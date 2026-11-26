@@ -141,7 +141,7 @@ async def _consolidate_day(
             model=state.settings.model_archivist_lite,
             system_instruction=NIGHTLY_ARCHIVIST_SYSTEM_PROMPT,
             input=json.dumps(daily_digest, ensure_ascii=False, default=str),
-            generation_config={"temperature": 0.2},
+            generation_config={"thinking_level": "medium", "temperature": 0.2},
             response_format={
                 "type": "text",
                 "mime_type": "application/json",

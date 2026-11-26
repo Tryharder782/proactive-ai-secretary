@@ -36,7 +36,7 @@
    - Layer 3 is 0 tokens at rest: only via the `search_memory` tool → `search_episodic_memory()` SQL.
    - Never `SELECT *` from `tasks_state_machine` into a prompt.
 3. **Zero-context subagents.** The Orchestrator never tutors or does homework itself.
-   - `study_exam` → new `gemini-4-argon` session with **no `previous_interaction_id`**, only the ~80-token
+   - `study_exam` → new `gemini-4-hydrogen` (`thinking_level="medium"`) session with **no `previous_interaction_id`**, only the ~80-token
      `extract_subagent_tutor_slice()` + `<CACHED_STUDY_MATERIAL>` right after the static header.
    - `study_routine` ("халтура") → `run_background_homework_worker` (async, fresh session).
 4. **Escalation lock integrity (Android).** `FullScreenLockActivity` keeps `setShowWhenLocked(true)`,
@@ -56,15 +56,15 @@
 - Realtime voice uses the **Live API** (`client.aio.live.connect`, `send_realtime_input`, `send_tool_response`), not Interactions.
 - Exact patterns: `docs/sdk-reference/google-genai-interactions.md`.
 
-## 3. Model lineup
+## 3. Model lineup (2026-11-27: text/tool roles unified on `gemini-4-hydrogen` `medium`)
 
 | Role | Model ID | Status |
 |---|---|---|
-| Orchestrator / router (`thinking_level` low; high for conflicts) | `gemini-3.8-flash` | ✅ real Interactions probe |
-| Study subagent (isolated, 95% prefix cache) | `gemini-4-argon` | ✅ real Interactions probe |
-| Homework worker | `gemini-3.8-flash` (`thinking_level="medium"`) | ✅ model available via Interactions; worker flow untested |
+| Orchestrator / router (`thinking_level="medium"`) | `gemini-4-hydrogen` | ✅ real Interactions tool/chain probe (`gemini-3.8-flash` removed per owner 2026-11-27) |
+| Study subagent (isolated, prefix cache, `thinking_level="medium"`) | `gemini-4-hydrogen` | ✅ real Interactions probe (`gemini-4-argon` removed per owner 2026-11-27) |
+| Homework worker (`thinking_level="medium"`) | `gemini-4-hydrogen` | ✅ model verified via Interactions; worker flow untested |
+| Nightly archivist (`thinking_level="medium"`) | `gemini-4-hydrogen` | ✅ real Interactions JSON schema probe |
 | TTS kick | `gemini-3.8-flash-tts` | ✅ real nonempty WAV audio response; Fenrir accepted |
-| Nightly archivist | `gemini-3.5-flash-lite` | ✅ real Interactions probe |
 | Live voice | `gemini-3.8-live` | ✅ phone streaming; quality/remaining gates in CHECKPOINT.md |
 | Embeddings (768-d) | `gemini-embedding-001` | ✅ real response with 768 dimensions |
 

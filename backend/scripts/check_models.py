@@ -68,9 +68,7 @@ async def probe_model(client: Any, check: ModelCheck) -> str:
             generation_config={"speech_config": {"voice": "Fenrir"}},
         )
     else:
-        kwargs["generation_config"] = {"max_output_tokens": 256}
-        if check.role == "orchestrator":
-            kwargs["generation_config"]["thinking_level"] = "low"
+        kwargs["generation_config"] = {"max_output_tokens": 256, "thinking_level": "medium"}
     result = await create_interaction(client, **kwargs)
     if result.status != "completed":
         return f"failed: status {result.status}"

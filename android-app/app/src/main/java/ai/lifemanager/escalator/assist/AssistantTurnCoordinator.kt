@@ -41,42 +41,16 @@ object AssistantTurnCoordinator {
             level = "info"
         )
         return try {
-            if (previousInteractionId == null) {
-                when (val qRes = restClient.answerQuestion(trimmed, image?.base64, image?.mimeType)) {
-                    is BackendResult.Failure -> {
-                        reportFailure(entrySource, "question_failed", qRes.kind.name, startedMs)
-                        AssistantTurnOutcome.Failed(qRes.message)
-                    }
-                    is BackendResult.Success -> {
-                        if (qRes.value.route == "answer") {
-                            reportSuccess(entrySource, "answer", startedMs, image != null, 0, false)
-                            AssistantTurnOutcome.Answer(reply = qRes.value.answer)
-                        } else {
-                            submitOrchestratorTurn(
-                                context = context,
-                                restClient = restClient,
-                                transcript = trimmed,
-                                image = image,
-                                triggerSource = triggerSource,
-                                previousInteractionId = null,
-                                entrySource = entrySource,
-                                startedMs = startedMs
-                            )
-                        }
-                    }
-                }
-            } else {
-                submitOrchestratorTurn(
-                    context = context,
-                    restClient = restClient,
-                    transcript = trimmed,
-                    image = image,
-                    triggerSource = triggerSource,
-                    previousInteractionId = previousInteractionId,
-                    entrySource = entrySource,
-                    startedMs = startedMs
-                )
-            }
+            submitOrchestratorTurn(
+                context = context,
+                restClient = restClient,
+                transcript = trimmed,
+                image = image,
+                triggerSource = triggerSource,
+                previousInteractionId = previousInteractionId,
+                entrySource = entrySource,
+                startedMs = startedMs
+            )
         } catch (cancelled: CancellationException) {
             ClientDiagnosticsReporter.report(
                 source = entrySource,

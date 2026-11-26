@@ -72,8 +72,8 @@ async def handle_orchestrator_voice_turn(
         trigger_source=req.trigger_source,
     )
 
-    # Dynamic thinking_level selection: "low" for fast command routing, "high" for complex schedule conflicts
-    thinking_level = "high" if req.force_deep_planning else "low"
+    # Fixed "medium" thinking_level for gemini-4-hydrogen across routing and planning turns
+    thinking_level = "medium"
     image = req.validated_image()
     started = monotonic()
 
@@ -109,7 +109,7 @@ async def handle_orchestrator_voice_turn(
         rounds = 0
         limit_reached = False
 
-        # Process function calls emitted by `gemini-3.8-flash`
+        # Process function calls emitted by `gemini-4-hydrogen`
         while calls := [call for call in extract_function_calls(interaction) if call.id not in handled_call_ids]:
             if rounds >= state.settings.max_tool_rounds:
                 limit_reached = True
@@ -126,7 +126,7 @@ async def handle_orchestrator_voice_turn(
                         for call in calls
                     ],
                     tools=[],
-                    generation_config={"thinking_level": "low", "temperature": 0.3},
+                    generation_config={"thinking_level": "medium", "temperature": 0.3},
                 )
                 break
             rounds += 1
@@ -164,7 +164,7 @@ async def handle_orchestrator_voice_turn(
                 previous_interaction_id=interaction.id,
                 input=tool_outputs_for_model,
                 tools=ORCHESTRATOR_TOOL_DECLARATIONS,
-                generation_config={"thinking_level": "low", "temperature": 0.3},
+                generation_config={"thinking_level": "medium", "temperature": 0.3},
             )
 
         spoken_reply = (

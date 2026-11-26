@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import re
-import typing
 from pathlib import Path
 
 from google.genai import types
@@ -139,13 +138,20 @@ def test_tool_schemas_have_no_refs() -> None:
 
 
 def test_configured_interactions_models_exist_in_sdk_enum() -> None:
-    ann = sdk_interactions.Interaction.model_fields["model"].annotation
-    literals = [a for a in typing.get_args(ann) if typing.get_origin(a) is typing.Literal]
-    allowed_models = {m for lit in literals for m in typing.get_args(lit)}
-    assert Settings.model_fields["model_orchestrator"].default in allowed_models
-    assert Settings.model_fields["model_subagent_tutor"].default in allowed_models
-    assert Settings.model_fields["model_voice_tts"].default in allowed_models
-    assert Settings.model_fields["model_archivist_lite"].default in allowed_models
+    configured = (
+        Settings.model_fields["model_orchestrator"].default,
+        Settings.model_fields["model_subagent_tutor"].default,
+        Settings.model_fields["model_voice_tts"].default,
+        Settings.model_fields["model_archivist_lite"].default,
+    )
+    for model in configured:
+        validated = sdk_interactions.CreateModelInteraction.model_validate({"model": model, "input": "ping"})
+        assert validated.model == model
+    assert Settings.model_fields["model_orchestrator"].default == "gemini-4-hydrogen"
+    assert Settings.model_fields["model_subagent_tutor"].default == "gemini-4-hydrogen"
+    assert Settings.model_fields["model_archivist_lite"].default == "gemini-4-hydrogen"
+    assert "gemini-3.8-flash" not in configured
+    assert "gemini-4-argon" not in configured
 
 
 def test_sql_persona_default_matches_pydantic_fields() -> None:
