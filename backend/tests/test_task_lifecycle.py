@@ -13,7 +13,7 @@ from app.api.auth import get_user_id
 from app.db.repository import MemoryRepository
 from app.main import create_app
 from app.runtime import AppState, get_db, get_runtime
-from app.schemas.tools import CreateTaskArgs, EscalationLevelEnum, TaskCategoryEnum
+from app.schemas.tools import CompleteTaskArgs, CreateTaskArgs, EscalationLevelEnum, TaskCategoryEnum
 from app.services.tools import ToolContext, dispatch
 from tests.test_interactions import state  # noqa: F401
 
@@ -350,21 +350,60 @@ def test_compute_checkin_at_scales_with_duration_and_clamps_before_deadline() ->
     from datetime import timedelta, timezone
 
     now = datetime(2026, 11, 16, 10, 0, tzinfo=timezone.utc)
+    # Initial Start uses full expected duration for one-off tasks.
     target_60, min_60 = MemoryRepository.compute_checkin_at(now, 60, None)
-    assert min_60 == 30
-    assert target_60 == now + timedelta(minutes=30)
+    assert min_60 == 60
+    assert target_60 == now + timedelta(minutes=60)
+
+    target_75, min_75 = MemoryRepository.compute_checkin_at(now, 75, None)
+    assert min_75 == 75
+    assert target_75 == now + timedelta(minutes=75)
 
     _, min_90 = MemoryRepository.compute_checkin_at(now, 90, None)
-    assert min_90 == 45
+    assert min_90 == 90
 
     _, min_20 = MemoryRepository.compute_checkin_at(now, 20, None)
-    assert min_20 == 15
+    assert min_20 == 20
 
     _, min_10 = MemoryRepository.compute_checkin_at(now, 10, None)
     assert min_10 == 10
 
     _, min_2 = MemoryRepository.compute_checkin_at(now, 2, None)
     assert min_2 == 5
+
+    # Fixed-schedule classes/anchors check at exact scheduled_at + duration_min (even started early/late).
+    class_start = datetime(2026, 11, 26, 10, 25, tzinfo=ZoneInfo("Asia/Tokyo"))
+    class_end = class_start + timedelta(minutes=75)  # 11:40 JST
+    target_early, _ = MemoryRepository.compute_checkin_at(
+        class_start - timedelta(minutes=5),
+        75,
+        None,
+        scheduled_at=class_start,
+        is_fixed_schedule=True,
+    )
+    assert target_early == class_end.astimezone(timezone.utc)
+
+    target_late, min_late = MemoryRepository.compute_checkin_at(
+        class_start + timedelta(minutes=10),
+        75,
+        None,
+        scheduled_at=class_start,
+        is_fixed_schedule=True,
+    )
+    assert min_late == 65
+    assert target_late == class_end.astimezone(timezone.utc)
+
+    # Near the end of a class (<5m remaining), fall back to full duration instead of an immediate nudge.
+    near_end = class_end - timedelta(minutes=2)
+    target_near_end, min_near_end = MemoryRepository.compute_checkin_at(
+        near_end,
+        75,
+        None,
+        scheduled_at=class_start,
+        is_fixed_schedule=True,
+    )
+    assert min_near_end == 75
+    assert target_near_end == near_end.astimezone(timezone.utc) + timedelta(minutes=75)
 
     # Deadline in 25 min with margin 15 min -> clamped to 10 min from now
     deadline_close = now + timedelta(minutes=25)
@@ -378,10 +417,69 @@ def test_compute_checkin_at_scales_with_duration_and_clamps_before_deadline() ->
     assert min_tight == 5
     assert target_tight <= deadline_tight
 
-    # Explicit requested check-in interval
+    # Explicit requested repeat check-in interval ("Ещё нет — спросить через N мин")
     target_custom, min_custom = MemoryRepository.compute_checkin_at(now, 60, None, requested_min=22)
     assert min_custom == 22
     assert target_custom == now + timedelta(minutes=22)
+
+
+@pytest.mark.integration
+async def test_start_recurring_anchor_preserves_scheduled_at_and_never_clones(
+    database_repo: DatabaseRepo,
+) -> None:
+    import asyncio
+    from datetime import timedelta
+
+    repo, conn = database_repo
+    owner = uuid4()
+    await repo.seed_default_weekly_anchors(owner, horizon_hours=24 * 8)
+
+    anchor = await conn.fetchrow(
+        """
+        SELECT id::text, title, scheduled_at, check_in_at, duration_min, occurrence_date, recurring_anchor_id
+        FROM tasks_state_machine
+        WHERE user_id = $1 AND title = 'Derivatives'
+        ORDER BY scheduled_at ASC
+        LIMIT 1
+        """,
+        owner,
+    )
+    assert anchor is not None
+    assert anchor["recurring_anchor_id"] is not None
+    assert anchor["occurrence_date"] is not None
+    assert anchor["check_in_at"] is None
+    original_sched = anchor["scheduled_at"]
+
+    # Starting the class keeps scheduled_at unchanged and sets full-duration check_in_at.
+    started = await repo.start_task_record(owner, anchor["id"])
+    assert started["status"] == "in_progress"
+    expected_check_in = original_sched + timedelta(minutes=75)
+    assert datetime.fromisoformat(started["scheduled_at_iso"]).timestamp() == pytest.approx(original_sched.timestamp(), abs=60)
+    assert datetime.fromisoformat(started["check_in_at_iso"]).timestamp() >= datetime.now(original_sched.tzinfo).timestamp()
+
+    # Concurrent recurring projection/materialization creates zero clones for this slot.
+    created_counts = await asyncio.gather(
+        repo.ensure_recurring_tasks(owner, horizon_hours=24 * 8),
+        repo.ensure_recurring_tasks(owner, horizon_hours=24 * 8),
+    )
+    assert created_counts == [0, 0]
+
+    same_day_count = await conn.fetchval(
+        """
+        SELECT count(*)
+        FROM tasks_state_machine
+        WHERE user_id = $1 AND title = 'Derivatives' AND occurrence_date = $2
+        """,
+        owner,
+        anchor["occurrence_date"],
+    )
+    assert same_day_count == 1
+    assert expected_check_in > original_sched
+
+    # Completing an anchored class does NOT spawn a shifted next_occurrence_id clone.
+    completed = await repo.complete_task_record(owner, CompleteTaskArgs(task_id=anchor["id"]))
+    assert completed["status"] == "completed"
+    assert completed["next_occurrence_id"] is None
 
 
 async def test_start_and_snooze_task_endpoints_return_updated_alarm_directives(

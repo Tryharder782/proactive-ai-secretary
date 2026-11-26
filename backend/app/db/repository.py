@@ -59,7 +59,11 @@ def _build_expire_missed_sql(*, by_user: bool) -> str:
                   OR (
                       deadline IS NULL
                       AND status = 'in_progress'
-                      AND GREATEST(scheduled_at + make_interval(mins => duration_min), updated_at) + INTERVAL '2 hours' < {ts_param}
+                      AND GREATEST(
+                          COALESCE(check_in_at, scheduled_at + make_interval(mins => duration_min)),
+                          scheduled_at + make_interval(mins => duration_min),
+                          updated_at
+                      ) + INTERVAL '2 hours' < {ts_param}
                   )
               )
             RETURNING user_id, id, scheduled_at, deadline
@@ -116,6 +120,7 @@ def _serialize_task_list_rows(rows: Sequence[Any], *, include_completed_at: bool
             "category": row["category"],
             "status": row["status"],
             "scheduled_at_local_iso": row["scheduled_at_local_iso"],
+            "check_in_at_local_iso": row.get("check_in_at_local_iso"),
             "deadline_local_iso": row["deadline_local_iso"],
             "duration_min": int(row["duration_min"]),
             "escalation_level": row["escalation_level"],
@@ -713,6 +718,10 @@ class MemoryRepository:
                     t.status::text AS status,
                     format_local_iso_minute(t.scheduled_at, $2) AS scheduled_at_local_iso,
                     CASE
+                        WHEN t.check_in_at IS NOT NULL THEN format_local_iso_minute(t.check_in_at, $2)
+                        ELSE NULL
+                    END AS check_in_at_local_iso,
+                    CASE
                         WHEN t.deadline IS NOT NULL THEN format_local_iso_minute(t.deadline, $2)
                         ELSE NULL
                     END AS deadline_local_iso,
@@ -789,6 +798,10 @@ class MemoryRepository:
                     t.category::text AS category,
                     t.status::text AS status,
                     format_local_iso_minute(t.scheduled_at, $2) AS scheduled_at_local_iso,
+                    CASE
+                        WHEN t.check_in_at IS NOT NULL THEN format_local_iso_minute(t.check_in_at, $2)
+                        ELSE NULL
+                    END AS check_in_at_local_iso,
                     CASE
                         WHEN t.deadline IS NOT NULL THEN format_local_iso_minute(t.deadline, $2)
                         ELSE NULL
@@ -1085,7 +1098,7 @@ class MemoryRepository:
             id, id::text AS task_id_text, title, category::text AS category, status::text AS status,
             duration_min, snooze_count, scheduled_at, deadline, escalation_level::text AS escalation_level,
             delegatable_to_ai, fallback_action, recurrence_rule, timer_seconds,
-            completed_at, cancelled_at, actual_duration_min
+            completed_at, cancelled_at, actual_duration_min, check_in_at, recurring_anchor_id
         """
         if task_id is not None:
             identifier = UUID(task_id)
@@ -1186,7 +1199,26 @@ class MemoryRepository:
                 )
                 tz = resolve_timezone(raw_tz)
                 canonical_rule = normalize_recurrence_rule(rule)
-                if canonical_rule:
+                is_anchored = row["recurring_anchor_id"] is not None
+                if canonical_rule and not is_anchored:
+                    is_anchored = bool(
+                        await conn.fetchval(
+                            """
+                            SELECT EXISTS(
+                                SELECT 1
+                                FROM recurring_schedules
+                                WHERE user_id = $1
+                                  AND title = $2
+                                  AND recurrence_rule = $3
+                                  AND is_active = TRUE
+                            )
+                            """,
+                            user_id,
+                            row["title"],
+                            canonical_rule,
+                        )
+                    )
+                if canonical_rule and not is_anchored:
                     next_local = next_occurrence_after(row["scheduled_at"].astimezone(tz), canonical_rule)
                     inserted_next = await conn.fetchval(
                         """
@@ -1335,6 +1367,7 @@ class MemoryRepository:
                 SET title = $3,
                     category = $4::task_category,
                     scheduled_at = COALESCE($5, scheduled_at),
+                    check_in_at = CASE WHEN $5::timestamptz IS NOT NULL THEN NULL ELSE check_in_at END,
                     deadline = COALESCE($6, deadline),
                     duration_min = $7,
                     escalation_level = $8::escalation_level,
@@ -1388,15 +1421,25 @@ class MemoryRepository:
         duration_min: int,
         deadline: datetime | None,
         requested_min: int | None = None,
+        *,
+        scheduled_at: datetime | None = None,
+        is_fixed_schedule: bool = False,
     ) -> tuple[datetime, int]:
-        """Calculates the next check-in timestamp while clamping safely before any deadline."""
-        default_min = (
-            max(5, int(duration_min))
-            if duration_min < 20
-            else min(45, max(15, round(max(1, duration_min) / 2)))
-        )
-        interval_min = requested_min if requested_min is not None else default_min
-        candidate = now_utc + timedelta(minutes=interval_min)
+        """Calculates the check-in timestamp: full duration/class end on Start, or requested interval."""
+        full_min = max(5, int(duration_min))
+        if requested_min is not None:
+            interval_min = max(1, int(requested_min))
+            candidate = now_utc + timedelta(minutes=interval_min)
+        elif is_fixed_schedule and scheduled_at is not None:
+            scheduled_end = scheduled_at.astimezone(timezone.utc) + timedelta(minutes=full_min)
+            if scheduled_end >= now_utc + timedelta(minutes=5):
+                candidate = scheduled_end
+            else:
+                candidate = now_utc + timedelta(minutes=full_min)
+        else:
+            candidate = now_utc + timedelta(minutes=full_min)
+        fallback_min = max(1, int(requested_min)) if requested_min is not None else full_min
+
         if deadline is not None:
             deadline_utc = deadline.astimezone(timezone.utc)
             if deadline_utc > now_utc:
@@ -1410,7 +1453,7 @@ class MemoryRepository:
                 else:
                     target = min(candidate, latest_safe)
             else:
-                target = now_utc + timedelta(minutes=min(interval_min, 15))
+                target = now_utc + timedelta(minutes=min(fallback_min, 15))
         else:
             target = candidate
         effective_min = max(1, int(round((target - now_utc).total_seconds() / 60)))
@@ -1427,8 +1470,9 @@ class MemoryRepository:
         row = await conn.fetchrow(
             """
             SELECT id, id::text AS task_id_text, title, category::text AS category, status::text AS status,
-                duration_min, snooze_count, scheduled_at, deadline, escalation_level::text AS escalation_level,
-                delegatable_to_ai, fallback_action, recurrence_rule, timer_seconds
+                duration_min, snooze_count, scheduled_at, check_in_at, deadline,
+                escalation_level::text AS escalation_level, delegatable_to_ai, fallback_action,
+                recurrence_rule, recurring_anchor_id, occurrence_date, timer_seconds
             FROM tasks_state_machine
             WHERE id = $1 AND user_id = $2
             FOR UPDATE
@@ -1461,8 +1505,16 @@ class MemoryRepository:
 
             now_utc = datetime.now(timezone.utc)
             duration_min = 15 if is_timer else int(row["duration_min"])
+            is_fixed_schedule = (not is_timer) and (
+                row["recurring_anchor_id"] is not None or row["recurrence_rule"] is not None
+            )
             check_in_utc, effective_min = self.compute_checkin_at(
-                now_utc, duration_min, row["deadline"], check_in_after_min
+                now_utc,
+                duration_min,
+                row["deadline"],
+                check_in_after_min,
+                scheduled_at=row["scheduled_at"],
+                is_fixed_schedule=is_fixed_schedule,
             )
             raw_tz = await conn.fetchval(
                 "SELECT persona_payload#>>'{identity_summary,timezone}' FROM user_persona_state WHERE user_id = $1",
@@ -1485,17 +1537,18 @@ class MemoryRepository:
                 updated = await conn.fetchrow(
                     """
                     INSERT INTO tasks_state_machine (
-                        user_id, title, category, status, scheduled_at, deadline,
+                        user_id, title, category, status, scheduled_at, check_in_at, deadline,
                         duration_min, escalation_level, delegatable_to_ai, fallback_action
                     )
-                    VALUES ($1, $2, $3::task_category, 'in_progress'::task_status, $4, $5, $6, $7::escalation_level, FALSE, $8)
+                    VALUES ($1, $2, $3::task_category, 'in_progress'::task_status, $4, $5, $6, $7, $8::escalation_level, FALSE, $9)
                     RETURNING id::text AS task_id_text, title, category::text AS category,
-                        status::text AS status, scheduled_at, deadline, duration_min,
+                        status::text AS status, scheduled_at, check_in_at, deadline, duration_min,
                         escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
                     """,
                     user_id,
                     row["title"],
                     row["category"],
+                    now_utc,
                     check_in_utc,
                     row["deadline"],
                     duration_min,
@@ -1507,11 +1560,11 @@ class MemoryRepository:
                     """
                     UPDATE tasks_state_machine
                     SET status = 'in_progress'::task_status,
-                        scheduled_at = $3,
+                        check_in_at = $3,
                         updated_at = NOW()
                     WHERE id = $1 AND user_id = $2
                     RETURNING id::text AS task_id_text, title, category::text AS category,
-                        status::text AS status, scheduled_at, deadline, duration_min,
+                        status::text AS status, scheduled_at, check_in_at, deadline, duration_min,
                         escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
                     """,
                     row["id"],
@@ -1560,6 +1613,7 @@ class MemoryRepository:
                 "title": updated["title"],
                 "status": updated["status"],
                 "scheduled_at_iso": updated["scheduled_at"].astimezone(tz).isoformat(),
+                "check_in_at_iso": check_in_utc.astimezone(tz).isoformat(),
                 "escalation_level": updated["escalation_level"],
                 "delegatable_to_ai": bool(updated["delegatable_to_ai"]),
                 "recurrence_rule": updated["recurrence_rule"],
@@ -1636,6 +1690,7 @@ class MemoryRepository:
                     """
                     UPDATE tasks_state_machine
                     SET scheduled_at = $3,
+                        check_in_at = NULL,
                         status = CASE
                             WHEN status = 'delegated'::task_status THEN 'delegated'::task_status
                             ELSE 'snoozed'::task_status
@@ -1817,14 +1872,23 @@ class MemoryRepository:
                     """
                     INSERT INTO tasks_state_machine (
                         user_id, title, category, status, scheduled_at,
-                        duration_min, escalation_level, delegatable_to_ai, recurrence_rule
+                        duration_min, escalation_level, delegatable_to_ai, recurrence_rule,
+                        recurring_anchor_id, occurrence_date
                     )
                     SELECT $1::uuid, $2::varchar(255), $3::task_category, 'pending'::task_status, $4::timestamptz,
-                           $5::int, $6::escalation_level, FALSE, $7::varchar(64)
+                           $5::int, $6::escalation_level, FALSE, $7::varchar(64),
+                           $8::uuid, $9::date
                     WHERE NOT EXISTS (
                         SELECT 1 FROM tasks_state_machine
-                        WHERE user_id = $1::uuid AND title = $2::varchar(255) AND scheduled_at = $4::timestamptz
+                        WHERE user_id = $1::uuid
+                          AND (
+                              (recurring_anchor_id = $8::uuid AND occurrence_date = $9::date)
+                              OR (title = $2::varchar(255) AND scheduled_at = $4::timestamptz)
+                          )
                     )
+                    ON CONFLICT (user_id, recurring_anchor_id, occurrence_date)
+                    WHERE recurring_anchor_id IS NOT NULL AND occurrence_date IS NOT NULL
+                    DO NOTHING
                     RETURNING id::text
                     """,
                     user_id,
@@ -1834,6 +1898,8 @@ class MemoryRepository:
                     item["duration_min"],
                     item["escalation_level"],
                     item["recurrence_rule"],
+                    UUID(item["anchor_id"]),
+                    item["scheduled_at"].date(),
                 )
                 if inserted:
                     created += 1

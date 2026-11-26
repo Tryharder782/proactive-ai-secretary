@@ -16,6 +16,13 @@ object TodayTaskAlarmSync {
     private val TERMINAL_STATUSES = setOf("completed", "cancelled", "failed_abandoned")
     private const val MAX_LOOKAHEAD_MS = 48L * 3600_000L
 
+    internal fun resolveAlarmTriggerIso(task: TodayTaskItem): String =
+        if (task.status == "in_progress" && !task.checkInAtLocalIso.isNullOrBlank()) {
+            task.checkInAtLocalIso
+        } else {
+            task.scheduledAtLocalIso
+        }
+
     suspend fun sync(context: Context, tasks: List<TodayTaskItem>, nowMs: Long = System.currentTimeMillis()) =
         withContext(Dispatchers.IO) {
             val appContext = context.applicationContext
@@ -26,7 +33,7 @@ object TodayTaskAlarmSync {
                 }
                 if (task.status !in ACTIVE_STATUSES) continue
                 val triggerEpochMs = runCatching {
-                    OffsetDateTime.parse(task.scheduledAtLocalIso).toInstant().toEpochMilli()
+                    OffsetDateTime.parse(resolveAlarmTriggerIso(task)).toInstant().toEpochMilli()
                 }.getOrNull() ?: continue
                 if (triggerEpochMs <= nowMs || triggerEpochMs > nowMs + MAX_LOOKAHEAD_MS) continue
 

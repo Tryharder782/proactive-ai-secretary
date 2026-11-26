@@ -612,7 +612,12 @@ class MainActivity : ComponentActivity() {
                     is BackendResult.Success -> {
                         res.value.alarmDirective?.let { EscalationAlarmScheduler.scheduleFromDirective(applicationContext, it) }
                         reloadTasksOverview(reportError = false)
-                        message.value = "В работе: ${task.title} (напомню проверить)"
+                        val timeText = res.value.checkInAtIso?.let(TaskOverviewOrganizer::formatTimeOnly)
+                        message.value = if (!timeText.isNullOrBlank()) {
+                            "В работе: ${task.title} · проверю в $timeText"
+                        } else {
+                            "В работе: ${task.title} (напомню проверить)"
+                        }
                     }
                     is BackendResult.Failure -> message.value = res.message
                 }

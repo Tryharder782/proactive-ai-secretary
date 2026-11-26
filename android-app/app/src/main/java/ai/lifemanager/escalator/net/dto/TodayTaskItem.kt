@@ -10,6 +10,7 @@ data class TodayTaskItem(
     val category: String,
     val status: String,
     @SerialName("scheduled_at_local_iso") val scheduledAtLocalIso: String,
+    @SerialName("check_in_at_local_iso") val checkInAtLocalIso: String? = null,
     @SerialName("deadline_local_iso") val deadlineLocalIso: String? = null,
     @SerialName("duration_min") val durationMin: Int,
     @SerialName("escalation_level") val escalationLevel: EscalationLevel,

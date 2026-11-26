@@ -195,6 +195,7 @@ class TodayTaskItem(BaseModel):
     category: Literal["study_routine", "study_exam", "project", "life"]
     status: Literal["pending", "in_progress", "snoozed", "delegated", "completed", "cancelled", "failed_abandoned"]
     scheduled_at_local_iso: str
+    check_in_at_local_iso: Optional[str] = None
     deadline_local_iso: Optional[str] = None
     duration_min: int
     escalation_level: EscalationLevelEnum
@@ -325,6 +326,7 @@ class TaskLifecycleResponse(BaseModel):
     cancelled_at_iso: Optional[str] = None
     actual_duration_min: Optional[int] = None
     scheduled_at_iso: Optional[str] = None
+    check_in_at_iso: Optional[str] = None
     escalation_level: Optional[EscalationLevelEnum] = None
     delegatable_to_ai: Optional[bool] = None
     recurrence_rule: Optional[str] = None

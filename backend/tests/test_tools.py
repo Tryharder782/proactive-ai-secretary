@@ -561,6 +561,7 @@ async def test_create_task_accepts_subminute_fullscreen_lock_task(ctx: ToolConte
             "scheduled_at_iso": target_iso,
             "duration_min": 15,
             "escalation_level": "fullscreen_lock",
+            "allow_sleep_window": True,
         },
         ctx,
     )

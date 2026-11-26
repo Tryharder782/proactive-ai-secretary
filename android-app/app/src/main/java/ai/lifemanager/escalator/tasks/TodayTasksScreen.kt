@@ -887,7 +887,11 @@ private fun StyledTaskRow(
 
     val badges = buildList {
         if (tab == MainTab.PLAN && task.status == "in_progress") {
-            add("В работе" to tokens.accentPrimary)
+            val checkLabel = task.checkInAtLocalIso
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "Проверка ${TaskOverviewOrganizer.formatTimeOnly(it)}" }
+                ?: "В работе"
+            add(checkLabel to tokens.accentPrimary)
         }
         if (deadlineTag != null) {
             add(deadlineTag to tokens.warning)

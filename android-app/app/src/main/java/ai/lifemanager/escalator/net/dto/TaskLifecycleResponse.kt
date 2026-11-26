@@ -12,6 +12,7 @@ data class TaskLifecycleResponse(
     @SerialName("cancelled_at_iso") val cancelledAtIso: String? = null,
     @SerialName("actual_duration_min") val actualDurationMin: Int? = null,
     @SerialName("scheduled_at_iso") val scheduledAtIso: String? = null,
+    @SerialName("check_in_at_iso") val checkInAtIso: String? = null,
     @SerialName("recurrence_rule") val recurrenceRule: String? = null,
     @SerialName("already_terminal") val alreadyTerminal: Boolean = false,
     @SerialName("alarm_directive") val alarmDirective: AndroidAlarmDirective? = null
