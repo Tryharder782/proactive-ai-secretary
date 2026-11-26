@@ -46,7 +46,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -54,6 +54,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TodayTasksScreen(
     overview: TasksOverviewResponse?,
@@ -96,13 +100,20 @@ fun TodayTasksScreen(
 ) {
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
-    var activeTab by remember { mutableStateOf(MainTab.PLAN) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var historyTab by remember { mutableStateOf(MainTab.DONE) }
+    var pullRefreshing by remember { mutableStateOf(false) }
     var selectedPlanDate by remember { mutableStateOf<LocalDate?>(null) }
     var planScopeFilter by remember { mutableStateOf(PlanScopeFilter.ALL) }
     var confirmingTask by remember { mutableStateOf<TodayTaskItem?>(null) }
     var confirmNote by remember { mutableStateOf("") }
     val persistedBeaconSnapshot = remember { TimelineBeaconStore.read(context) }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
+    LaunchedEffect(busy) {
+        if (!busy) pullRefreshing = false
+    }
+    val isPullRefreshing = pullRefreshing && busy
+    val pullToRefreshState = rememberPullToRefreshState()
 
     val organized = remember(overview, selectedPlanDate, planScopeFilter) {
         overview?.let { TaskOverviewOrganizer.organize(it, selectedPlanDate, planScopeFilter) }
@@ -144,69 +155,74 @@ fun TodayTasksScreen(
             ) {
                 val metrics = AdaptiveMetrics.fromBox(maxWidth, maxHeight)
 
-                LazyColumn(
+                PullToRefreshBox(
+                    isRefreshing = isPullRefreshing,
+                    onRefresh = {
+                        if (!busy) {
+                            pullRefreshing = true
+                            if (style != AppUiStyle.OBSIDIAN) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onRefresh()
+                        }
+                    },
+                    state = pullToRefreshState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = pullToRefreshState,
+                            isRefreshing = isPullRefreshing,
+                            containerColor = tokens.surfaceElevated,
+                            color = tokens.accentPrimary,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = metrics.maxContentWidth),
-                    contentPadding = PaddingValues(
-                        horizontal = metrics.horizontalPadding,
-                        vertical = metrics.verticalPadding
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .widthIn(max = metrics.maxContentWidth)
                 ) {
-                    item {
-                        TasksHeader(
-                            style = style,
-                            tokens = tokens,
-                            organized = organized,
-                            busy = busy,
-                            showBackButton = !showBottomNav,
-                            onBack = onBack,
-                            onRefresh = {
-                                if (style != AppUiStyle.OBSIDIAN) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                onRefresh()
-                            }
-                        )
-                    }
-
-                    item {
-                        FleetingThinkingBar(active = busy, flareKey = overview?.tasks?.size)
-                    }
-
-                    if (organized != null) {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            horizontal = metrics.horizontalPadding,
+                            vertical = metrics.verticalPadding
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         item {
-                            TaskTabBar(
+                            TasksHeader(
                                 style = style,
                                 tokens = tokens,
-                                activeTab = activeTab,
-                                planCount = organized.nonRoutinePlanCount,
-                                doneCount = organized.doneCount,
-                                missedCount = organized.missedCount,
-                                onSelectTab = { tab ->
+                                organized = organized,
+                                showBackButton = !showBottomNav,
+                                onBack = onBack,
+                                onOpenHistory = {
                                     if (style != AppUiStyle.OBSIDIAN) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
-                                    activeTab = tab
+                                    showHistorySheet = true
                                 }
                             )
                         }
-                    }
 
-                    when {
-                        organized == null -> item {
-                            ObsidianCard {
-                                Text(
-                                    text = if (busy) "Загружаю задачи…" else "Не удалось получить список задач.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = AssistantPalette.TextMuted,
-                                    modifier = Modifier.fillMaxWidth().padding(18.dp)
-                                )
-                            }
+                        item {
+                            FleetingThinkingBar(
+                                active = busy && !isPullRefreshing,
+                                flareKey = overview?.tasks?.size
+                            )
                         }
 
-                        activeTab == MainTab.PLAN -> {
+                        if (organized == null) {
+                            item {
+                                ObsidianCard {
+                                    Text(
+                                        text = if (busy) "Загружаю задачи…" else "Не удалось получить список задач.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = AssistantPalette.TextMuted,
+                                        modifier = Modifier.fillMaxWidth().padding(18.dp)
+                                    )
+                                }
+                            }
+                        } else {
                             item {
                                 WeekdayFilterStrip(
                                     style = style,
@@ -308,89 +324,40 @@ fun TodayTasksScreen(
                                 }
                             }
                         }
-
-                        activeTab == MainTab.DONE -> {
-                            if (organized.doneByDay.isEmpty()) {
-                                item {
-                                    EmptyStateCard(
-                                        title = "Выполненных задач за неделю нет",
-                                        subtitle = "Отмечайте сделанные дела кнопкой ✓ в плане."
-                                    )
-                                }
-                            } else {
-                                organized.doneByDay.forEach { group ->
-                                    item(key = "done-hdr-${group.date}") {
-                                        SectionHeader(
-                                            style = style,
-                                            title = group.header,
-                                            accent = tokens.success,
-                                            count = group.tasks.size
-                                        )
-                                    }
-                                    items(group.tasks, key = { "done-${it.id}" }) { task ->
-                                        StyledTaskRow(
-                                            style = style,
-                                            tokens = tokens,
-                                            task = task,
-                                            isActiveHighlight = false,
-                                            tab = MainTab.DONE,
-                                            busy = busy,
-                                            onComplete = {},
-                                            onCancel = {}
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        activeTab == MainTab.MISSED -> {
-                            item {
-                                Text(
-                                    text = "Просроченные и неотмеченные дела попадают сюда автоматически.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = AssistantPalette.TextMuted,
-                                    modifier = Modifier.padding(horizontal = 2.dp)
-                                )
-                            }
-                            if (organized.missedByDay.isEmpty()) {
-                                item {
-                                    EmptyStateCard(
-                                        title = "Пропущенных задач нет",
-                                        subtitle = "Всё под контролем — хвостов за последние 7 дней нет."
-                                    )
-                                }
-                            } else {
-                                organized.missedByDay.forEach { group ->
-                                    item(key = "missed-hdr-${group.date}") {
-                                        SectionHeader(
-                                            style = style,
-                                            title = group.header,
-                                            accent = tokens.warning,
-                                            count = group.tasks.size
-                                        )
-                                    }
-                                    items(group.tasks, key = { "missed-${it.id}" }) { task ->
-                                        StyledTaskRow(
-                                            style = style,
-                                            tokens = tokens,
-                                            task = task,
-                                            isActiveHighlight = false,
-                                            tab = MainTab.MISSED,
-                                            busy = busy,
-                                            onComplete = {
-                                                if (style != AppUiStyle.OBSIDIAN) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
-                                                onCompleteTask(task, null)
-                                            },
-                                            onCancel = {}
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
+            }
+        }
+
+        if (showHistorySheet && organized != null) {
+            TasksHistorySheet(
+                style = style,
+                tokens = tokens,
+                organized = organized,
+                selectedTab = historyTab,
+                onSelectTab = { tab ->
+                    if (style != AppUiStyle.OBSIDIAN) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    historyTab = tab
+                },
+                onDismiss = { showHistorySheet = false }
+            ) { task, tab ->
+                StyledTaskRow(
+                    style = style,
+                    tokens = tokens,
+                    task = task,
+                    isActiveHighlight = false,
+                    tab = tab,
+                    busy = busy,
+                    onComplete = {
+                        if (style != AppUiStyle.OBSIDIAN) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onCompleteTask(task, null)
+                    },
+                    onCancel = {}
+                )
             }
         }
 
@@ -419,109 +386,72 @@ private fun TasksHeader(
     style: AppUiStyle,
     tokens: AssistantThemeTokens,
     organized: TaskOverviewOrganizer.Organized?,
-    busy: Boolean,
     showBackButton: Boolean,
     onBack: () -> Unit,
-    onRefresh: () -> Unit
+    onOpenHistory: () -> Unit
 ) {
     val iconShape = if (style == AppUiStyle.FOCUS) RoundedCornerShape(tokens.controlCorner) else CircleShape
     val iconSize = if (style == AppUiStyle.OBSIDIAN) 38.dp else 48.dp
+    val hasMissed = (organized?.missedCount ?: 0) > 0
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f).padding(end = 8.dp)
-            ) {
-                if (showBackButton) {
-                    HeaderActionIcon(
-                        icon = AppIcons.Back,
-                        description = "Назад",
-                        shape = iconShape,
-                        size = iconSize,
-                        tokens = tokens,
-                        onClick = onBack
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (style == AppUiStyle.FOCUS) {
-                        Text(
-                            text = "ПЛАН · НЕДЕЛЯ",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                            color = tokens.accentPrimary,
-                            maxLines = 1
-                        )
-                    }
-                    Text(
-                        text = "Задачи",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = tokens.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    organized?.let { org ->
-                        val summaryLine = when (style) {
-                            AppUiStyle.FOCUS -> if (org.activeCount > 0) {
-                                "АКТ ${org.activeCount} · ЗАДАЧ ${org.nonRoutinePlanCount} · РУТИНА ${org.routinePlanCount}"
-                            } else {
-                                "ЗАДАЧ ${org.nonRoutinePlanCount} · РУТИНА ${org.routinePlanCount} · ГОТОВО ${org.doneCount}"
-                            }
-
-                            AppUiStyle.PAPER -> "Задач ${org.nonRoutinePlanCount} · Рутина ${org.routinePlanCount} · Готово ${org.doneCount}"
-                            AppUiStyle.OBSIDIAN -> if (org.activeCount > 0) {
-                                "Сейчас: ${org.activeCount} · Задач: ${org.nonRoutinePlanCount} · Рутина: ${org.routinePlanCount}"
-                            } else {
-                                "Задач: ${org.nonRoutinePlanCount} · Рутина: ${org.routinePlanCount}"
-                            }
-                        }
-                        Text(
-                            text = summaryLine,
-                            style = if (style == AppUiStyle.FOCUS) {
-                                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                            } else {
-                                MaterialTheme.typography.bodySmall
-                            },
-                            color = tokens.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+            if (showBackButton) {
+                HeaderActionIcon(
+                    icon = AppIcons.Back,
+                    description = "Назад",
+                    shape = iconShape,
+                    size = iconSize,
+                    tokens = tokens,
+                    onClick = onBack
+                )
             }
-            HeaderActionIcon(
-                icon = AppIcons.Refresh,
-                description = "Обновить",
-                enabled = !busy,
-                shape = iconShape,
-                size = iconSize,
-                tokens = tokens,
-                shadowElevation = if (style == AppUiStyle.PAPER) 2.dp else 0.dp,
-                onClick = onRefresh
+            Text(
+                text = "Задачи",
+                style = MaterialTheme.typography.headlineSmall,
+                color = tokens.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
         }
 
-        if (style == AppUiStyle.PAPER && organized != null) {
-            val total = organized.nonRoutinePlanCount + organized.doneCount
-            val fraction = if (total > 0) (organized.doneCount.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(CircleShape)
-                    .background(tokens.surfaceElevated)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction = fraction)
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(tokens.success)
+        Surface(
+            shape = iconShape,
+            color = tokens.surface,
+            shadowElevation = if (style == AppUiStyle.PAPER) 2.dp else 0.dp,
+            border = BorderStroke(1.dp, tokens.borderSubtle),
+            modifier = Modifier
+                .size(iconSize)
+                .clip(iconShape)
+                .semantics { contentDescription = "История: готово и пропущено" }
+                .clickable(enabled = organized != null, role = Role.Button, onClick = onOpenHistory)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = AppIcons.History,
+                    contentDescription = null,
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(18.dp)
                 )
+                if (hasMissed) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 8.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(tokens.warning)
+                    )
+                }
             }
         }
     }
@@ -540,167 +470,6 @@ private fun requestComplete(
 }
 
 @Composable
-private fun TaskTabBar(
-    style: AppUiStyle,
-    tokens: AssistantThemeTokens,
-    activeTab: MainTab,
-    planCount: Int,
-    doneCount: Int,
-    missedCount: Int,
-    onSelectTab: (MainTab) -> Unit
-) {
-    val tabs = listOf(
-        Triple(MainTab.PLAN, "План", planCount),
-        Triple(MainTab.DONE, "Готово", doneCount),
-        Triple(MainTab.MISSED, "Пропущено", missedCount)
-    )
-    when (style) {
-        AppUiStyle.OBSIDIAN -> {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = tokens.surface,
-                border = BorderStroke(1.dp, tokens.borderSubtle),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    tabs.forEach { (tab, title, count) ->
-                        val selected = activeTab == tab
-                        val tabWeight = when (tab) {
-                            MainTab.PLAN -> 0.90f
-                            MainTab.DONE -> 0.94f
-                            MainTab.MISSED -> 1.24f
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) tokens.surfaceElevated else Color.Transparent,
-                            border = if (selected) BorderStroke(1.dp, tokens.borderStrong) else null,
-                            modifier = Modifier
-                                .weight(tabWeight)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(role = Role.Tab) { onSelectTab(tab) }
-                        ) {
-                            Text(
-                                text = if (count > 0) "$title ($count)" else title,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) tokens.textPrimary else tokens.textMuted,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                softWrap = false,
-                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        AppUiStyle.FOCUS -> {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    tabs.forEach { (tab, title, count) ->
-                        val selected = activeTab == tab
-                        val tabWeight = when (tab) {
-                            MainTab.PLAN -> 0.88f
-                            MainTab.DONE -> 0.94f
-                            MainTab.MISSED -> 1.26f
-                        }
-                        val indicatorColor = when (tab) {
-                            MainTab.PLAN -> tokens.accentPrimary
-                            MainTab.DONE -> tokens.success
-                            MainTab.MISSED -> tokens.warning
-                        }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .weight(tabWeight)
-                                .heightIn(min = 48.dp)
-                                .clickable(role = Role.Tab) { onSelectTab(tab) }
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 44.dp)
-                                    .padding(horizontal = 2.dp)
-                            ) {
-                                Text(
-                                    text = if (count > 0) "$title [$count]" else title,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontFamily = FontFamily.Monospace
-                                    ),
-                                    color = if (selected) indicatorColor else tokens.textMuted,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    softWrap = false
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(2.dp)
-                                    .background(if (selected) indicatorColor else Color.Transparent)
-                            )
-                        }
-                    }
-                }
-                HorizontalDivider(color = tokens.borderSubtle, thickness = 1.dp)
-            }
-        }
-
-        AppUiStyle.PAPER -> {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                tabs.forEach { (tab, title, count) ->
-                    val selected = activeTab == tab
-                    val tabWeight = when (tab) {
-                        MainTab.PLAN -> 0.90f
-                        MainTab.DONE -> 0.94f
-                        MainTab.MISSED -> 1.24f
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) tokens.accentPrimary else tokens.surface,
-                        shadowElevation = if (selected) 2.dp else 0.dp,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) tokens.accentPrimary else tokens.borderSubtle
-                        ),
-                        modifier = Modifier
-                            .weight(tabWeight)
-                            .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(role = Role.Tab) { onSelectTab(tab) }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = if (count > 0) "$title ($count)" else title,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) tokens.onAccent else tokens.textSecondary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun WeekdayFilterStrip(
     style: AppUiStyle,
     tokens: AssistantThemeTokens,
@@ -708,95 +477,157 @@ private fun WeekdayFilterStrip(
     selectedDate: LocalDate?,
     onSelectDate: (LocalDate?) -> Unit
 ) {
-    val chipShape = when (style) {
-        AppUiStyle.FOCUS -> RoundedCornerShape(tokens.chipCorner)
-        AppUiStyle.PAPER -> RoundedCornerShape(18.dp)
-        AppUiStyle.OBSIDIAN -> RoundedCornerShape(14.dp)
-    }
+    val allChip = chips.firstOrNull { it.date == null }
+    val dayChips = chips.filter { it.date != null }
+    val capsuleShape = RoundedCornerShape(if (style == AppUiStyle.FOCUS) 10.dp else 14.dp)
 
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items(chips, key = { it.date?.toString() ?: "all" }) { chip ->
-            val selected = chip.date == selectedDate
-            val bgColor = when {
-                selected && style == AppUiStyle.PAPER -> tokens.textPrimary
-                selected -> tokens.accentPrimary.copy(alpha = 0.16f)
-                else -> tokens.surface
+        if (allChip != null) {
+            val allSelected = selectedDate == null
+            val allBg = when {
+                allSelected && style == AppUiStyle.PAPER -> tokens.textPrimary
+                allSelected -> tokens.surfaceInteractive
+                else -> Color.Transparent
             }
-            val borderColor = when {
-                selected && style == AppUiStyle.PAPER -> tokens.textPrimary
-                selected -> tokens.accentPrimary.copy(alpha = 0.80f)
-                chip.isToday -> tokens.borderStrong
-                else -> tokens.borderSubtle
+            val allBorder = when {
+                allSelected && style == AppUiStyle.PAPER -> BorderStroke(1.dp, tokens.textPrimary)
+                allSelected -> BorderStroke(1.dp, tokens.borderStrong)
+                else -> null
             }
-            val weekdayColor = when {
-                selected && style == AppUiStyle.PAPER -> tokens.surface.copy(alpha = 0.82f)
-                selected -> tokens.accentPrimary
+            val allTextColor = when {
+                allSelected && style == AppUiStyle.PAPER -> tokens.surface
+                allSelected -> tokens.textPrimary
                 else -> tokens.textMuted
-            }
-            val numeralColor = when {
-                selected && style == AppUiStyle.PAPER -> tokens.surface
-                selected -> tokens.textPrimary
-                else -> tokens.textSecondary
             }
 
             Surface(
-                shape = chipShape,
-                color = bgColor,
-                shadowElevation = if (style == AppUiStyle.PAPER && !selected) 1.dp else 0.dp,
-                border = BorderStroke(1.dp, borderColor),
+                shape = capsuleShape,
+                color = allBg,
+                border = allBorder,
                 modifier = Modifier
-                    .then(if (style == AppUiStyle.OBSIDIAN) Modifier else Modifier.heightIn(min = 50.dp))
-                    .clip(chipShape)
-                    .clickable(role = Role.Button) { onSelectDate(chip.date) }
+                    .widthIn(min = 44.dp)
+                    .heightIn(min = 50.dp)
+                    .clip(capsuleShape)
+                    .clickable(role = Role.Button) { onSelectDate(null) }
             ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = allChip.weekdayShort,
+                        style = if (style == AppUiStyle.FOCUS) {
+                            MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        } else {
+                            MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        color = allTextColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(26.dp)
+                    .background(tokens.borderSubtle)
+            )
+        }
+
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            items(dayChips, key = { it.date!!.toString() }) { chip ->
+                val selected = chip.date == selectedDate
+                val weekdayColor = when {
+                    selected -> tokens.onAccent.copy(alpha = 0.82f)
+                    chip.isToday -> tokens.accentPrimary
+                    else -> tokens.textMuted
+                }
+                val numeralColor = when {
+                    selected -> tokens.onAccent
+                    chip.isToday -> tokens.textPrimary
+                    else -> tokens.textSecondary
+                }
+
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    modifier = Modifier
+                        .widthIn(min = 44.dp)
+                        .heightIn(min = 52.dp)
+                        .clip(capsuleShape)
+                        .background(if (selected) tokens.accentPrimary else Color.Transparent)
+                        .clickable(role = Role.Button) { onSelectDate(chip.date) }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = chip.weekdayShort,
                         style = if (style == AppUiStyle.FOCUS) {
-                            MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                            MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
                         } else {
-                            MaterialTheme.typography.labelMedium
+                            MaterialTheme.typography.labelSmall
                         },
                         color = weekdayColor,
                         maxLines = 1,
                         softWrap = false
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Text(
+                        text = chip.dayNumber.orEmpty(),
+                        style = if (style == AppUiStyle.FOCUS) {
+                            MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        },
+                        color = numeralColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Box(
+                        modifier = Modifier.height(6.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = chip.dayNumber ?: "${chip.nonRoutineCount}",
-                            style = if (style == AppUiStyle.FOCUS) {
-                                MaterialTheme.typography.labelLarge.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            } else {
-                                MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                            },
-                            color = numeralColor,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        if (chip.dayNumber != null && (chip.nonRoutineCount > 0 || chip.routineCount > 0)) {
-                            val hasNonRoutine = chip.nonRoutineCount > 0
-                            Box(
+                        when {
+                            chip.nonRoutineCount > 0 -> Box(
                                 modifier = Modifier
-                                    .size(if (hasNonRoutine) 6.dp else 5.dp)
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) tokens.onAccent else tokens.accentPrimary)
+                            )
+
+                            chip.routineCount > 0 -> Box(
+                                modifier = Modifier
+                                    .size(4.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        when {
-                                            hasNonRoutine -> tokens.accentPrimary
-                                            else -> tokens.accentSecondary.copy(alpha = 0.55f)
-                                        }
+                                        if (selected) tokens.onAccent.copy(alpha = 0.85f)
+                                        else tokens.accentSecondary.copy(alpha = 0.55f)
+                                    )
+                            )
+
+                            chip.isToday -> Box(
+                                modifier = Modifier
+                                    .width(12.dp)
+                                    .height(2.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) tokens.onAccent
+                                        else tokens.accentPrimary.copy(alpha = 0.70f)
                                     )
                             )
                         }
@@ -821,75 +652,91 @@ private fun PlanScopeFilterRow(
         PlanScopeFilter.TASKS_ONLY to "Задачи · $totalNonRoutine",
         PlanScopeFilter.ROUTINE_ONLY to "Рутина · $totalRoutine"
     )
-    val shape = when (style) {
-        AppUiStyle.FOCUS -> RoundedCornerShape(tokens.chipCorner)
-        AppUiStyle.PAPER -> RoundedCornerShape(999.dp)
-        AppUiStyle.OBSIDIAN -> RoundedCornerShape(999.dp)
-    }
+    val trackShape = RoundedCornerShape(if (style == AppUiStyle.FOCUS) 10.dp else 999.dp)
+    val thumbShape = RoundedCornerShape(if (style == AppUiStyle.FOCUS) 7.dp else 999.dp)
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Surface(
+        shape = trackShape,
+        color = if (style == AppUiStyle.PAPER) tokens.surfaceElevated else tokens.surface,
+        border = BorderStroke(1.dp, tokens.borderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
-        options.forEach { (scope, label) ->
-            val isSelected = selected == scope
-            val activeAccent = when (scope) {
-                PlanScopeFilter.ROUTINE_ONLY -> tokens.accentSecondary
-                else -> tokens.accentPrimary
-            }
-            val bgColor = when {
-                isSelected && style == AppUiStyle.PAPER -> activeAccent
-                isSelected -> activeAccent.copy(alpha = 0.16f)
-                else -> tokens.surface
-            }
-            val borderColor = when {
-                isSelected -> activeAccent.copy(alpha = if (style == AppUiStyle.PAPER) 1f else 0.72f)
-                else -> tokens.borderSubtle
-            }
-            val textColor = when {
-                isSelected && style == AppUiStyle.PAPER -> tokens.onAccent
-                isSelected -> activeAccent
-                else -> tokens.textSecondary
-            }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            options.forEach { (scope, label) ->
+                val isSelected = selected == scope
+                val activeAccent = when (scope) {
+                    PlanScopeFilter.ROUTINE_ONLY -> tokens.accentSecondary
+                    else -> tokens.accentPrimary
+                }
+                val contentColor = when {
+                    !isSelected -> tokens.textMuted
+                    scope == PlanScopeFilter.ALL -> tokens.textPrimary
+                    else -> activeAccent
+                }
 
-            Surface(
-                shape = shape,
-                color = bgColor,
-                border = BorderStroke(1.dp, borderColor),
-                modifier = Modifier
-                    .heightIn(min = 38.dp)
-                    .clip(shape)
-                    .clickable(role = Role.Tab) { onSelect(scope) }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                Surface(
+                    shape = thumbShape,
+                    color = when {
+                        isSelected && style == AppUiStyle.PAPER -> tokens.surface
+                        isSelected -> tokens.surfaceInteractive
+                        else -> Color.Transparent
+                    },
+                    shadowElevation = if (isSelected && style == AppUiStyle.PAPER) 2.dp else 0.dp,
+                    border = if (isSelected && style != AppUiStyle.PAPER) {
+                        BorderStroke(1.dp, activeAccent.copy(alpha = 0.55f))
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 36.dp)
+                        .clip(thumbShape)
+                        .clickable(role = Role.Tab) { onSelect(scope) }
                 ) {
-                    if (scope == PlanScopeFilter.ROUTINE_ONLY) {
-                        Icon(
-                            imageVector = AppIcons.Repeat,
-                            contentDescription = null,
-                            tint = textColor,
-                            modifier = Modifier.size(13.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                    ) {
+                        if (scope == PlanScopeFilter.TASKS_ONLY) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) tokens.accentPrimary else tokens.accentPrimary.copy(alpha = 0.65f))
+                            )
+                        } else if (scope == PlanScopeFilter.ROUTINE_ONLY) {
+                            Icon(
+                                imageVector = AppIcons.Repeat,
+                                contentDescription = null,
+                                tint = contentColor,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        Text(
+                            text = label,
+                            style = if (style == AppUiStyle.FOCUS) {
+                                MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            } else {
+                                MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                )
+                            },
+                            color = contentColor,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            softWrap = false
                         )
                     }
-                    Text(
-                        text = label,
-                        style = if (style == AppUiStyle.FOCUS) {
-                            MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                        } else {
-                            MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
-                            )
-                        },
-                        color = textColor,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                 }
             }
         }
@@ -902,14 +749,6 @@ private fun PlanDayHeader(
     tokens: AssistantThemeTokens,
     day: PlanDayTimeline
 ) {
-    val splitText = buildList {
-        if (day.nonRoutineCount > 0) add("${day.nonRoutineCount} зад")
-        if (day.routineCount > 0) add("${day.routineCount} рут")
-        if (day.nonRoutineCount == 0 && day.routineCount == 0 && day.completedTodayCount > 0) {
-            add("готово ${day.completedTodayCount}")
-        }
-    }.joinToString(" · ")
-
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -932,51 +771,6 @@ private fun PlanDayHeader(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
-        )
-        if (splitText.isNotEmpty()) {
-            Text(
-                text = if (style == AppUiStyle.FOCUS) "[$splitText]" else splitText,
-                style = if (style == AppUiStyle.FOCUS) {
-                    MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
-                } else {
-                    MaterialTheme.typography.labelMedium
-                },
-                color = tokens.textMuted,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-    }
-}
-
-@Composable
-private fun SectionHeader(
-    style: AppUiStyle,
-    title: String,
-    accent: Color,
-    count: Int
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(if (style == AppUiStyle.FOCUS) RoundedCornerShape(2.dp) else CircleShape)
-                .background(accent)
-        )
-        Text(
-            text = if (style == AppUiStyle.FOCUS) "$title · [$count]" else "$title · $count",
-            style = if (style == AppUiStyle.FOCUS) {
-                MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace)
-            } else {
-                MaterialTheme.typography.labelLarge
-            },
-            color = AssistantPalette.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
         )
     }
 }

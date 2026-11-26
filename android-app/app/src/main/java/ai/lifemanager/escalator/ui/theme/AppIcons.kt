@@ -377,6 +377,26 @@ object AppIcons {
         }
     }
 
+    val History: ImageVector by lazy {
+        strokeIcon("History") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6.7f, 6.7f)
+                arcTo(7.5f, 7.5f, 0f, true, true, 4.5f, 12f)
+                moveTo(4.5f, 4.5f)
+                verticalLineTo(7.8f)
+                horizontalLineTo(7.8f)
+                moveTo(12f, 8.2f)
+                verticalLineTo(12f)
+                lineTo(14.8f, 13.8f)
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

@@ -175,14 +175,6 @@ fun SetupScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    if (style == AppUiStyle.FOCUS) {
-                                        Text(
-                                            text = "СИСТЕМА И ПУЛЬТ",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                                            color = tokens.accentPrimary,
-                                            maxLines = 1
-                                        )
-                                    }
                                     Text(
                                         text = stringResource(R.string.setup_title),
                                         style = MaterialTheme.typography.headlineSmall,

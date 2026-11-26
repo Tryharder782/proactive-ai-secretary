@@ -108,6 +108,7 @@
 | P-50 | Full-duration initial check-ins, separate `check_in_at` & canonical recurring anchor identity | done | P-34, P-39 |
 | P-51 | Unify text/tool/subagent/archivist roles on `gemini-4-hydrogen` (`medium`) & single-hop REST routing | done | P-45, P-50 |
 | P-52 | Split Plan tasks vs routine, continuous outer timeline & traveling beacon animation | done | P-48, P-49 |
+| P-53 | Declutter tab headers, Plan-first view with hidden History sheet, pull-to-refresh & distinct Calendar vs Scope controls | done | P-49, P-52 |
 
 ---
 
@@ -1612,7 +1613,16 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Add/update `TaskOverviewOrganizerTest.kt`, `TimelineBeaconStoreTest.kt`, and `HomeTaskSpotlightTest.kt`
 - **Verification (2026-11-27):** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **187 passed, 0 failed, 0 skipped** across `24` JUnit files); backend unchanged.
 
+### P-53 — Declutter tab headers, Plan-first view with hidden History sheet, pull-to-refresh & distinct Calendar vs Scope controls · done
+- **Depends on:** P-49, P-52
+- [x] Remove decorative overlines and duplicate summary subtitles across `TasksHeader` (`TodayTasksScreen.kt`), `ObsidianHomeHeader`/`FocusHomeHeader`/`PaperHomeHeader` (`AssistantHomeScreen.kt`), and `SetupScreen.kt` (preserving `setup_title` + `setup_progress` for `OnboardingTest`), and drop `[X зад · Y рут]` badges from `PlanDayHeader`
+- [x] Remove `TaskTabBar` (`План / Готово / Пропущено`) from the main Plan view, add `AppIcons.History` (`AppIcons.kt`) and `TasksHistorySheet.kt` (`ModalBottomSheet` with `Готово` / `Пропущено` segmented toggle & missed-task recovery), and replace the manual Refresh button with Material3 `PullToRefreshBox` gated to pull gestures (`ADR-079`)
+- [x] Redesign `WeekdayFilterStrip` into an open, borderless typographic calendar ribbon and `PlanScopeFilterRow` into an enclosed unified 3-way segmented control track across `OBSIDIAN`, `FOCUS`, and `PAPER`
+- **Verification (2026-11-27):** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **187 passed, 0 failed, 0 skipped** across `24` JUnit files); backend unchanged.
+
 ## Session log
+
+| 2026-11-27 | Antigravity | P-53 Declutter tab headers, Plan-first view with hidden History sheet, pull-to-refresh & distinct Calendar vs Scope controls | Decluttered `TasksHeader`, `AssistantHomeScreen`, and `SetupScreen` headers (keeping `setup_progress` for `OnboardingTest`) and removed `[X зад · Y рут]` badges from `PlanDayHeader`. Removed `TaskTabBar` from the primary Plan screen, added `AppIcons.History` (`AppIcons.kt`) + `TasksHistorySheet.kt` (`ModalBottomSheet` hiding `Готово`/`Пропущено` behind a quiet header button with a missed-item dot), replaced the manual Refresh button with Material3 `PullToRefreshBox`, and separated the open borderless `WeekdayFilterStrip` calendar ribbon from the enclosed 3-way `PlanScopeFilterRow` segmented track (`ADR-079`). Verified Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (**187 passed, 0 failed, 0 skipped** across `24` JUnit files). |
 
 | 2026-11-27 | Antigravity | P-52 Split Plan tasks vs routine, continuous outer timeline & traveling beacon animation | Classified routine items via `!task.recurrenceRule.isNullOrBlank()` (`TaskOverviewOrganizer.kt`, `HomeTaskSpotlight.kt`) and updated `"План"` buttons, headers, tab badges, and `"Все"` chip (`MainActivity.kt`, `AssistantHomeScreen.kt`, `TodayTasksScreen.kt`) to display non-routine task counts only alongside a `PlanScopeFilterRow` (`Все` / `Задачи` / `Рутина`) and visually distinct Задача vs Рутина cards (`AppIcons.Repeat`). Fixed `"Пропущено [N]"` tab truncation, retained Today's completed items inline in greyed-out state until midnight, replaced per-card inner rail lines with continuous outside-gutter timelines (`DayTimelineBlock.kt`), and persisted settled beacon transitions (`TimelineBeaconStore.kt`) to animate the orb sliding downward with dim/ignite card highlights on in-app completion or external reopen (`ADR-078`). Verified `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (**187 passed, 0 failed, 0 skipped** across `24` JUnit files). |
 

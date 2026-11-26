@@ -859,3 +859,27 @@
     - Persist the settled beacon snapshot `(todayDateIso, taskId)` via `TimelineBeaconStore` (`SharedPreferences`) and drive `beaconY`, `transitionProgress`, and `departingTaskId` across both in-app actions and app re-open after external task confirmation: old task smoothly extinguishes and greys out (`graphicsLayer` alpha `1f -> 0.50f` + strikethrough), orb glides smoothly downward, and target task illuminates.
     - Rebalance `TaskTabBar` weights (`0.88–0.94` / `0.94` / `1.24–1.26`) so `"Пропущено [N]"` renders untruncated across all styles.
 - **Verification:** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` (`BUILD SUCCESSFUL`, **187 passed, 0 failed, 0 skipped** across `24` JUnit files including `TaskOverviewOrganizerTest`, `TimelineBeaconStoreTest`, and `HomeTaskSpotlightTest`); backend unchanged.
+
+---
+
+## ADR-079 — Declutter tab headers, Plan-first Tasks view with hidden History sheet, Pull-to-Refresh, and distinct Calendar vs Scope controls (`P-53`)
+- **Date:** 2026-11-27
+- **Status:** Accepted
+- **Context:** Owner UX review of `P-52` identified visual overload on the primary screens—especially **Задачи**:
+  1. Top headers stacked redundant overlines (`"ПЛАН · НЕДЕЛЯ"`, `"КОМАНДНЫЙ ЦЕНТР"`, `"СИСТЕМА И ПУЛЬТ"`) and summary subtitles duplicating counts already visible in tabs/filters.
+  2. `TaskTabBar` (`План / Готово / Пропущено`) permanently consumed screen height even though daily interaction focuses on Plan while completed/missed history is inspected occasionally.
+  3. Manual top-right Refresh occupied primary header chrome instead of standard pull-down gesture refresh.
+  4. `PlanDayHeader` repeated `[X зад · Y рут]` badges on every day section, and `WeekdayFilterStrip` + `PlanScopeFilterRow` formed two stacked rows of bordered chips that visually blended together.
+- **Decisions:**
+  - **Minimalist tab headers (`TodayTasksScreen.kt`, `AssistantHomeScreen.kt`, `SetupScreen.kt`):**
+    - Remove decorative overlines (`"ПЛАН · НЕДЕЛЯ"`, `"КОМАНДНЫЙ ЦЕНТР"`, `"СИСТЕМА И ПУЛЬТ"`), duplicate summary subtitles (`ЗАДАЧ X · РУТИНА Y · ГОТОВО Z`, `"Личный план и фокус"`, Paper `todayShortLabel` and slim top progress bar), and the manual Refresh button in `TasksHeader`, leaving a single crisp title row (`"Задачи"`, `"Секретарь"`, `summary.greeting`). Preserve `R.string.setup_title` and `R.string.setup_progress` in `SetupScreen.kt` so `OnboardingTest` assertions remain intact.
+  - **Plan-first Tasks canvas & hidden `TasksHistorySheet` (`AppIcons.kt`, `TasksHistorySheet.kt`, `TodayTasksScreen.kt`):**
+    - Remove `TaskTabBar` from the main `TodayTasksScreen` canvas and render the chronological Plan view directly by default.
+    - Add vector `AppIcons.History` in the quiet top-right header action slot (with a tiny `6.dp` `tokens.warning` dot only when `missedCount > 0`), opening `TasksHistorySheet` (`ModalBottomSheet`) with an enclosed 2-way `Готово` / `Пропущено` switcher preserving `StyledTaskRow` completion recovery on missed items.
+  - **Native Pull-to-Refresh (`TodayTasksScreen.kt`):**
+    - Wrap the main `LazyColumn` in Material3 `PullToRefreshBox` (themed `PullToRefreshDefaults.Indicator`), gating `isRefreshing` via `pullRefreshing && busy` so task completion actions do not trigger a false pull spinner while initial loads still animate via `FleetingThinkingBar`.
+  - **Remove day split badges & differentiate Calendar Ribbon vs Scope Track (`TodayTasksScreen.kt`):**
+    - Drop `[X зад · Y рут]` split counters from `PlanDayHeader`.
+    - Redesign `WeekdayFilterStrip` as an open, borderless typographic calendar ribbon (pinned `"Все"` anchor without redundant task count + vertical hairline divider + 7 borderless `weekday / numeral / activity-dot` columns highlighted with a filled vertical capsule on selection).
+    - Redesign `PlanScopeFilterRow` as an enclosed unified 3-way segmented control track (`Surface` trough with elevated active thumb for `Все` / `Задачи · N` / `Рутина · M`) across all 3 styles (`OBSIDIAN`, `FOCUS`, `PAPER`).
+- **Verification:** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` (`BUILD SUCCESSFUL`, **187 passed, 0 failed, 0 skipped** across `24` JUnit files); backend unchanged.

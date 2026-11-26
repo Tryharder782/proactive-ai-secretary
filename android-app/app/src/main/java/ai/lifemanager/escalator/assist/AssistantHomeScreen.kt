@@ -339,34 +339,23 @@ private fun ObsidianHomeHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.weight(1f).padding(end = 8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "Секретарь",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = AssistantPalette.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Icon(
-                    imageVector = AppIcons.Sparkle,
-                    contentDescription = null,
-                    tint = AssistantPalette.AccentBlue,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
             Text(
-                text = "Личный план и фокус",
-                style = MaterialTheme.typography.bodySmall,
-                color = AssistantPalette.TextMuted,
+                text = "Секретарь",
+                style = MaterialTheme.typography.headlineSmall,
+                color = AssistantPalette.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                imageVector = AppIcons.Sparkle,
+                contentDescription = null,
+                tint = AssistantPalette.AccentBlue,
+                modifier = Modifier.size(16.dp)
             )
         }
 
@@ -397,24 +386,14 @@ private fun FocusHomeHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Text(
+            text = "Секретарь",
+            style = MaterialTheme.typography.headlineSmall,
+            color = tokens.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(end = 10.dp)
-        ) {
-            Text(
-                text = "КОМАНДНЫЙ ЦЕНТР",
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                color = tokens.accentPrimary,
-                maxLines = 1
-            )
-            Text(
-                text = "Секретарь",
-                style = MaterialTheme.typography.headlineSmall,
-                color = tokens.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        )
 
         Surface(
             shape = RoundedCornerShape(tokens.chipCorner),
@@ -456,25 +435,14 @@ private fun PaperHomeHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Text(
+            text = summary.greeting,
+            style = MaterialTheme.typography.headlineSmall,
+            color = tokens.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(end = 10.dp)
-        ) {
-            Text(
-                text = summary.greeting,
-                style = MaterialTheme.typography.headlineSmall,
-                color = tokens.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = summary.todayShortLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = tokens.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        )
 
         Surface(
             shape = RoundedCornerShape(999.dp),
