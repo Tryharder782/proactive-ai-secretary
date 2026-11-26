@@ -64,6 +64,8 @@ class HomeTaskSpotlightTest {
         assertNull(summary.spotlightDatePrefix)
         assertEquals(1, summary.activeCount)
         assertEquals(3, summary.planCount)
+        assertEquals(3, summary.nonRoutinePlanCount)
+        assertEquals(0, summary.routinePlanCount)
         assertEquals(1, summary.doneTodayCount)
         assertEquals(3, summary.totalTodayCount) // 1 done today + 1 active + 1 upcoming today
     }
@@ -75,18 +77,23 @@ class HomeTaskSpotlightTest {
         assertNull(emptySummary.spotlightTask)
         assertFalse(emptySummary.isSpotlightActive)
         assertEquals(0, emptySummary.planCount)
+        assertEquals(0, emptySummary.nonRoutinePlanCount)
+        assertEquals(0, emptySummary.routinePlanCount)
 
         val tomorrowOnly = TasksOverviewResponse(
             timezone = "Asia/Tokyo",
             generatedAtLocalIso = "2026-11-26T22:00+09:00",
             expiredCount = 0,
             tasks = listOf(
-                task("tmrw-1", "Эконометрика", "pending", "2026-11-27T09:00+09:00")
+                task("tmrw-1", "Эконометрика", "pending", "2026-11-27T09:00+09:00"),
+                task("tmrw-2", "Лекция по экономике", "pending", "2026-11-27T14:00+09:00").copy(recurrenceRule = "fri")
             )
         )
         val tomorrowSummary = HomeTaskSpotlight.build(tomorrowOnly)
         assertEquals("tmrw-1", tomorrowSummary.spotlightTask?.id)
         assertFalse(tomorrowSummary.isSpotlightActive)
         assertEquals("Завтра", tomorrowSummary.spotlightDatePrefix)
+        assertEquals(1, tomorrowSummary.nonRoutinePlanCount)
+        assertEquals(1, tomorrowSummary.routinePlanCount)
     }
 }

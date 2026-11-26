@@ -159,7 +159,7 @@ class MainActivity : ComponentActivity() {
             }
             val coreCompleteNow = settings.isCoreSetupComplete(items.value)
             val activeTasksCount = tasksOverview.value?.let {
-                TaskOverviewOrganizer.organize(it).activeCount
+                TaskOverviewOrganizer.organize(it).nonRoutinePlanCount
             } ?: 0
 
             if (showMaterials.value) {

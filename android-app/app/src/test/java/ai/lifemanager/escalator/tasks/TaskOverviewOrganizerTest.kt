@@ -17,7 +17,8 @@ class TaskOverviewOrganizerTest {
         deadline: String? = null,
         completedAt: String? = null,
         durationMin: Int = 45,
-        level: EscalationLevel = EscalationLevel.SOFT_PUSH
+        level: EscalationLevel = EscalationLevel.SOFT_PUSH,
+        recurrenceRule: String? = null
     ) = TodayTaskItem(
         id = id,
         title = title,
@@ -27,7 +28,8 @@ class TaskOverviewOrganizerTest {
         deadlineLocalIso = deadline,
         completedAtLocalIso = completedAt,
         durationMin = durationMin,
-        escalationLevel = level
+        escalationLevel = level,
+        recurrenceRule = recurrenceRule
     )
 
     @Test
@@ -103,5 +105,69 @@ class TaskOverviewOrganizerTest {
         assertEquals("До 23:59", TaskOverviewOrganizer.formatDeadlineTag("2026-11-22T23:59+09:00", today))
         assertEquals("До 24 ноя 12:00", TaskOverviewOrganizer.formatDeadlineTag("2026-11-24T12:00+09:00", today))
         assertNull(TaskOverviewOrganizer.formatDeadlineTag(null, today))
+    }
+
+    @Test
+    fun splitsRoutineVsTasksKeepsTodayCompletedInlineAndSelectsBeacon() {
+        val items = listOf(
+            task("done-yday", "Вчерашнее дело", "completed", "2026-11-26T10:00+09:00", completedAt = "2026-11-26T10:30+09:00"),
+            task("done-today", "Утренний отчёт", "completed", "2026-11-27T09:00+09:00", completedAt = "2026-11-27T09:40+09:00"),
+            task("due-task", "Сходить в админ офис", "pending", "2026-11-27T11:00+09:00"),
+            task("inprog-routine", "Зал", "in_progress", "2026-11-27T17:00+09:00", recurrenceRule = "fri"),
+            task("next-routine", "Derivatives", "pending", "2026-11-28T10:25+09:00", recurrenceRule = "tue,thu"),
+            task("next-task", "Лабораторная", "delegated", "2026-11-28T14:00+09:00")
+        )
+        val response = TasksOverviewResponse(
+            timezone = "Asia/Tokyo",
+            generatedAtLocalIso = "2026-11-27T12:00+09:00",
+            tasks = items
+        )
+
+        val all = TaskOverviewOrganizer.organize(response)
+        assertEquals(false, TaskOverviewOrganizer.isRoutine(items[1]))
+        assertEquals(true, TaskOverviewOrganizer.isRoutine(items[3]))
+        assertEquals(4, all.planCount)
+        assertEquals(2, all.nonRoutinePlanCount)
+        assertEquals(2, all.routinePlanCount)
+        assertEquals(2, all.dayChips[0].nonRoutineCount)
+        assertEquals(2, all.dayChips[0].routineCount)
+        assertEquals(1, all.dayChips[1].nonRoutineCount) // Today: due-task
+        assertEquals(1, all.dayChips[1].routineCount) // Today: Зал
+
+        // Today timeline retains Today's completed item greyed out, excludes yesterday's done item,
+        // and prioritizes in_progress as the current beacon.
+        val todayBlock = all.planDays.first()
+        assertEquals(LocalDate.of(2026, 11, 27), todayBlock.date)
+        assertEquals(listOf("done-today", "due-task", "inprog-routine"), todayBlock.entries.map { it.task.id })
+        assertEquals(TaskOverviewOrganizer.TimelineNodeState.COMPLETED_TODAY, todayBlock.entries[0].nodeState)
+        assertEquals(TaskOverviewOrganizer.TimelineNodeState.UPCOMING, todayBlock.entries[1].nodeState)
+        assertEquals(TaskOverviewOrganizer.TimelineNodeState.CURRENT, todayBlock.entries[2].nodeState)
+        assertEquals("inprog-routine", todayBlock.currentBeaconTaskId)
+        assertEquals("inprog-routine", all.todayBeaconTaskId)
+
+        // When in_progress finishes and all today tasks are completed, beacon becomes null until day rolls over.
+        val allDoneTodayResponse = response.copy(
+            tasks = items.map {
+                if (it.id in setOf("due-task", "inprog-routine")) {
+                    it.copy(status = "completed", completedAtLocalIso = "2026-11-27T18:15+09:00")
+                } else {
+                    it
+                }
+            }
+        )
+        val allDoneToday = TaskOverviewOrganizer.organize(allDoneTodayResponse)
+        assertEquals(1, allDoneToday.nonRoutinePlanCount)
+        assertEquals(listOf("done-today", "due-task", "inprog-routine"), allDoneToday.planDays.first().entries.map { it.task.id })
+        assertNull(allDoneToday.planDays.first().currentBeaconTaskId)
+        assertNull(allDoneToday.todayBeaconTaskId)
+
+        // Scope filter hides routine items when TASKS_ONLY is active and vice versa.
+        val tasksOnly = TaskOverviewOrganizer.organize(response, scopeFilter = TaskOverviewOrganizer.PlanScopeFilter.TASKS_ONLY)
+        assertEquals(listOf("done-today", "due-task"), tasksOnly.planDays[0].entries.map { it.task.id })
+        assertEquals(listOf("next-task"), tasksOnly.planDays[1].entries.map { it.task.id })
+
+        val routineOnly = TaskOverviewOrganizer.organize(response, scopeFilter = TaskOverviewOrganizer.PlanScopeFilter.ROUTINE_ONLY)
+        assertEquals(listOf("inprog-routine"), routineOnly.planDays[0].entries.map { it.task.id })
+        assertEquals(listOf("next-routine"), routineOnly.planDays[1].entries.map { it.task.id })
     }
 }

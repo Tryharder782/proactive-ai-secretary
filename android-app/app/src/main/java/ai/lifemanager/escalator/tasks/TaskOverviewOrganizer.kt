@@ -10,7 +10,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
-/** Groups backend task overview items into weekly chips, active/upcoming plan, done, and missed tabs. */
+/** Groups backend task overview items into weekly chips, task vs routine split, chronological day timelines, done, and missed tabs. */
 object TaskOverviewOrganizer {
     enum class MainTab {
         PLAN,
@@ -18,18 +18,51 @@ object TaskOverviewOrganizer {
         MISSED
     }
 
+    enum class PlanScopeFilter {
+        ALL,
+        TASKS_ONLY,
+        ROUTINE_ONLY
+    }
+
+    enum class TimelineNodeState {
+        COMPLETED_TODAY,
+        CURRENT,
+        UPCOMING
+    }
+
     data class DayChip(
         val date: LocalDate?,
         val weekdayShort: String,
         val dayNumber: String?,
         val count: Int,
-        val isToday: Boolean
+        val isToday: Boolean,
+        val nonRoutineCount: Int = count,
+        val routineCount: Int = 0
     )
 
     data class DayGroup(
         val date: LocalDate,
         val header: String,
         val tasks: List<TodayTaskItem>
+    )
+
+    data class PlanTimelineEntry(
+        val task: TodayTaskItem,
+        val isRoutine: Boolean,
+        val isCompletedToday: Boolean,
+        val isActiveNow: Boolean,
+        val nodeState: TimelineNodeState
+    )
+
+    data class PlanDayTimeline(
+        val date: LocalDate,
+        val header: String,
+        val isToday: Boolean,
+        val nonRoutineCount: Int,
+        val routineCount: Int,
+        val completedTodayCount: Int,
+        val entries: List<PlanTimelineEntry>,
+        val currentBeaconTaskId: String?
     )
 
     data class Organized(
@@ -42,15 +75,25 @@ object TaskOverviewOrganizer {
         val activeTasks: List<TodayTaskItem>,
         val upcomingByDay: List<DayGroup>,
         val doneByDay: List<DayGroup>,
-        val missedByDay: List<DayGroup>
+        val missedByDay: List<DayGroup>,
+        val todayDate: LocalDate = LocalDate.now(),
+        val nonRoutinePlanCount: Int = planCount,
+        val routinePlanCount: Int = 0,
+        val filteredNonRoutineCount: Int = nonRoutinePlanCount,
+        val filteredRoutineCount: Int = routinePlanCount,
+        val planDays: List<PlanDayTimeline> = emptyList(),
+        val todayBeaconTaskId: String? = null
     )
 
     private val ACTIVE_STATUSES = setOf("pending", "in_progress", "snoozed", "delegated")
     private val HH_MM_FORMATTER = DateTimeFormatter.ofPattern("HH:mm")
 
+    fun isRoutine(task: TodayTaskItem): Boolean = !task.recurrenceRule.isNullOrBlank()
+
     fun organize(
         response: TasksOverviewResponse,
-        selectedPlanDate: LocalDate? = null
+        selectedPlanDate: LocalDate? = null,
+        scopeFilter: PlanScopeFilter = PlanScopeFilter.ALL
     ): Organized {
         val zone = runCatching { ZoneId.of(response.timezone) }.getOrElse { ZoneId.systemDefault() }
         val now = parseOffsetTime(response.generatedAtLocalIso) ?: ZonedDateTime.now(zone).toOffsetDateTime()
@@ -68,20 +111,32 @@ object TaskOverviewOrganizer {
 
         val allActive = mutableListOf<TodayTaskItem>()
         val allUpcoming = mutableListOf<TodayTaskItem>()
+        val activeIds = HashSet<String>(planTasks.size)
         for (task in planTasks) {
             val start = parseOffsetTime(task.scheduledAtLocalIso)
             val isActiveNow = task.status == "in_progress" || (start != null && !start.isAfter(now))
             if (isActiveNow) {
                 allActive.add(task)
+                activeIds.add(task.id)
             } else {
                 allUpcoming.add(task)
             }
         }
 
+        val nonRoutinePlanCount = planTasks.count { !isRoutine(it) }
+        val routinePlanCount = planTasks.size - nonRoutinePlanCount
+
         val countByDay = HashMap<LocalDate, Int>()
+        val nonRoutineByDay = HashMap<LocalDate, Int>()
+        val routineByDay = HashMap<LocalDate, Int>()
         for (task in planTasks) {
             val d = effectivePlanDate(task, today) ?: continue
             countByDay[d] = (countByDay[d] ?: 0) + 1
+            if (isRoutine(task)) {
+                routineByDay[d] = (routineByDay[d] ?: 0) + 1
+            } else {
+                nonRoutineByDay[d] = (nonRoutineByDay[d] ?: 0) + 1
+            }
         }
 
         val chips = buildList {
@@ -91,7 +146,9 @@ object TaskOverviewOrganizer {
                     weekdayShort = "Все",
                     dayNumber = null,
                     count = planTasks.size,
-                    isToday = false
+                    isToday = false,
+                    nonRoutineCount = nonRoutinePlanCount,
+                    routineCount = routinePlanCount
                 )
             )
             for (offset in 0L..6L) {
@@ -102,7 +159,9 @@ object TaskOverviewOrganizer {
                         weekdayShort = weekdayShort(date.dayOfWeek),
                         dayNumber = date.dayOfMonth.toString(),
                         count = countByDay[date] ?: 0,
-                        isToday = offset == 0L
+                        isToday = offset == 0L,
+                        nonRoutineCount = nonRoutineByDay[date] ?: 0,
+                        routineCount = routineByDay[date] ?: 0
                     )
                 )
             }
@@ -124,6 +183,96 @@ object TaskOverviewOrganizer {
             .entries
             .sortedBy { it.key }
             .map { (date, list) -> DayGroup(date, formatDayHeader(date, today), list) }
+
+        val todayCompletedTasks = doneTasks
+            .filter { task ->
+                val scheduledDate = parseOffsetTime(task.scheduledAtLocalIso)?.toLocalDate()
+                val completedDate = task.completedAtLocalIso?.let { parseOffsetTime(it)?.toLocalDate() }
+                scheduledDate == today || completedDate == today
+            }
+            .sortedBy { parseOffsetTime(it.scheduledAtLocalIso) ?: OffsetDateTime.MAX }
+
+        val planByDate = planTasks.groupBy { effectivePlanDate(it, today) ?: today }
+        val allDatesForPlan = linkedSetOf<LocalDate>().apply {
+            if (selectedPlanDate == null || selectedPlanDate == today) {
+                if ((planByDate[today]?.isNotEmpty() == true) || todayCompletedTasks.isNotEmpty()) {
+                    add(today)
+                }
+            }
+            planByDate.keys.sorted().forEach { date ->
+                if (selectedPlanDate == null || date == selectedPlanDate) {
+                    add(date)
+                }
+            }
+        }
+
+        val todayPlanTasks = planByDate[today].orEmpty()
+        val todayBeaconTaskId = todayPlanTasks.firstOrNull { it.status == "in_progress" }?.id
+            ?: todayPlanTasks.firstOrNull { it.id in activeIds }?.id
+            ?: todayPlanTasks.firstOrNull()?.id
+
+        val uncompletedInDateScope = planTasks.filter { selectedPlanDate == null || (effectivePlanDate(it, today) ?: today) == selectedPlanDate }
+        val filteredNonRoutineCount = uncompletedInDateScope.count { !isRoutine(it) }
+        val filteredRoutineCount = uncompletedInDateScope.size - filteredNonRoutineCount
+
+        val planDays = allDatesForPlan
+            .sorted()
+            .mapNotNull { date ->
+                val dayUncompleted = planByDate[date].orEmpty()
+                val combined = if (date == today) {
+                    (dayUncompleted + todayCompletedTasks).distinctBy { it.id }
+                } else {
+                    dayUncompleted
+                }
+                val entries = combined
+                    .sortedBy { parseOffsetTime(it.scheduledAtLocalIso) ?: OffsetDateTime.MAX }
+                    .map { task ->
+                        val completedToday = task.status == "completed"
+                        val routine = isRoutine(task)
+                        val activeNow = !completedToday && task.id in activeIds
+                        val nodeState = when {
+                            completedToday -> TimelineNodeState.COMPLETED_TODAY
+                            date == today && task.id == todayBeaconTaskId -> TimelineNodeState.CURRENT
+                            else -> TimelineNodeState.UPCOMING
+                        }
+                        PlanTimelineEntry(
+                            task = task,
+                            isRoutine = routine,
+                            isCompletedToday = completedToday,
+                            isActiveNow = activeNow,
+                            nodeState = nodeState
+                        )
+                    }
+                    .filter { entry ->
+                        when (scopeFilter) {
+                            PlanScopeFilter.ALL -> true
+                            PlanScopeFilter.TASKS_ONLY -> !entry.isRoutine
+                            PlanScopeFilter.ROUTINE_ONLY -> entry.isRoutine
+                        }
+                    }
+
+                if (entries.isEmpty()) {
+                    null
+                } else {
+                    val uncompletedEntries = entries.filterNot { it.isCompletedToday }
+                    val dayNonRoutine = uncompletedEntries.count { !it.isRoutine }
+                    val dayRoutine = uncompletedEntries.size - dayNonRoutine
+                    val completedCount = entries.count { it.isCompletedToday }
+                    val beaconHere = todayBeaconTaskId?.takeIf { beaconId ->
+                        date == today && entries.any { !it.isCompletedToday && it.task.id == beaconId }
+                    }
+                    PlanDayTimeline(
+                        date = date,
+                        header = formatDayHeader(date, today),
+                        isToday = date == today,
+                        nonRoutineCount = dayNonRoutine,
+                        routineCount = dayRoutine,
+                        completedTodayCount = completedCount,
+                        entries = entries,
+                        currentBeaconTaskId = beaconHere
+                    )
+                }
+            }
 
         val doneByDay = doneTasks
             .groupBy { parseOffsetTime(it.completedAtLocalIso ?: it.scheduledAtLocalIso)?.toLocalDate() ?: today }
@@ -147,7 +296,14 @@ object TaskOverviewOrganizer {
             activeTasks = filteredActive,
             upcomingByDay = upcomingByDay,
             doneByDay = doneByDay,
-            missedByDay = missedByDay
+            missedByDay = missedByDay,
+            todayDate = today,
+            nonRoutinePlanCount = nonRoutinePlanCount,
+            routinePlanCount = routinePlanCount,
+            filteredNonRoutineCount = filteredNonRoutineCount,
+            filteredRoutineCount = filteredRoutineCount,
+            planDays = planDays,
+            todayBeaconTaskId = todayBeaconTaskId
         )
     }
 

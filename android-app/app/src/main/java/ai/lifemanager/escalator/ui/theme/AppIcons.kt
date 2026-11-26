@@ -351,6 +351,32 @@ object AppIcons {
         }
     }
 
+    val Repeat: ImageVector by lazy {
+        strokeIcon("Repeat") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(17f, 2.5f)
+                lineTo(20f, 5.5f)
+                lineTo(17f, 8.5f)
+                moveTo(4f, 11f)
+                verticalLineTo(9f)
+                arcTo(3.5f, 3.5f, 0f, false, true, 7.5f, 5.5f)
+                horizontalLineTo(19.5f)
+                moveTo(7f, 21.5f)
+                lineTo(4f, 18.5f)
+                lineTo(7f, 15.5f)
+                moveTo(20f, 13f)
+                verticalLineTo(15f)
+                arcTo(3.5f, 3.5f, 0f, false, true, 16.5f, 18.5f)
+                horizontalLineTo(4.5f)
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

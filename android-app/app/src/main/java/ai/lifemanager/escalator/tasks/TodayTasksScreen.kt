@@ -4,6 +4,9 @@ import ai.lifemanager.escalator.net.dto.EscalationLevel
 import ai.lifemanager.escalator.net.dto.TasksOverviewResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer.MainTab
+import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer.PlanDayTimeline
+import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer.PlanScopeFilter
+import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer.PlanTimelineEntry
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AppNavDestination
@@ -60,10 +63,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -89,15 +94,18 @@ fun TodayTasksScreen(
     onOpenSetup: (() -> Unit)? = null,
     setupNeedsAttention: Boolean = false
 ) {
+    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     var activeTab by remember { mutableStateOf(MainTab.PLAN) }
     var selectedPlanDate by remember { mutableStateOf<LocalDate?>(null) }
+    var planScopeFilter by remember { mutableStateOf(PlanScopeFilter.ALL) }
     var confirmingTask by remember { mutableStateOf<TodayTaskItem?>(null) }
     var confirmNote by remember { mutableStateOf("") }
+    val persistedBeaconSnapshot = remember { TimelineBeaconStore.read(context) }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
 
-    val organized = remember(overview, selectedPlanDate) {
-        overview?.let { TaskOverviewOrganizer.organize(it, selectedPlanDate) }
+    val organized = remember(overview, selectedPlanDate, planScopeFilter) {
+        overview?.let { TaskOverviewOrganizer.organize(it, selectedPlanDate, planScopeFilter) }
     }
 
     AssistantTheme {
@@ -113,7 +121,7 @@ fun TodayTasksScreen(
                 if (showBottomNav) {
                     StyleNavigationBar(
                         current = AppNavDestination.TASKS,
-                        activeTaskCount = organized?.activeCount ?: 0,
+                        activeTaskCount = organized?.nonRoutinePlanCount ?: 0,
                         setupNeedsAttention = setupNeedsAttention,
                         onSelect = { dest ->
                             when (dest) {
@@ -173,7 +181,7 @@ fun TodayTasksScreen(
                                 style = style,
                                 tokens = tokens,
                                 activeTab = activeTab,
-                                planCount = organized.planCount,
+                                planCount = organized.nonRoutinePlanCount,
                                 doneCount = organized.doneCount,
                                 missedCount = organized.missedCount,
                                 onSelectTab = { tab ->
@@ -214,77 +222,68 @@ fun TodayTasksScreen(
                                 )
                             }
 
-                            if (organized.activeTasks.isEmpty() && organized.upcomingByDay.isEmpty()) {
+                            item {
+                                PlanScopeFilterRow(
+                                    style = style,
+                                    tokens = tokens,
+                                    selected = planScopeFilter,
+                                    totalNonRoutine = organized.filteredNonRoutineCount,
+                                    totalRoutine = organized.filteredRoutineCount,
+                                    onSelect = { scope ->
+                                        if (style != AppUiStyle.OBSIDIAN) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        planScopeFilter = scope
+                                    }
+                                )
+                            }
+
+                            if (organized.planDays.isEmpty()) {
                                 item {
+                                    val (emptyTitle, emptySub) = when {
+                                        planScopeFilter == PlanScopeFilter.TASKS_ONLY ->
+                                            "Отдельных задач нет" to "На выбранные дни осталась только рутина, или все задачи уже сделаны."
+                                        planScopeFilter == PlanScopeFilter.ROUTINE_ONLY ->
+                                            "Рутины на выбранные дни нет" to "Регулярные занятия и привычки отображаются здесь."
+                                        selectedPlanDate != null ->
+                                            "На этот день дел нет" to "Скажите или напишите ассистенту, что нужно запланировать."
+                                        else ->
+                                            "Задач на неделю нет" to "Скажите или напишите ассистенту, что нужно запланировать."
+                                    }
                                     EmptyStateCard(
-                                        title = if (selectedPlanDate != null) "На этот день задач нет" else "Задач на неделю нет",
-                                        subtitle = "Скажите или напишите ассистенту, что нужно запланировать."
+                                        title = emptyTitle,
+                                        subtitle = emptySub
                                     )
                                 }
                             } else {
-                                if (organized.activeTasks.isNotEmpty()) {
-                                    item {
-                                        SectionHeader(
-                                            style = style,
-                                            title = "Активные",
-                                            accent = tokens.accentPrimary,
-                                            count = organized.activeTasks.size
-                                        )
-                                    }
-                                    items(organized.activeTasks, key = { "active-${it.id}" }) { task ->
-                                        StyledTaskRow(
+                                organized.planDays.forEach { day ->
+                                    item(key = "plan-hdr-${day.date}") {
+                                        PlanDayHeader(
                                             style = style,
                                             tokens = tokens,
-                                            task = task,
-                                            isActiveHighlight = true,
-                                            tab = MainTab.PLAN,
-                                            busy = busy,
-                                            onComplete = {
-                                                requestComplete(
-                                                    task = task,
-                                                    onNeedsConfirm = {
-                                                        confirmNote = ""
-                                                        confirmingTask = it
-                                                    },
-                                                    onDirectComplete = {
-                                                        if (style != AppUiStyle.OBSIDIAN) {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        }
-                                                        onCompleteTask(it, null)
-                                                    }
-                                                )
-                                            },
-                                            onCancel = {
-                                                if (style != AppUiStyle.OBSIDIAN) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
-                                                onCancelTask(task)
-                                            }
+                                            day = day
                                         )
                                     }
-                                }
-
-                                if (organized.upcomingByDay.isNotEmpty()) {
-                                    organized.upcomingByDay.forEach { group ->
-                                        item(key = "up-hdr-${group.date}") {
-                                            SectionHeader(
-                                                style = style,
-                                                title = group.header,
-                                                accent = tokens.textMuted,
-                                                count = group.tasks.size
-                                            )
-                                        }
-                                        items(group.tasks, key = { "up-${it.id}" }) { task ->
-                                            StyledTaskRow(
+                                    item(key = "plan-day-${day.date}") {
+                                        DayTimelineBlock(
+                                            day = day,
+                                            style = style,
+                                            tokens = tokens,
+                                            persistedPreviousSnapshot = persistedBeaconSnapshot,
+                                            onBeaconSettled = { dateIso, taskId ->
+                                                TimelineBeaconStore.save(context, dateIso, taskId)
+                                            }
+                                        ) { entry, glowProgress, dimProgress ->
+                                            StyledPlanTimelineCard(
                                                 style = style,
                                                 tokens = tokens,
-                                                task = task,
-                                                isActiveHighlight = false,
-                                                tab = MainTab.PLAN,
+                                                entry = entry,
+                                                glowProgress = glowProgress,
+                                                dimProgress = dimProgress,
                                                 busy = busy,
                                                 onComplete = {
                                                     requestComplete(
-                                                        task = task,
+                                                        task = entry.task,
                                                         onNeedsConfirm = {
                                                             confirmNote = ""
                                                             confirmingTask = it
@@ -301,7 +300,7 @@ fun TodayTasksScreen(
                                                     if (style != AppUiStyle.OBSIDIAN) {
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     }
-                                                    onCancelTask(task)
+                                                    onCancelTask(entry.task)
                                                 }
                                             )
                                         }
@@ -468,16 +467,16 @@ private fun TasksHeader(
                     organized?.let { org ->
                         val summaryLine = when (style) {
                             AppUiStyle.FOCUS -> if (org.activeCount > 0) {
-                                "АКТ ${org.activeCount} · ПЛАН ${org.planCount} · ГОТОВО ${org.doneCount}"
+                                "АКТ ${org.activeCount} · ЗАДАЧ ${org.nonRoutinePlanCount} · РУТИНА ${org.routinePlanCount}"
                             } else {
-                                "ПЛАН ${org.planCount} · ГОТОВО ${org.doneCount}"
+                                "ЗАДАЧ ${org.nonRoutinePlanCount} · РУТИНА ${org.routinePlanCount} · ГОТОВО ${org.doneCount}"
                             }
 
-                            AppUiStyle.PAPER -> "Выполнено ${org.doneCount} · Осталось ${org.planCount}"
+                            AppUiStyle.PAPER -> "Задач ${org.nonRoutinePlanCount} · Рутина ${org.routinePlanCount} · Готово ${org.doneCount}"
                             AppUiStyle.OBSIDIAN -> if (org.activeCount > 0) {
-                                "Сейчас: ${org.activeCount} · В плане: ${org.planCount}"
+                                "Сейчас: ${org.activeCount} · Задач: ${org.nonRoutinePlanCount} · Рутина: ${org.routinePlanCount}"
                             } else {
-                                "В плане: ${org.planCount}"
+                                "Задач: ${org.nonRoutinePlanCount} · Рутина: ${org.routinePlanCount}"
                             }
                         }
                         Text(
@@ -507,7 +506,7 @@ private fun TasksHeader(
         }
 
         if (style == AppUiStyle.PAPER && organized != null) {
-            val total = organized.planCount + organized.doneCount
+            val total = organized.nonRoutinePlanCount + organized.doneCount
             val fraction = if (total > 0) (organized.doneCount.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
             Box(
                 modifier = Modifier
@@ -569,12 +568,17 @@ private fun TaskTabBar(
                 ) {
                     tabs.forEach { (tab, title, count) ->
                         val selected = activeTab == tab
+                        val tabWeight = when (tab) {
+                            MainTab.PLAN -> 0.90f
+                            MainTab.DONE -> 0.94f
+                            MainTab.MISSED -> 1.24f
+                        }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (selected) tokens.surfaceElevated else Color.Transparent,
                             border = if (selected) BorderStroke(1.dp, tokens.borderStrong) else null,
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(tabWeight)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(role = Role.Tab) { onSelectTab(tab) }
                         ) {
@@ -586,7 +590,7 @@ private fun TaskTabBar(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 softWrap = false,
-                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp)
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 4.dp)
                             )
                         }
                     }
@@ -598,10 +602,15 @@ private fun TaskTabBar(
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     tabs.forEach { (tab, title, count) ->
                         val selected = activeTab == tab
+                        val tabWeight = when (tab) {
+                            MainTab.PLAN -> 0.88f
+                            MainTab.DONE -> 0.94f
+                            MainTab.MISSED -> 1.26f
+                        }
                         val indicatorColor = when (tab) {
                             MainTab.PLAN -> tokens.accentPrimary
                             MainTab.DONE -> tokens.success
@@ -610,7 +619,7 @@ private fun TaskTabBar(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(tabWeight)
                                 .heightIn(min = 48.dp)
                                 .clickable(role = Role.Tab) { onSelectTab(tab) }
                         ) {
@@ -619,7 +628,7 @@ private fun TaskTabBar(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 44.dp)
-                                    .padding(horizontal = 4.dp)
+                                    .padding(horizontal = 2.dp)
                             ) {
                                 Text(
                                     text = if (count > 0) "$title [$count]" else title,
@@ -649,10 +658,15 @@ private fun TaskTabBar(
         AppUiStyle.PAPER -> {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 tabs.forEach { (tab, title, count) ->
                     val selected = activeTab == tab
+                    val tabWeight = when (tab) {
+                        MainTab.PLAN -> 0.90f
+                        MainTab.DONE -> 0.94f
+                        MainTab.MISSED -> 1.24f
+                    }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = if (selected) tokens.accentPrimary else tokens.surface,
@@ -662,7 +676,7 @@ private fun TaskTabBar(
                             if (selected) tokens.accentPrimary else tokens.borderSubtle
                         ),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(tabWeight)
                             .heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .clickable(role = Role.Tab) { onSelectTab(tab) }
@@ -676,7 +690,7 @@ private fun TaskTabBar(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
                             )
                         }
                     }
@@ -759,7 +773,7 @@ private fun WeekdayFilterStrip(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = chip.dayNumber ?: "${chip.count}",
+                            text = chip.dayNumber ?: "${chip.nonRoutineCount}",
                             style = if (style == AppUiStyle.FOCUS) {
                                 MaterialTheme.typography.labelLarge.copy(
                                     fontFamily = FontFamily.Monospace,
@@ -772,16 +786,16 @@ private fun WeekdayFilterStrip(
                             maxLines = 1,
                             softWrap = false
                         )
-                        if (chip.dayNumber != null && chip.count > 0) {
+                        if (chip.dayNumber != null && (chip.nonRoutineCount > 0 || chip.routineCount > 0)) {
+                            val hasNonRoutine = chip.nonRoutineCount > 0
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
+                                    .size(if (hasNonRoutine) 6.dp else 5.dp)
                                     .clip(CircleShape)
                                     .background(
                                         when {
-                                            selected && style == AppUiStyle.PAPER -> tokens.accentPrimary
-                                            selected -> tokens.accentPrimary
-                                            else -> tokens.accentSecondary
+                                            hasNonRoutine -> tokens.accentPrimary
+                                            else -> tokens.accentSecondary.copy(alpha = 0.55f)
                                         }
                                     )
                             )
@@ -789,6 +803,148 @@ private fun WeekdayFilterStrip(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PlanScopeFilterRow(
+    style: AppUiStyle,
+    tokens: AssistantThemeTokens,
+    selected: PlanScopeFilter,
+    totalNonRoutine: Int,
+    totalRoutine: Int,
+    onSelect: (PlanScopeFilter) -> Unit
+) {
+    val options = listOf(
+        PlanScopeFilter.ALL to "Все",
+        PlanScopeFilter.TASKS_ONLY to "Задачи · $totalNonRoutine",
+        PlanScopeFilter.ROUTINE_ONLY to "Рутина · $totalRoutine"
+    )
+    val shape = when (style) {
+        AppUiStyle.FOCUS -> RoundedCornerShape(tokens.chipCorner)
+        AppUiStyle.PAPER -> RoundedCornerShape(999.dp)
+        AppUiStyle.OBSIDIAN -> RoundedCornerShape(999.dp)
+    }
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        options.forEach { (scope, label) ->
+            val isSelected = selected == scope
+            val activeAccent = when (scope) {
+                PlanScopeFilter.ROUTINE_ONLY -> tokens.accentSecondary
+                else -> tokens.accentPrimary
+            }
+            val bgColor = when {
+                isSelected && style == AppUiStyle.PAPER -> activeAccent
+                isSelected -> activeAccent.copy(alpha = 0.16f)
+                else -> tokens.surface
+            }
+            val borderColor = when {
+                isSelected -> activeAccent.copy(alpha = if (style == AppUiStyle.PAPER) 1f else 0.72f)
+                else -> tokens.borderSubtle
+            }
+            val textColor = when {
+                isSelected && style == AppUiStyle.PAPER -> tokens.onAccent
+                isSelected -> activeAccent
+                else -> tokens.textSecondary
+            }
+
+            Surface(
+                shape = shape,
+                color = bgColor,
+                border = BorderStroke(1.dp, borderColor),
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .clip(shape)
+                    .clickable(role = Role.Tab) { onSelect(scope) }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    if (scope == PlanScopeFilter.ROUTINE_ONLY) {
+                        Icon(
+                            imageVector = AppIcons.Repeat,
+                            contentDescription = null,
+                            tint = textColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    Text(
+                        text = label,
+                        style = if (style == AppUiStyle.FOCUS) {
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        } else {
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        },
+                        color = textColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanDayHeader(
+    style: AppUiStyle,
+    tokens: AssistantThemeTokens,
+    day: PlanDayTimeline
+) {
+    val splitText = buildList {
+        if (day.nonRoutineCount > 0) add("${day.nonRoutineCount} зад")
+        if (day.routineCount > 0) add("${day.routineCount} рут")
+        if (day.nonRoutineCount == 0 && day.routineCount == 0 && day.completedTodayCount > 0) {
+            add("готово ${day.completedTodayCount}")
+        }
+    }.joinToString(" · ")
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(if (style == AppUiStyle.FOCUS) RoundedCornerShape(2.dp) else CircleShape)
+                .background(if (day.isToday) tokens.accentPrimary else tokens.textMuted)
+        )
+        Text(
+            text = day.header,
+            style = if (style == AppUiStyle.FOCUS) {
+                MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace)
+            } else {
+                MaterialTheme.typography.labelLarge
+            },
+            color = if (day.isToday) tokens.textPrimary else tokens.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (splitText.isNotEmpty()) {
+            Text(
+                text = if (style == AppUiStyle.FOCUS) "[$splitText]" else splitText,
+                style = if (style == AppUiStyle.FOCUS) {
+                    MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                } else {
+                    MaterialTheme.typography.labelMedium
+                },
+                color = tokens.textMuted,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -849,6 +1005,141 @@ private fun EmptyStateCard(
     }
 }
 
+private data class TaskBadge(
+    val label: String,
+    val color: Color,
+    val icon: ImageVector? = null
+)
+
+@Composable
+private fun StyledPlanTimelineCard(
+    style: AppUiStyle,
+    tokens: AssistantThemeTokens,
+    entry: PlanTimelineEntry,
+    glowProgress: Float,
+    dimProgress: Float,
+    busy: Boolean,
+    onComplete: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val task = entry.task
+    val isDone = entry.isCompletedToday
+    val isRoutine = entry.isRoutine
+
+    val routineBaseBg = when (style) {
+        AppUiStyle.FOCUS -> Color(0xFF080A0D)
+        AppUiStyle.PAPER -> Color(0xFFF1ECE3)
+        AppUiStyle.OBSIDIAN -> Color(0xFF0B0D13)
+    }
+    val doneBaseBg = when (style) {
+        AppUiStyle.PAPER -> Color(0xFFE9E4DA)
+        else -> tokens.canvas
+    }
+    val activeBaseBg = if (isRoutine) routineBaseBg else tokens.surface
+    val litBg = lerp(activeBaseBg, tokens.surfaceElevated, 0.65f * glowProgress)
+    val containerColor = lerp(litBg, doneBaseBg, 0.58f * dimProgress)
+
+    val baseBorder = if (isRoutine) tokens.borderSubtle.copy(alpha = 0.72f) else tokens.borderStrong
+    val glowAccent = if (task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) tokens.danger else tokens.accentPrimary
+    val litBorder = lerp(baseBorder, glowAccent.copy(alpha = 0.80f), glowProgress)
+    val cardBorder = lerp(litBorder, tokens.borderSubtle.copy(alpha = 0.38f), dimProgress)
+
+    val timeSourceIso = if (isDone) {
+        task.completedAtLocalIso ?: task.scheduledAtLocalIso
+    } else {
+        task.scheduledAtLocalIso
+    }
+    val taskDate = TaskOverviewOrganizer.parseTaskLocalDate(task.scheduledAtLocalIso)
+    val deadlineTag = if (!isDone) {
+        TaskOverviewOrganizer.formatDeadlineTag(task.deadlineLocalIso, taskDate)
+    } else {
+        null
+    }
+
+    val badges = buildList {
+        if (isRoutine && !isDone) {
+            add(TaskBadge("Рутина", tokens.accentSecondary, AppIcons.Repeat))
+        }
+        if (!isDone && task.status == "in_progress") {
+            val checkLabel = task.checkInAtLocalIso
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "Проверка ${TaskOverviewOrganizer.formatTimeOnly(it)}" }
+                ?: "В работе"
+            add(TaskBadge(checkLabel, tokens.accentPrimary))
+        }
+        if (deadlineTag != null) {
+            add(TaskBadge(deadlineTag, tokens.warning))
+        }
+        if (!isDone && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
+            add(TaskBadge("Важно", tokens.danger))
+        }
+        if (!isDone && (task.status == "snoozed" || task.snoozeCount > 0)) {
+            add(TaskBadge("Перенесено", tokens.textMuted))
+        }
+        if (isDone) {
+            add(TaskBadge("Готово ${TaskOverviewOrganizer.formatTimeOnly(timeSourceIso)}", tokens.success.copy(alpha = 0.85f)))
+        }
+    }
+
+    val contentAlpha = (1f - 0.50f * dimProgress).coerceIn(0.45f, 1f)
+    val effectiveTab = if (isDone) MainTab.DONE else MainTab.PLAN
+
+    when (style) {
+        AppUiStyle.OBSIDIAN -> ObsidianTaskRowCard(
+            tokens = tokens,
+            task = task,
+            tab = effectiveTab,
+            busy = busy,
+            barColor = glowAccent,
+            cardBorder = cardBorder,
+            containerColor = containerColor,
+            contentAlpha = contentAlpha,
+            isRoutine = isRoutine,
+            isCompletedDisplay = dimProgress > 0.5f,
+            showInternalBar = false,
+            timeSourceIso = task.scheduledAtLocalIso,
+            badges = badges,
+            onComplete = onComplete,
+            onCancel = onCancel
+        )
+
+        AppUiStyle.FOCUS -> FocusTimelineTaskCard(
+            tokens = tokens,
+            task = task,
+            tab = effectiveTab,
+            busy = busy,
+            railColor = glowAccent,
+            cardBorder = cardBorder,
+            containerColor = containerColor,
+            contentAlpha = contentAlpha,
+            isRoutine = isRoutine,
+            isCompletedDisplay = dimProgress > 0.5f,
+            showInternalIndicator = false,
+            timeSourceIso = task.scheduledAtLocalIso,
+            badges = badges,
+            onComplete = onComplete,
+            onCancel = onCancel
+        )
+
+        AppUiStyle.PAPER -> PaperChecklistTaskCard(
+            tokens = tokens,
+            task = task,
+            tab = effectiveTab,
+            busy = busy,
+            accentColor = glowAccent,
+            cardBorder = cardBorder,
+            containerColor = containerColor,
+            contentAlpha = contentAlpha,
+            isRoutine = isRoutine,
+            isCompletedDisplay = dimProgress > 0.5f,
+            timeSourceIso = task.scheduledAtLocalIso,
+            badges = badges,
+            onComplete = onComplete,
+            onCancel = onCancel
+        )
+    }
+}
+
 @Composable
 private fun StyledTaskRow(
     style: AppUiStyle,
@@ -860,6 +1151,7 @@ private fun StyledTaskRow(
     onComplete: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val isRoutine = TaskOverviewOrganizer.isRoutine(task)
     val barColor = when {
         tab == MainTab.DONE -> tokens.success
         tab == MainTab.MISSED -> tokens.warning
@@ -886,21 +1178,24 @@ private fun StyledTaskRow(
     }
 
     val badges = buildList {
+        if (isRoutine) {
+            add(TaskBadge("Рутина", tokens.accentSecondary, AppIcons.Repeat))
+        }
         if (tab == MainTab.PLAN && task.status == "in_progress") {
             val checkLabel = task.checkInAtLocalIso
                 ?.takeIf { it.isNotBlank() }
                 ?.let { "Проверка ${TaskOverviewOrganizer.formatTimeOnly(it)}" }
                 ?: "В работе"
-            add(checkLabel to tokens.accentPrimary)
+            add(TaskBadge(checkLabel, tokens.accentPrimary))
         }
         if (deadlineTag != null) {
-            add(deadlineTag to tokens.warning)
+            add(TaskBadge(deadlineTag, tokens.warning))
         }
         if (tab == MainTab.PLAN && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
-            add("Важно" to tokens.danger)
+            add(TaskBadge("Важно", tokens.danger))
         }
         if (tab == MainTab.PLAN && (task.status == "snoozed" || task.snoozeCount > 0)) {
-            add("Перенесено" to tokens.textMuted)
+            add(TaskBadge("Перенесено", tokens.textMuted))
         }
     }
 
@@ -912,6 +1207,11 @@ private fun StyledTaskRow(
             busy = busy,
             barColor = barColor,
             cardBorder = cardBorder,
+            containerColor = tokens.surface,
+            contentAlpha = 1f,
+            isRoutine = isRoutine,
+            isCompletedDisplay = tab == MainTab.DONE,
+            showInternalBar = true,
             timeSourceIso = timeSourceIso,
             badges = badges,
             onComplete = onComplete,
@@ -925,6 +1225,11 @@ private fun StyledTaskRow(
             busy = busy,
             railColor = barColor,
             cardBorder = cardBorder,
+            containerColor = tokens.surface,
+            contentAlpha = 1f,
+            isRoutine = isRoutine,
+            isCompletedDisplay = tab == MainTab.DONE,
+            showInternalIndicator = true,
             timeSourceIso = timeSourceIso,
             badges = badges,
             onComplete = onComplete,
@@ -938,6 +1243,10 @@ private fun StyledTaskRow(
             busy = busy,
             accentColor = barColor,
             cardBorder = cardBorder,
+            containerColor = tokens.surface,
+            contentAlpha = 1f,
+            isRoutine = isRoutine,
+            isCompletedDisplay = tab == MainTab.DONE,
             timeSourceIso = timeSourceIso,
             badges = badges,
             onComplete = onComplete,
@@ -955,26 +1264,34 @@ private fun ObsidianTaskRowCard(
     busy: Boolean,
     barColor: Color,
     cardBorder: Color,
+    containerColor: Color,
+    contentAlpha: Float,
+    isRoutine: Boolean,
+    isCompletedDisplay: Boolean,
+    showInternalBar: Boolean,
     timeSourceIso: String,
-    badges: List<Pair<String, Color>>,
+    badges: List<TaskBadge>,
     onComplete: () -> Unit,
     onCancel: () -> Unit
 ) {
-    ObsidianCard(borderColor = cardBorder) {
+    ObsidianCard(borderColor = cardBorder, containerColor = containerColor) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer { alpha = contentAlpha }
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .size(width = 3.dp, height = 36.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(barColor)
-            )
+            if (showInternalBar) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .size(width = 3.dp, height = 36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(barColor)
+                )
+            }
 
             Column(
                 modifier = Modifier.width(52.dp),
@@ -983,7 +1300,7 @@ private fun ObsidianTaskRowCard(
                 Text(
                     text = TaskOverviewOrganizer.formatTimeOnly(timeSourceIso),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (tab == MainTab.DONE) tokens.textMuted else tokens.textPrimary,
+                    color = if (isCompletedDisplay) tokens.textMuted else tokens.textPrimary,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -1002,8 +1319,14 @@ private fun ObsidianTaskRowCard(
             ) {
                 Text(
                     text = task.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (tab == MainTab.DONE) tokens.textSecondary else tokens.textPrimary,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        textDecoration = if (isCompletedDisplay) TextDecoration.LineThrough else TextDecoration.None
+                    ),
+                    color = when {
+                        isCompletedDisplay -> tokens.textMuted
+                        isRoutine -> tokens.textPrimary.copy(alpha = 0.85f)
+                        else -> tokens.textPrimary
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1012,8 +1335,13 @@ private fun ObsidianTaskRowCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        badges.forEach { (label, color) ->
-                            StatusPill(label = label, color = color, cornerRadius = 999.dp)
+                        badges.forEach { badge ->
+                            StatusPill(
+                                label = badge.label,
+                                color = badge.color,
+                                cornerRadius = 999.dp,
+                                icon = badge.icon
+                            )
                         }
                     }
                 }
@@ -1074,37 +1402,35 @@ private fun FocusTimelineTaskCard(
     busy: Boolean,
     railColor: Color,
     cardBorder: Color,
+    containerColor: Color,
+    contentAlpha: Float,
+    isRoutine: Boolean,
+    isCompletedDisplay: Boolean,
+    showInternalIndicator: Boolean,
     timeSourceIso: String,
-    badges: List<Pair<String, Color>>,
+    badges: List<TaskBadge>,
     onComplete: () -> Unit,
     onCancel: () -> Unit
 ) {
     val actionShape = RoundedCornerShape(tokens.controlCorner)
-    val railStrokeColor = tokens.borderStrong
 
-    ObsidianCard(borderColor = cardBorder) {
+    ObsidianCard(borderColor = cardBorder, containerColor = containerColor) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    val railX = 16.dp.toPx()
-                    drawLine(
-                        color = railStrokeColor,
-                        start = Offset(railX, 0f),
-                        end = Offset(railX, size.height),
-                        strokeWidth = 1.5.dp.toPx()
-                    )
-                }
-                .padding(start = 10.dp, end = 10.dp, top = 11.dp, bottom = 11.dp),
+                .graphicsLayer { alpha = contentAlpha }
+                .padding(horizontal = 10.dp, vertical = 11.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(railColor)
-            )
+            if (showInternalIndicator) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(railColor)
+                )
+            }
 
             Column(
                 modifier = Modifier.width(54.dp),
@@ -1116,7 +1442,7 @@ private fun FocusTimelineTaskCard(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = if (tab == MainTab.DONE) tokens.textMuted else tokens.textPrimary,
+                    color = if (isCompletedDisplay) tokens.textMuted else tokens.textPrimary,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -1135,8 +1461,14 @@ private fun FocusTimelineTaskCard(
             ) {
                 Text(
                     text = task.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (tab == MainTab.DONE) tokens.textSecondary else tokens.textPrimary,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        textDecoration = if (isCompletedDisplay) TextDecoration.LineThrough else TextDecoration.None
+                    ),
+                    color = when {
+                        isCompletedDisplay -> tokens.textMuted
+                        isRoutine -> tokens.textPrimary.copy(alpha = 0.84f)
+                        else -> tokens.textPrimary
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1145,8 +1477,13 @@ private fun FocusTimelineTaskCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        badges.forEach { (label, color) ->
-                            StatusPill(label = label, color = color, cornerRadius = 6.dp)
+                        badges.forEach { badge ->
+                            StatusPill(
+                                label = badge.label,
+                                color = badge.color,
+                                cornerRadius = 6.dp,
+                                icon = badge.icon
+                            )
                         }
                     }
                 }
@@ -1212,16 +1549,21 @@ private fun PaperChecklistTaskCard(
     busy: Boolean,
     accentColor: Color,
     cardBorder: Color,
+    containerColor: Color,
+    contentAlpha: Float,
+    isRoutine: Boolean,
+    isCompletedDisplay: Boolean,
     timeSourceIso: String,
-    badges: List<Pair<String, Color>>,
+    badges: List<TaskBadge>,
     onComplete: () -> Unit,
     onCancel: () -> Unit
 ) {
     val isDone = tab == MainTab.DONE
-    ObsidianCard(borderColor = cardBorder) {
+    ObsidianCard(borderColor = cardBorder, containerColor = containerColor) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer { alpha = contentAlpha }
                 .padding(horizontal = 10.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1277,9 +1619,13 @@ private fun PaperChecklistTaskCard(
                 Text(
                     text = task.title,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
+                        textDecoration = if (isCompletedDisplay) TextDecoration.LineThrough else TextDecoration.None
                     ),
-                    color = if (isDone) tokens.textMuted else tokens.textPrimary,
+                    color = when {
+                        isCompletedDisplay -> tokens.textMuted
+                        isRoutine -> tokens.textPrimary.copy(alpha = 0.85f)
+                        else -> tokens.textPrimary
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1294,8 +1640,13 @@ private fun PaperChecklistTaskCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary
                     )
-                    badges.forEach { (label, color) ->
-                        StatusPill(label = label, color = color, cornerRadius = 999.dp)
+                    badges.forEach { badge ->
+                        StatusPill(
+                            label = badge.label,
+                            color = badge.color,
+                            cornerRadius = 999.dp,
+                            icon = badge.icon
+                        )
                     }
                 }
             }
@@ -1322,21 +1673,35 @@ private fun PaperChecklistTaskCard(
 private fun StatusPill(
     label: String,
     color: Color,
-    cornerRadius: androidx.compose.ui.unit.Dp
+    cornerRadius: androidx.compose.ui.unit.Dp,
+    icon: ImageVector? = null
 ) {
     Surface(
         shape = RoundedCornerShape(cornerRadius),
         color = color.copy(alpha = 0.12f),
         border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = color,
-            maxLines = 1,
-            softWrap = false,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-        )
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = color,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = color,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 

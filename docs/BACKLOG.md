@@ -107,6 +107,7 @@
 | P-49 | Three switchable full UI styles (`Обсидиан` / `Фокус` / `Бумага`) | done | P-30, P-48 |
 | P-50 | Full-duration initial check-ins, separate `check_in_at` & canonical recurring anchor identity | done | P-34, P-39 |
 | P-51 | Unify text/tool/subagent/archivist roles on `gemini-4-hydrogen` (`medium`) & single-hop REST routing | done | P-45, P-50 |
+| P-52 | Split Plan tasks vs routine, continuous outer timeline & traveling beacon animation | done | P-48, P-49 |
 
 ---
 
@@ -1604,7 +1605,16 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Eliminate redundant `restClient.answerQuestion(...)` pre-hop in `AssistantTurnCoordinator.kt` while keeping `answerQuestion` and AppFunctions intact; update `test_smoke_and_contracts.py`, `test_interactions.py`, `test_questions.py`, `test_check_models.py`, `test_app_structure.py`, `AGENTS.md`, and `ADR-077`
 - **Verification (2026-11-27):** Backend `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **458 passed, 145 skipped** (Docker Postgres stopped locally); Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **184 passed, 0 failed, 0 skipped** across `23` JUnit files).
 
+### P-52 — Split Plan tasks vs routine, continuous outer timeline & traveling beacon animation · done
+- **Depends on:** P-48, P-49
+- [x] Extend `TaskOverviewOrganizer.kt` and `HomeTaskSpotlight.kt` to separate non-routine tasks vs routine anchors (`isRoutine`), expose `nonRoutinePlanCount` to `TodayTasksScreen.kt` / `AssistantHomeScreen.kt` / `MainActivity.kt` (`StyleNavigationBar`, Home header, `"План"` tab, `"Все"` chip), keep Today's completed tasks inline greyed out until midnight (`planDays`), and compute `todayBeaconTaskId`
+- [x] Create `AppIcons.Repeat`, `TimelineBeaconStore.kt`, and `DayTimelineBlock.kt` for continuous outside-gutter timeline rails (`>= 2` items), visual Задача vs Рутина card styling, balanced `"Пропущено [N]"` tab width, and animated traveling orb + dim/ignite transitions on completion or app reopen (`ADR-078`)
+- [x] Add/update `TaskOverviewOrganizerTest.kt`, `TimelineBeaconStoreTest.kt`, and `HomeTaskSpotlightTest.kt`
+- **Verification (2026-11-27):** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **187 passed, 0 failed, 0 skipped** across `24` JUnit files); backend unchanged.
+
 ## Session log
+
+| 2026-11-27 | Antigravity | P-52 Split Plan tasks vs routine, continuous outer timeline & traveling beacon animation | Classified routine items via `!task.recurrenceRule.isNullOrBlank()` (`TaskOverviewOrganizer.kt`, `HomeTaskSpotlight.kt`) and updated `"План"` buttons, headers, tab badges, and `"Все"` chip (`MainActivity.kt`, `AssistantHomeScreen.kt`, `TodayTasksScreen.kt`) to display non-routine task counts only alongside a `PlanScopeFilterRow` (`Все` / `Задачи` / `Рутина`) and visually distinct Задача vs Рутина cards (`AppIcons.Repeat`). Fixed `"Пропущено [N]"` tab truncation, retained Today's completed items inline in greyed-out state until midnight, replaced per-card inner rail lines with continuous outside-gutter timelines (`DayTimelineBlock.kt`), and persisted settled beacon transitions (`TimelineBeaconStore.kt`) to animate the orb sliding downward with dim/ignite card highlights on in-app completion or external reopen (`ADR-078`). Verified `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (**187 passed, 0 failed, 0 skipped** across `24` JUnit files). |
 
 | 2026-11-27 | Antigravity | P-51 Unify text/tool/subagent/archivist roles on `gemini-4-hydrogen` (`medium`) & single-hop REST routing | Verified `gemini-4-hydrogen` (`thinking_level="medium"`) live with Interactions API tool calling, `previous_interaction_id` continuation, and JSON `response_format`, then switched `MODEL_ORCHESTRATOR`, `MODEL_SUBAGENT_TUTOR`, and `MODEL_ARCHIVIST_LITE` (`config.py`, `.env.example`, `.env`, GCP `.env`) away from `gemini-3.8-flash`/`gemini-4-argon`/`gemini-3.5-flash-lite` while keeping specialized Live/TTS/embedding models unchanged (`ADR-077`). Unified `thinking_level="medium"` across `orchestrator.py`, `questions.py`, `archivist.py`, `check_models.py`, and `check_token_budget.py`, updated `prompts.py` rule 4 so REST turns answer ordinary questions and attached images directly without nested sub-calls (`prompt_char_div_4=1828`, `full_char_div_4=5137`), removed the redundant `answerQuestion` pre-hop in `AssistantTurnCoordinator.kt`, and updated `AGENTS.md` + contract/unit tests. Verified backend Ruff clean, **458 passed, 145 skipped** non-DB pytest, and Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (**184 passed, 0 failed, 0 skipped** across `23` JUnit files). |
 

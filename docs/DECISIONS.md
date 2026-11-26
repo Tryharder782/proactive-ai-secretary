@@ -836,3 +836,26 @@
 - **Verification:**
   - Backend: `ruff check .` clean (`All checks passed!`), non-DB `pytest -q` **458 passed, 145 skipped** (Docker Postgres stopped locally), `python -m scripts.check_token_budget` within all size guards (`1828 <= 1850`, `5137 <= 5650`).
   - Android: `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` (`BUILD SUCCESSFUL`, **184 passed, 0 failed, 0 skipped** across `23` JUnit files).
+
+---
+
+## ADR-078 — Plan task-vs-routine split, continuous outer timeline rail, inline completed today state & traveling beacon animation (`P-52`)
+- **Date:** 2026-11-27
+- **Status:** Accepted
+- **Context:** Owner screenshots and feedback (`02:57 JST`) identified four Tasks UI UX issues:
+  1. `"План [21]"` mixed 4 real one-off tasks with 17 weekly routine anchors (`recurrence_rule`), masking daily task load on `"План"` buttons, headers, and day chips.
+  2. `"Пропущено [1..."` truncated in `FOCUS` `TaskTabBar`.
+  3. `FocusTimelineTaskCard` painted a vertical line *inside* each rounded card, breaking across gaps and showing vertical stubs on single-item days.
+  4. Completed tasks from earlier in the day vanished straight to the `Готово` tab, eliminating intra-day progress continuity across a single chronological timeline.
+- **Decisions:**
+  - **Routine classification without backend schema changes (`TaskOverviewOrganizer.kt`, `HomeTaskSpotlight.kt`, `MainActivity.kt`, `AssistantHomeScreen.kt`):**
+    - Classify `isRoutine(task) = !task.recurrenceRule.isNullOrBlank()` (verified against live `/api/v1/tasks/overview`: weekly classes/gym carry `mon,wed`/`tue,thu`/`fri`, while one-off assignments/errands/exams have `null`).
+    - Expose `nonRoutinePlanCount`, `routinePlanCount`, `filteredNonRoutineCount`, `filteredRoutineCount`, `DayChip.nonRoutineCount`/`routineCount`, chronological `planDays: List<PlanDayTimeline>`, and `todayBeaconTaskId` (`in_progress` > active/due > next uncompleted today > `null`).
+    - Show only non-routine task counts on the bottom `"План"`/`"Задачи"` nav badge (`StyleNavigationBar`), Home header `"План"` pill/badge, `"План"` tab badge, and `"Все"` chip, plus a 3-way `PlanScopeFilterRow` (`Все` / `Задачи · N` / `Рутина · M`) and per-day split summary in `PlanDayHeader`.
+    - Retain Today's `completed` items inline in `planDays` (sorted chronologically with uncompleted Today items) until calendar midnight (`scheduledDate == today || completedDate == today`), while keeping prior days' completed items solely in `doneByDay`.
+  - **Continuous outer timeline & GPU-accelerated traveling beacon animation (`AppIcons.kt`, `TimelineBeaconStore.kt`, `DayTimelineBlock.kt`, `TodayTasksScreen.kt`):**
+    - Add `AppIcons.Repeat` for compact Routine pills and visually distinguish Задачи (stronger border, primary surface) from Рутина (calmer recessed surface, `Repeat` badge, hollow timeline ring).
+    - Move the timeline gutter (`22–26.dp`) outside rounded cards in `DayTimelineBlock` using `LayoutCoordinates.localPositionOf` inside one day block per `LazyColumn` item, drawing a continuous rail for `>= 2` entries (none for 1-item days) and a `Success -> AccentPrimary` progress trail up to the active beacon.
+    - Persist the settled beacon snapshot `(todayDateIso, taskId)` via `TimelineBeaconStore` (`SharedPreferences`) and drive `beaconY`, `transitionProgress`, and `departingTaskId` across both in-app actions and app re-open after external task confirmation: old task smoothly extinguishes and greys out (`graphicsLayer` alpha `1f -> 0.50f` + strikethrough), orb glides smoothly downward, and target task illuminates.
+    - Rebalance `TaskTabBar` weights (`0.88–0.94` / `0.94` / `1.24–1.26`) so `"Пропущено [N]"` renders untruncated across all styles.
+- **Verification:** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` (`BUILD SUCCESSFUL`, **187 passed, 0 failed, 0 skipped** across `24` JUnit files including `TaskOverviewOrganizerTest`, `TimelineBeaconStoreTest`, and `HomeTaskSpotlightTest`); backend unchanged.

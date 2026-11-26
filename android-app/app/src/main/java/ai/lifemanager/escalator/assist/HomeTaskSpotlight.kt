@@ -21,7 +21,9 @@ object HomeTaskSpotlight {
         val doneTodayCount: Int,
         val totalTodayCount: Int,
         val greeting: String,
-        val todayShortLabel: String
+        val todayShortLabel: String,
+        val nonRoutinePlanCount: Int = planCount,
+        val routinePlanCount: Int = 0
     )
 
     fun greetingForHour(hour: Int): String = when (hour) {
@@ -55,7 +57,9 @@ object HomeTaskSpotlight {
                 doneTodayCount = 0,
                 totalTodayCount = 0,
                 greeting = greeting,
-                todayShortLabel = todayShortLabel
+                todayShortLabel = todayShortLabel,
+                nonRoutinePlanCount = 0,
+                routinePlanCount = 0
             )
         }
 
@@ -90,7 +94,9 @@ object HomeTaskSpotlight {
             doneTodayCount = doneTodayCount,
             totalTodayCount = doneTodayCount + remainingTodayCount,
             greeting = greeting,
-            todayShortLabel = todayShortLabel
+            todayShortLabel = todayShortLabel,
+            nonRoutinePlanCount = organized.nonRoutinePlanCount,
+            routinePlanCount = organized.routinePlanCount
         )
     }
 

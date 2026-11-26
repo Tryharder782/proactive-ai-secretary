@@ -294,7 +294,7 @@ fun AssistantHomeScreen(
                 if (style != AppUiStyle.OBSIDIAN && !imeOpen) {
                     StyleNavigationBar(
                         current = AppNavDestination.HOME,
-                        activeTaskCount = summary.activeCount,
+                        activeTaskCount = summary.nonRoutinePlanCount,
                         setupNeedsAttention = !coreSetupComplete,
                         onSelect = { dest ->
                             when (dest) {
@@ -428,9 +428,9 @@ private fun FocusHomeHeader(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 val badgeText = if (summary.activeCount > 0) {
-                    "АКТ ${summary.activeCount} · ПЛАН ${summary.planCount}"
+                    "АКТ ${summary.activeCount} · ПЛАН ${summary.nonRoutinePlanCount}"
                 } else {
-                    "ПЛАН ${summary.planCount}"
+                    "ПЛАН ${summary.nonRoutinePlanCount}"
                 }
                 Text(
                     text = badgeText,
@@ -501,7 +501,7 @@ private fun PaperHomeHeader(
                 val pillLabel = if (summary.totalTodayCount > 0) {
                     "Сегодня ${summary.doneTodayCount}/${summary.totalTodayCount}"
                 } else {
-                    "План · ${summary.planCount}"
+                    "План · ${summary.nonRoutinePlanCount}"
                 }
                 Text(
                     text = pillLabel,
