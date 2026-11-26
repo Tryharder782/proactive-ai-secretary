@@ -1,4 +1,4 @@
-# Current checkpoint — 2026-11-26
+# Current checkpoint — 2026-11-27
 
 Read `AGENTS.md`, this file, then the relevant ticket in `BACKLOG.md`. This checkpoint is for a new
 agent without the previous chat. Do not restart the old audit or redo completed implementations.
@@ -7,7 +7,7 @@ Keep this file current at the next handoff.
 
 ## Resume here
 
-**Installed clean signed debug APK `695db3a6430ce160a1810b4f05e79103357d7d19` (`P-49`: 3 switchable full UI styles `Обсидиан` / `Фокус` / `Бумага`, `SOURCE_DIRTY=false`, SHA-256 `A7A3BCF36D0F33B25C880A145221EBFE87339D343F5D792177BB91A6B6A2E61B`) onto `device-serial` via `adb install -r` (GCP API remains at compatible `cbee3707d739c8843554ab8cc773b2d48dd0607a` / `rollback-P48-cbee370`), awaiting short owner phone test (`P-45`–`P-49`).**
+**P-50 (`3e78f5673d4d3d53baf9fdc555f5a5c139209226`) deployed to GCP (`rollback-P50-3e78f56` preserved, migration `015_task_checkin_and_anchor_identity.sql` applied cleanly, `10` poisoned future duplicate rows deleted from `proactive_ai_db`). Built clean signed debug APK (`3e78f5673d4d3d53baf9fdc555f5a5c139209226`, `SOURCE_DIRTY=false`, SHA-256 `55092A2F2823E55AA5A4AB4573056D14C2D7E3AD0E869291E51F81B5EE194CA0`, signing cert `<debug-signing-cert-sha256>`). USB phone `device-serial` was disconnected (`adb devices -l` empty), so `device-serial` remains on `P-49` (`695db3a6430ce160a1810b4f05e79103357d7d19`) — install the built `P-50` APK once USB is reconnected, then run a short owner phone test (`P-45`–`P-50`).**
 `P-14` (`MainActivity` & invocation reopen), `P-43` (voice shifts), and `P-41`/`P-42` (heads-up nudge & Start -> Check-in) are verified on phone (`2026-11-22`).
 P-26 (cold API startup deployment readiness) is also eligible (`todo`) when updating the API container.
 P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open acceptance gates.
@@ -47,26 +47,28 @@ P-10 is not eligible until P-17 acceptance is done. P-11/P-29 remain open accept
   - **External API**: `/healthz` 200, `/api/v1/system/status` = `52f5537f264c81212a5ddb164017328435dcb51b`, `/api/v1/persona` = `Алекс`, `/api/v1/schedule/anchors` = `9` anchors, `/api/v1/schedule/plan` & `/briefing` 200 OK; rollback preserved at `rollback-Phase7-52f5537`.
   - **Phone voice & UI batch**: `8` observed turns (`0` interrupted, `0` failed; `socket_to_provider_ready` p50 `463ms`, `provider_eos_notice_to_first_render` p50 `1422ms`, `first_received_to_first_render` p50 `169ms`). `plan_schedule` (Mon anchors + evening free window `11ms`, sleep-window guard for `01:00` Project `5ms` with no `01:00` task created), `create_task` daily `Растяжка` at `22:00` (`127ms`), and `complete_task` (`122ms`, `10m`) all succeeded (`is_error=False`) and auto-materialized `2026-11-14T22:00+09:00` (`recurrence_rule=daily`). `GET /api/v1/tasks/today` & `/briefing` 200 OK from phone.
 - Earlier verified in `d88a56d` live GCP + phone batch (`device-serial`): **P-12 (`done`)**, Incognito blackout notice & close/reopen state reset, voice interruption (`speech_start` -> `response_interrupted`).
-- Remaining `P-13`/`P-45`–`P-49` gate: owner phone confirmation of all 3 switchable UI styles (`Обсидиан` / `Фокус` / `Бумага` in Settings -> `Стиль интерфейса`) alongside unified Power Button streaming voice dictation without start/end beeps, drag-to-fullscreen overlay expand & unclipped scrollable replies, structured 3-tab weekly Tasks screen (`План` / `Готово` / `Пропущено`), `"Спросить об экране"` chip, Markdown + `"Озвучить"`, and Home idle/Mic flow.
+- Verified in `3e78f56` live GCP deployment (`P-50`, `2026-11-27`): migration `015_task_checkin_and_anchor_identity.sql` applied cleanly (`checksum e94bd67df8d0474e5caf586d2b4a52dde8824ca0fcb4a3253949df7739ce3a0f`), `10` poisoned future recurring clones deleted from `proactive_ai_db` (`rollback-P50-3e78f56` + `pre_deploy_db.sql.gz` preserved), `/healthz` `200`, `/api/v1/system/status` = `3e78f5673d4d3d53baf9fdc555f5a5c139209226` (`google_genai_version=2.34.0`), `/internal/diagnostics/recent` `401` unauth / `200` internal token, and `/api/v1/tasks/overview?days_back=1&days_ahead=7` returning zero future duplicates across `2026-11-27`–`2026-12-03` with `Экзамен: Labor Economics` intact.
+- Remaining `P-13`/`P-45`–`P-50` gate: install the clean `P-50` APK (`3e78f56`) onto `device-serial` once USB is reconnected, then confirm `"Начал"` schedules check-ins at full expected duration / scheduled class end without premature midpoint alarms or UI cloning (`"Проверка HH:MM"` badge; shorter check-ins only via explicit postpone), alongside all 3 switchable UI styles (`Обсидиан` / `Фокус` / `Бумага` in Settings -> `Стиль интерфейса`), unified Power Button streaming voice dictation without start/end beeps, drag-to-fullscreen overlay expand & unclipped scrollable replies, structured 3-tab weekly Tasks screen (`План` / `Готово` / `Пропущено`), `"Спросить об экране"` chip, Markdown + `"Озвучить"`, and Home idle/Mic flow.
 
 ## Verified application/deployment state
 
 | Item | Current verified value |
 |---|---|
-| Deployed GCP API revision | `cbee3707d739c8843554ab8cc773b2d48dd0607a` (unchanged by Android-only `P-49`) |
-| Latest docs/checkpoint update | `P-49` (`695db3a`): clean signed APK installed via USB onto `device-serial` |
-| Installed APK source revision on `device-serial` | `695db3a6430ce160a1810b4f05e79103357d7d19` (`SOURCE_DIRTY=false`) |
-| APK SHA-256 (`695db3a`) | `A7A3BCF36D0F33B25C880A145221EBFE87339D343F5D792177BB91A6B6A2E61B` |
+| Deployed GCP API revision | `3e78f5673d4d3d53baf9fdc555f5a5c139209226` (rollback `/home/deploy/rollback-P50-3e78f56`, prior image `sha256:50281830288df3df8e15caf453884a68752c6da00324b38947a78109f6fdbbb3`) |
+| Latest docs/checkpoint update | `P-50` (`3e78f56`): backend deployed + DB cleaned, clean signed APK built (awaiting USB phone reconnect to install) |
+| Built clean APK source revision (local) | `3e78f5673d4d3d53baf9fdc555f5a5c139209226` (`SOURCE_DIRTY=false`, `android-app/app/build/outputs/apk/debug/app-debug.apk`) |
+| Built clean APK SHA-256 (`3e78f56`) | `55092A2F2823E55AA5A4AB4573056D14C2D7E3AD0E869291E51F81B5EE194CA0` |
+| Installed APK source revision on `device-serial` | `695db3a6430ce160a1810b4f05e79103357d7d19` (`P-49`, SHA-256 `A7A3BCF36D0F33B25C880A145221EBFE87339D343F5D792177BB91A6B6A2E61B`; device offline during `P-50`) |
 | Signing certificate SHA-256 | `<debug-signing-cert-sha256>` |
-| Phone | Android 16 test device (`device-serial`), Android 16 / API 36 |
+| Phone | Android 16 test device (`device-serial`), Android 16 / API 36 (not connected via USB during `P-50`) |
 | SDK | `google-genai==2.34.0` |
 | Public API | `https://api.example.com` |
 | Branch/workspace | `main`, `E:\Projects for myself\assistant secretary` |
 
-Phone data (`firstInstallTime=2026-11-08 01:29:39`, `lastUpdateTime=2026-11-26 10:30:31`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were preserved across `adb install -r` (on-device `sha256sum`: `a7a3bcf36d0f33b25c880a145221ebfe87339d343f5d792177bb91a6b6a2e61b` verified). No background job or partially executed command is being handed off.
+Phone data (`firstInstallTime=2026-11-08 01:29:39`, `lastUpdateTime=2026-11-26 10:30:31`), `RECORD_AUDIO`, and `POST_NOTIFICATIONS` were last verified preserved on `695db3a`; USB install of `3e78f56` was skipped because `adb devices -l` returned no connected device. No background job or partially executed command is being handed off.
 
-Last local backend checks (`P-48`, `cbee370` — untouched in `P-49`): Ruff clean (`All checks passed!`), non-DB backend `pytest -q` **458 passed, 144 skipped** (local Docker Postgres stopped).
-Latest Android verification (`P-49`, `695db3a`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **182 passed, 0 failed, 0 skipped** across `22` JUnit files), cleanly rebuilt `695db3a` debug APK (`app-debug.apk`, SHA-256 `A7A3BCF36D0F33B25C880A145221EBFE87339D343F5D792177BB91A6B6A2E61B`, `SOURCE_DIRTY=false`) verified with `apksigner` (`75c1ed91...`), and installed onto `device-serial` (`adb install -r`). Owner UI & voice phone test pending.
+Last local backend checks (`P-50`, `3e78f56`): Ruff clean (`All checks passed!`), non-DB `pytest -q` **458 passed, 145 skipped** (local Docker Postgres stopped; `015` migration and production DB cleanup verified on GCP).
+Latest Android verification (`P-50`, `3e78f56`): `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **184 passed, 0 failed, 0 skipped** across `23` JUnit files), cleanly built `3e78f56` debug APK (`app-debug.apk`, SHA-256 `55092A2F2823E55AA5A4AB4573056D14C2D7E3AD0E869291E51F81B5EE194CA0`, `SOURCE_DIRTY=false`, `SOURCE_REVISION=3e78f5673d4d3d53baf9fdc555f5a5c139209226`) verified with `apksigner` (`75c1ed91...`). Local DB PostgreSQL integration tests and phone `adb install -r` remain physically unverified until Docker / USB are available.
 Earlier native/platform tests are in the session log; do not repeat them for unchanged code.
 One minimal provider setup accepted the new input-ASR fields; no audio/generation input was sent.
 Subsequent real phone questions verified the normal city/food behavior. The app is **not declared beta**.
