@@ -41,9 +41,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,7 +68,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -186,9 +192,9 @@ fun TodayTasksScreen(
                             horizontal = metrics.horizontalPadding,
                             vertical = metrics.verticalPadding
                         ),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.Top
                     ) {
-                        item {
+                        item(key = "tasks-header", contentType = "header") {
                             TasksHeader(
                                 style = style,
                                 tokens = tokens,
@@ -200,19 +206,13 @@ fun TodayTasksScreen(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
                                     showHistorySheet = true
-                                }
-                            )
-                        }
-
-                        item {
-                            FleetingThinkingBar(
-                                active = busy && !isPullRefreshing,
-                                flareKey = overview?.tasks?.size
+                                },
+                                modifier = Modifier.padding(bottom = 12.dp)
                             )
                         }
 
                         if (organized == null) {
-                            item {
+                            item(key = "tasks-empty-loading", contentType = "state") {
                                 ObsidianCard {
                                     Text(
                                         text = if (busy) "Загружаю задачи…" else "Не удалось получить список задач.",
@@ -223,7 +223,7 @@ fun TodayTasksScreen(
                                 }
                             }
                         } else {
-                            item {
+                            item(key = "weekday-strip", contentType = "weekday-strip") {
                                 WeekdayFilterStrip(
                                     style = style,
                                     tokens = tokens,
@@ -234,11 +234,12 @@ fun TodayTasksScreen(
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                         selectedPlanDate = date
-                                    }
+                                    },
+                                    modifier = Modifier.padding(bottom = 12.dp)
                                 )
                             }
 
-                            item {
+                            item(key = "scope-filter", contentType = "scope-filter") {
                                 PlanScopeFilterRow(
                                     style = style,
                                     tokens = tokens,
@@ -250,12 +251,13 @@ fun TodayTasksScreen(
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                         planScopeFilter = scope
-                                    }
+                                    },
+                                    modifier = Modifier.padding(bottom = 12.dp)
                                 )
                             }
 
                             if (organized.planDays.isEmpty()) {
-                                item {
+                                item(key = "plan-empty", contentType = "empty-state") {
                                     val (emptyTitle, emptySub) = when {
                                         planScopeFilter == PlanScopeFilter.TASKS_ONLY ->
                                             "Отдельных задач нет" to "На выбранные дни осталась только рутина, или все задачи уже сделаны."
@@ -273,29 +275,72 @@ fun TodayTasksScreen(
                                 }
                             } else {
                                 organized.planDays.forEach { day ->
-                                    item(key = "plan-hdr-${day.date}") {
+                                    item(key = "plan-hdr-${day.date}", contentType = "day-header") {
                                         PlanDayHeader(
                                             style = style,
                                             tokens = tokens,
-                                            day = day
+                                            day = day,
+                                            modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)
                                         )
                                     }
-                                    item(key = "plan-day-${day.date}") {
-                                        DayTimelineBlock(
-                                            day = day,
-                                            style = style,
-                                            tokens = tokens,
-                                            persistedPreviousSnapshot = persistedBeaconSnapshot,
-                                            onBeaconSettled = { dateIso, taskId ->
-                                                TimelineBeaconStore.save(context, dateIso, taskId)
-                                            }
-                                        ) { entry, glowProgress, dimProgress ->
-                                            StyledPlanTimelineCard(
+                                    if (day.isToday) {
+                                        item(key = "plan-day-${day.date}", contentType = "today-timeline") {
+                                            DayTimelineBlock(
+                                                day = day,
                                                 style = style,
                                                 tokens = tokens,
+                                                persistedPreviousSnapshot = persistedBeaconSnapshot,
+                                                onBeaconSettled = { dateIso, taskId ->
+                                                    TimelineBeaconStore.save(context, dateIso, taskId)
+                                                },
+                                                modifier = Modifier.padding(bottom = 12.dp)
+                                            ) { entry, glowProgress, dimProgress ->
+                                                StyledPlanTimelineCard(
+                                                    style = style,
+                                                    tokens = tokens,
+                                                    entry = entry,
+                                                    glowProgress = glowProgress,
+                                                    dimProgress = dimProgress,
+                                                    busy = busy,
+                                                    onComplete = {
+                                                        requestComplete(
+                                                            task = entry.task,
+                                                            onNeedsConfirm = {
+                                                                confirmNote = ""
+                                                                confirmingTask = it
+                                                            },
+                                                            onDirectComplete = {
+                                                                if (style != AppUiStyle.OBSIDIAN) {
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                }
+                                                                onCompleteTask(it, null)
+                                                            }
+                                                        )
+                                                    },
+                                                    onCancel = {
+                                                        if (style != AppUiStyle.OBSIDIAN) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        }
+                                                        onCancelTask(entry.task)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        val dayEntries = day.entries
+                                        val totalEntries = dayEntries.size
+                                        itemsIndexed(
+                                            items = dayEntries,
+                                            key = { _, entry -> "plan-entry-${day.date}-${entry.task.id}" },
+                                            contentType = { _, entry -> if (entry.isRoutine) "plan-routine" else "plan-task" }
+                                        ) { index, entry ->
+                                            StaticTimelineEntryRow(
                                                 entry = entry,
-                                                glowProgress = glowProgress,
-                                                dimProgress = dimProgress,
+                                                style = style,
+                                                tokens = tokens,
+                                                isFirst = index == 0,
+                                                isLast = index == totalEntries - 1,
+                                                totalCount = totalEntries,
                                                 busy = busy,
                                                 onComplete = {
                                                     requestComplete(
@@ -326,6 +371,16 @@ fun TodayTasksScreen(
                         }
                     }
                 }
+
+                FleetingThinkingBar(
+                    active = busy && !isPullRefreshing,
+                    flareKey = null,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .widthIn(max = metrics.maxContentWidth)
+                        .padding(horizontal = metrics.horizontalPadding)
+                )
             }
         }
 
@@ -388,14 +443,15 @@ private fun TasksHeader(
     organized: TaskOverviewOrganizer.Organized?,
     showBackButton: Boolean,
     onBack: () -> Unit,
-    onOpenHistory: () -> Unit
+    onOpenHistory: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val iconShape = if (style == AppUiStyle.FOCUS) RoundedCornerShape(tokens.controlCorner) else CircleShape
     val iconSize = if (style == AppUiStyle.OBSIDIAN) 38.dp else 48.dp
     val hasMissed = (organized?.missedCount ?: 0) > 0
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -475,14 +531,15 @@ private fun WeekdayFilterStrip(
     tokens: AssistantThemeTokens,
     chips: List<TaskOverviewOrganizer.DayChip>,
     selectedDate: LocalDate?,
-    onSelectDate: (LocalDate?) -> Unit
+    onSelectDate: (LocalDate?) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val allChip = chips.firstOrNull { it.date == null }
     val dayChips = chips.filter { it.date != null }
     val capsuleShape = RoundedCornerShape(if (style == AppUiStyle.FOCUS) 10.dp else 14.dp)
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -645,7 +702,8 @@ private fun PlanScopeFilterRow(
     selected: PlanScopeFilter,
     totalNonRoutine: Int,
     totalRoutine: Int,
-    onSelect: (PlanScopeFilter) -> Unit
+    onSelect: (PlanScopeFilter) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val options = listOf(
         PlanScopeFilter.ALL to "Все",
@@ -659,7 +717,7 @@ private fun PlanScopeFilterRow(
         shape = trackShape,
         color = if (style == AppUiStyle.PAPER) tokens.surfaceElevated else tokens.surface,
         border = BorderStroke(1.dp, tokens.borderSubtle),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
@@ -747,12 +805,13 @@ private fun PlanScopeFilterRow(
 private fun PlanDayHeader(
     style: AppUiStyle,
     tokens: AssistantThemeTokens,
-    day: PlanDayTimeline
+    day: PlanDayTimeline,
+    modifier: Modifier = Modifier
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp)
+        modifier = modifier.fillMaxWidth()
     ) {
         Box(
             modifier = Modifier
@@ -806,6 +865,107 @@ private data class TaskBadge(
 )
 
 @Composable
+private fun StaticTimelineEntryRow(
+    entry: PlanTimelineEntry,
+    style: AppUiStyle,
+    tokens: AssistantThemeTokens,
+    isFirst: Boolean,
+    isLast: Boolean,
+    totalCount: Int,
+    busy: Boolean,
+    onComplete: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val gutterWidth = when (style) {
+        AppUiStyle.FOCUS -> 26.dp
+        AppUiStyle.OBSIDIAN -> 24.dp
+        AppUiStyle.PAPER -> 22.dp
+    }
+    val bottomGap = if (isLast) 12.dp else 10.dp
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val bottomGapPx = bottomGap.toPx()
+                val cardHeight = (size.height - bottomGapPx).coerceAtLeast(0f)
+                val centerY = cardHeight / 2f
+                val railX = gutterWidth.toPx() / 2f
+
+                if (totalCount >= 2) {
+                    val lineColor = tokens.borderSubtle.copy(alpha = 0.85f)
+                    val strokePx = 2.dp.toPx()
+                    if (!isFirst) {
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(railX, 0f),
+                            end = Offset(railX, centerY),
+                            strokeWidth = strokePx,
+                            cap = StrokeCap.Butt
+                        )
+                    }
+                    if (!isLast) {
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(railX, centerY),
+                            end = Offset(railX, size.height),
+                            strokeWidth = strokePx,
+                            cap = StrokeCap.Butt
+                        )
+                    }
+                }
+
+                val center = Offset(railX, centerY)
+                if (entry.isRoutine) {
+                    drawCircle(
+                        color = tokens.canvas,
+                        radius = 4.8.dp.toPx(),
+                        center = center
+                    )
+                    drawCircle(
+                        color = tokens.accentSecondary.copy(alpha = 0.72f),
+                        radius = 4.8.dp.toPx(),
+                        center = center,
+                        style = Stroke(width = 1.9.dp.toPx())
+                    )
+                } else {
+                    val dotColor = if (entry.task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
+                        tokens.danger.copy(alpha = 0.85f)
+                    } else {
+                        tokens.accentPrimary.copy(alpha = 0.68f)
+                    }
+                    drawCircle(
+                        color = tokens.canvas,
+                        radius = 5.5.dp.toPx(),
+                        center = center
+                    )
+                    drawCircle(
+                        color = dotColor,
+                        radius = 4.5.dp.toPx(),
+                        center = center
+                    )
+                }
+            }
+            .padding(bottom = bottomGap),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Spacer(modifier = Modifier.width(gutterWidth))
+        Box(modifier = Modifier.weight(1f)) {
+            StyledPlanTimelineCard(
+                style = style,
+                tokens = tokens,
+                entry = entry,
+                glowProgress = 0f,
+                dimProgress = 0f,
+                busy = busy,
+                onComplete = onComplete,
+                onCancel = onCancel
+            )
+        }
+    }
+}
+
+@Composable
 private fun StyledPlanTimelineCard(
     style: AppUiStyle,
     tokens: AssistantThemeTokens,
@@ -830,48 +990,35 @@ private fun StyledPlanTimelineCard(
         else -> tokens.canvas
     }
     val activeBaseBg = if (isRoutine) routineBaseBg else tokens.surface
-    val litBg = lerp(activeBaseBg, tokens.surfaceElevated, 0.65f * glowProgress)
-    val containerColor = lerp(litBg, doneBaseBg, 0.58f * dimProgress)
+    val litBg = if (glowProgress > 0f) lerp(activeBaseBg, tokens.surfaceElevated, 0.65f * glowProgress) else activeBaseBg
+    val containerColor = if (dimProgress > 0f) lerp(litBg, doneBaseBg, 0.58f * dimProgress) else litBg
 
     val baseBorder = if (isRoutine) tokens.borderSubtle.copy(alpha = 0.72f) else tokens.borderStrong
     val glowAccent = if (task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) tokens.danger else tokens.accentPrimary
-    val litBorder = lerp(baseBorder, glowAccent.copy(alpha = 0.80f), glowProgress)
-    val cardBorder = lerp(litBorder, tokens.borderSubtle.copy(alpha = 0.38f), dimProgress)
+    val litBorder = if (glowProgress > 0f) lerp(baseBorder, glowAccent.copy(alpha = 0.80f), glowProgress) else baseBorder
+    val cardBorder = if (dimProgress > 0f) lerp(litBorder, tokens.borderSubtle.copy(alpha = 0.38f), dimProgress) else litBorder
 
-    val timeSourceIso = if (isDone) {
-        task.completedAtLocalIso ?: task.scheduledAtLocalIso
-    } else {
-        task.scheduledAtLocalIso
-    }
-    val taskDate = TaskOverviewOrganizer.parseTaskLocalDate(task.scheduledAtLocalIso)
-    val deadlineTag = if (!isDone) {
-        TaskOverviewOrganizer.formatDeadlineTag(task.deadlineLocalIso, taskDate)
-    } else {
-        null
-    }
-
-    val badges = buildList {
-        if (isRoutine && !isDone) {
-            add(TaskBadge("Рутина", tokens.accentSecondary, AppIcons.Repeat))
-        }
-        if (!isDone && task.status == "in_progress") {
-            val checkLabel = task.checkInAtLocalIso
-                ?.takeIf { it.isNotBlank() }
-                ?.let { "Проверка ${TaskOverviewOrganizer.formatTimeOnly(it)}" }
-                ?: "В работе"
-            add(TaskBadge(checkLabel, tokens.accentPrimary))
-        }
-        if (deadlineTag != null) {
-            add(TaskBadge(deadlineTag, tokens.warning))
-        }
-        if (!isDone && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
-            add(TaskBadge("Важно", tokens.danger))
-        }
-        if (!isDone && (task.status == "snoozed" || task.snoozeCount > 0)) {
-            add(TaskBadge("Перенесено", tokens.textMuted))
-        }
-        if (isDone) {
-            add(TaskBadge("Готово ${TaskOverviewOrganizer.formatTimeOnly(timeSourceIso)}", tokens.success.copy(alpha = 0.85f)))
+    val badges = remember(entry, tokens) {
+        buildList {
+            if (isRoutine && !isDone) {
+                add(TaskBadge("Рутина", tokens.accentSecondary, AppIcons.Repeat))
+            }
+            entry.checkInLabel?.let { label ->
+                add(TaskBadge(label, tokens.accentPrimary))
+            }
+            entry.deadlineTag?.let { tag ->
+                add(TaskBadge(tag, tokens.warning))
+            }
+            if (!isDone && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
+                add(TaskBadge("Важно", tokens.danger))
+            }
+            if (!isDone && (task.status == "snoozed" || task.snoozeCount > 0)) {
+                add(TaskBadge("Перенесено", tokens.textMuted))
+            }
+            if (isDone) {
+                val doneTime = entry.completedTimeLabel ?: entry.scheduledTimeLabel
+                add(TaskBadge("Готово $doneTime", tokens.success.copy(alpha = 0.85f)))
+            }
         }
     }
 
@@ -891,7 +1038,8 @@ private fun StyledPlanTimelineCard(
             isRoutine = isRoutine,
             isCompletedDisplay = dimProgress > 0.5f,
             showInternalBar = false,
-            timeSourceIso = task.scheduledAtLocalIso,
+            timeLabel = entry.scheduledTimeLabel,
+            durationLabel = entry.durationLabel,
             badges = badges,
             onComplete = onComplete,
             onCancel = onCancel
@@ -909,7 +1057,8 @@ private fun StyledPlanTimelineCard(
             isRoutine = isRoutine,
             isCompletedDisplay = dimProgress > 0.5f,
             showInternalIndicator = false,
-            timeSourceIso = task.scheduledAtLocalIso,
+            timeLabel = entry.scheduledTimeLabel,
+            durationLabel = entry.durationLabel,
             badges = badges,
             onComplete = onComplete,
             onCancel = onCancel
@@ -926,7 +1075,8 @@ private fun StyledPlanTimelineCard(
             contentAlpha = contentAlpha,
             isRoutine = isRoutine,
             isCompletedDisplay = dimProgress > 0.5f,
-            timeSourceIso = task.scheduledAtLocalIso,
+            timeLabel = entry.scheduledTimeLabel,
+            durationLabel = entry.durationLabel,
             badges = badges,
             onComplete = onComplete,
             onCancel = onCancel
@@ -964,32 +1114,35 @@ private fun StyledTaskRow(
     } else {
         task.scheduledAtLocalIso
     }
-    val taskDate = TaskOverviewOrganizer.parseTaskLocalDate(task.scheduledAtLocalIso)
-    val deadlineTag = if (tab == MainTab.PLAN) {
-        TaskOverviewOrganizer.formatDeadlineTag(task.deadlineLocalIso, taskDate)
-    } else {
-        null
-    }
-
-    val badges = buildList {
-        if (isRoutine) {
-            add(TaskBadge("Рутина", tokens.accentSecondary, AppIcons.Repeat))
+    val timeLabel = remember(task.id, timeSourceIso) { TaskOverviewOrganizer.formatTimeOnly(timeSourceIso) }
+    val durationLabel = remember(task.durationMin) { TaskOverviewOrganizer.formatDuration(task.durationMin) }
+    val badges = remember(task, tab, tokens) {
+        val taskDate = TaskOverviewOrganizer.parseTaskLocalDate(task.scheduledAtLocalIso)
+        val deadlineTag = if (tab == MainTab.PLAN) {
+            TaskOverviewOrganizer.formatDeadlineTag(task.deadlineLocalIso, taskDate)
+        } else {
+            null
         }
-        if (tab == MainTab.PLAN && task.status == "in_progress") {
-            val checkLabel = task.checkInAtLocalIso
-                ?.takeIf { it.isNotBlank() }
-                ?.let { "Проверка ${TaskOverviewOrganizer.formatTimeOnly(it)}" }
-                ?: "В работе"
-            add(TaskBadge(checkLabel, tokens.accentPrimary))
-        }
-        if (deadlineTag != null) {
-            add(TaskBadge(deadlineTag, tokens.warning))
-        }
-        if (tab == MainTab.PLAN && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
-            add(TaskBadge("Важно", tokens.danger))
-        }
-        if (tab == MainTab.PLAN && (task.status == "snoozed" || task.snoozeCount > 0)) {
-            add(TaskBadge("Перенесено", tokens.textMuted))
+        buildList {
+            if (isRoutine) {
+                add(TaskBadge("Рутина", tokens.accentSecondary, AppIcons.Repeat))
+            }
+            if (tab == MainTab.PLAN && task.status == "in_progress") {
+                val checkLabel = task.checkInAtLocalIso
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { "Проверка ${TaskOverviewOrganizer.formatTimeOnly(it)}" }
+                    ?: "В работе"
+                add(TaskBadge(checkLabel, tokens.accentPrimary))
+            }
+            if (deadlineTag != null) {
+                add(TaskBadge(deadlineTag, tokens.warning))
+            }
+            if (tab == MainTab.PLAN && task.escalationLevel == EscalationLevel.FULLSCREEN_LOCK) {
+                add(TaskBadge("Важно", tokens.danger))
+            }
+            if (tab == MainTab.PLAN && (task.status == "snoozed" || task.snoozeCount > 0)) {
+                add(TaskBadge("Перенесено", tokens.textMuted))
+            }
         }
     }
 
@@ -1006,7 +1159,8 @@ private fun StyledTaskRow(
             isRoutine = isRoutine,
             isCompletedDisplay = tab == MainTab.DONE,
             showInternalBar = true,
-            timeSourceIso = timeSourceIso,
+            timeLabel = timeLabel,
+            durationLabel = durationLabel,
             badges = badges,
             onComplete = onComplete,
             onCancel = onCancel
@@ -1024,7 +1178,8 @@ private fun StyledTaskRow(
             isRoutine = isRoutine,
             isCompletedDisplay = tab == MainTab.DONE,
             showInternalIndicator = true,
-            timeSourceIso = timeSourceIso,
+            timeLabel = timeLabel,
+            durationLabel = durationLabel,
             badges = badges,
             onComplete = onComplete,
             onCancel = onCancel
@@ -1041,7 +1196,8 @@ private fun StyledTaskRow(
             contentAlpha = 1f,
             isRoutine = isRoutine,
             isCompletedDisplay = tab == MainTab.DONE,
-            timeSourceIso = timeSourceIso,
+            timeLabel = timeLabel,
+            durationLabel = durationLabel,
             badges = badges,
             onComplete = onComplete,
             onCancel = onCancel
@@ -1063,7 +1219,8 @@ private fun ObsidianTaskRowCard(
     isRoutine: Boolean,
     isCompletedDisplay: Boolean,
     showInternalBar: Boolean,
-    timeSourceIso: String,
+    timeLabel: String,
+    durationLabel: String,
     badges: List<TaskBadge>,
     onComplete: () -> Unit,
     onCancel: () -> Unit
@@ -1092,14 +1249,14 @@ private fun ObsidianTaskRowCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = TaskOverviewOrganizer.formatTimeOnly(timeSourceIso),
+                    text = timeLabel,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = if (isCompletedDisplay) tokens.textMuted else tokens.textPrimary,
                     maxLines = 1,
                     softWrap = false
                 )
                 Text(
-                    text = TaskOverviewOrganizer.formatDuration(task.durationMin),
+                    text = durationLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = tokens.textMuted,
                     maxLines = 1,
@@ -1124,7 +1281,15 @@ private fun ObsidianTaskRowCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (badges.isNotEmpty()) {
+                if (badges.size == 1) {
+                    val badge = badges[0]
+                    StatusPill(
+                        label = badge.label,
+                        color = badge.color,
+                        cornerRadius = 999.dp,
+                        icon = badge.icon
+                    )
+                } else if (badges.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1201,7 +1366,8 @@ private fun FocusTimelineTaskCard(
     isRoutine: Boolean,
     isCompletedDisplay: Boolean,
     showInternalIndicator: Boolean,
-    timeSourceIso: String,
+    timeLabel: String,
+    durationLabel: String,
     badges: List<TaskBadge>,
     onComplete: () -> Unit,
     onCancel: () -> Unit
@@ -1231,7 +1397,7 @@ private fun FocusTimelineTaskCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = TaskOverviewOrganizer.formatTimeOnly(timeSourceIso),
+                    text = timeLabel,
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
@@ -1241,7 +1407,7 @@ private fun FocusTimelineTaskCard(
                     softWrap = false
                 )
                 Text(
-                    text = TaskOverviewOrganizer.formatDuration(task.durationMin),
+                    text = durationLabel,
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                     color = tokens.textMuted,
                     maxLines = 1,
@@ -1266,7 +1432,15 @@ private fun FocusTimelineTaskCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (badges.isNotEmpty()) {
+                if (badges.size == 1) {
+                    val badge = badges[0]
+                    StatusPill(
+                        label = badge.label,
+                        color = badge.color,
+                        cornerRadius = 6.dp,
+                        icon = badge.icon
+                    )
+                } else if (badges.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1347,7 +1521,8 @@ private fun PaperChecklistTaskCard(
     contentAlpha: Float,
     isRoutine: Boolean,
     isCompletedDisplay: Boolean,
-    timeSourceIso: String,
+    timeLabel: String,
+    durationLabel: String,
     badges: List<TaskBadge>,
     onComplete: () -> Unit,
     onCancel: () -> Unit
@@ -1423,7 +1598,7 @@ private fun PaperChecklistTaskCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                val timeMeta = "${TaskOverviewOrganizer.formatTimeOnly(timeSourceIso)} · ${TaskOverviewOrganizer.formatDuration(task.durationMin)}"
+                val timeMeta = "$timeLabel · $durationLabel"
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1470,32 +1645,31 @@ private fun StatusPill(
     cornerRadius: androidx.compose.ui.unit.Dp,
     icon: ImageVector? = null
 ) {
-    Surface(
-        shape = RoundedCornerShape(cornerRadius),
-        color = color.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
+    val pillShape = RoundedCornerShape(cornerRadius)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .clip(pillShape)
+            .background(color.copy(alpha = 0.12f))
+            .border(1.dp, color.copy(alpha = 0.35f), pillShape)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = color,
-                    modifier = Modifier.size(11.dp)
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-                maxLines = 1,
-                softWrap = false
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.size(11.dp)
             )
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -1545,23 +1719,23 @@ private fun ActionTouchButton(
     borderColor: Color = tokens.borderSubtle,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = shape,
-        color = containerColor,
-        border = if (borderColor == Color.Transparent) null else BorderStroke(1.dp, borderColor),
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
             .clip(shape)
+            .background(containerColor)
+            .then(
+                if (borderColor == Color.Transparent) Modifier else Modifier.border(1.dp, borderColor, shape)
+            )
             .semantics { contentDescription = description }
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier.size(18.dp)
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }

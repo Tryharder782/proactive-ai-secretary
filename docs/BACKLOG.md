@@ -109,6 +109,7 @@
 | P-51 | Unify text/tool/subagent/archivist roles on `gemini-4-hydrogen` (`medium`) & single-hop REST routing | done | P-45, P-50 |
 | P-52 | Split Plan tasks vs routine, continuous outer timeline & traveling beacon animation | done | P-48, P-49 |
 | P-53 | Declutter tab headers, Plan-first view with hidden History sheet, pull-to-refresh & distinct Calendar vs Scope controls | done | P-49, P-52 |
+| P-54 | Fix 120Hz Plan scroll jank & eliminate phantom scroll-back-to-top shimmer | done | P-52, P-53 |
 
 ---
 
@@ -1620,7 +1621,16 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Redesign `WeekdayFilterStrip` into an open, borderless typographic calendar ribbon and `PlanScopeFilterRow` into an enclosed unified 3-way segmented control track across `OBSIDIAN`, `FOCUS`, and `PAPER`
 - **Verification (2026-11-27):** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **187 passed, 0 failed, 0 skipped** across `24` JUnit files); backend unchanged.
 
+### P-54 — Fix 120Hz Plan scroll jank & eliminate phantom scroll-back-to-top shimmer · done
+- **Depends on:** P-52, P-53
+- [x] Move `FleetingThinkingBar` outside `LazyColumn` with `flareKey = null` in `TodayTasksScreen.kt` and `SetupScreen.kt` so scrolling down and back up never retriggers the shimmer animation without a real network request
+- [x] Eliminate scroll/idle recomposition churn in `DayTimelineBlock.kt`: replace `onGloballyPositioned` + Snapshot coordinate maps with parent-relative `onPlaced`, gate `rememberInfiniteTransition` to active Today orbs only, and defer animated reads strictly to `Canvas` / actively transitioning cards
+- [x] Flatten non-Today Plan days into lazy per-card `itemsIndexed` items (`StaticTimelineEntryRow` with `drawBehind` continuous rail & `contentType`), mark DTOs/organizer classes `@Immutable`, precompute formatted strings in `TaskOverviewOrganizer.kt` (`TaskOverviewOrganizerTest.kt`), simplify card pill/button composables, memoize `activeTasksCount`, and set `window.attributes.preferredRefreshRate` in `MainActivity.kt` (`ADR-080`)
+- **Verification (2026-11-27):** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **187 passed, 0 failed, 0 skipped** across `24` JUnit files); backend unchanged.
+
 ## Session log
+
+| 2026-11-27 | Antigravity | P-54 Fix 120Hz Plan scroll jank & eliminate phantom scroll-back-to-top shimmer | Diagnosed phantom scroll-to-top shimmer (`FleetingThinkingBar` inside `LazyColumn` remounting with non-null `flareKey`) and 120Hz scroll jank (`DayTimelineBlock` 120fps `rememberInfiniteTransition` in composition on all days, per-pixel `onGloballyPositioned` Snapshot writes, non-lazy whole-day items, repeated date parsing, nested `Surface`s, and `MainActivity` refresh-rate/organizer caching). Moved `FleetingThinkingBar` outside `LazyColumn` (`TodayTasksScreen.kt`, `SetupScreen.kt`), rewrote `DayTimelineBlock.kt` with `onPlaced` (`positionInParent`) and draw-phase-only animation reads, flattened future Plan days into `StaticTimelineEntryRow` lazy items, added `@Immutable` + precomputed display fields (`TaskExcuseEntry`, `TodayTaskItem`, `TasksOverviewResponse`, `TaskOverviewOrganizer`), replaced inner card `Surface`s / unnecessary `FlowRow`s, and hinted max `preferredRefreshRate` in `MainActivity.kt` (`ADR-080`). Verified `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (**187 passed, 0 failed, 0 skipped** across `24` JUnit files). |
 
 | 2026-11-27 | Antigravity | P-53 Declutter tab headers, Plan-first view with hidden History sheet, pull-to-refresh & distinct Calendar vs Scope controls | Decluttered `TasksHeader`, `AssistantHomeScreen`, and `SetupScreen` headers (keeping `setup_progress` for `OnboardingTest`) and removed `[X зад · Y рут]` badges from `PlanDayHeader`. Removed `TaskTabBar` from the primary Plan screen, added `AppIcons.History` (`AppIcons.kt`) + `TasksHistorySheet.kt` (`ModalBottomSheet` hiding `Готово`/`Пропущено` behind a quiet header button with a missed-item dot), replaced the manual Refresh button with Material3 `PullToRefreshBox`, and separated the open borderless `WeekdayFilterStrip` calendar ribbon from the enclosed 3-way `PlanScopeFilterRow` segmented track (`ADR-079`). Verified Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (**187 passed, 0 failed, 0 skipped** across `24` JUnit files). |
 

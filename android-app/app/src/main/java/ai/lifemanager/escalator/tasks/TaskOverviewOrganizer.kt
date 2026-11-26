@@ -2,6 +2,7 @@ package ai.lifemanager.escalator.tasks
 
 import ai.lifemanager.escalator.net.dto.TasksOverviewResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
+import androidx.compose.runtime.Immutable
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.Month
@@ -30,6 +31,7 @@ object TaskOverviewOrganizer {
         UPCOMING
     }
 
+    @Immutable
     data class DayChip(
         val date: LocalDate?,
         val weekdayShort: String,
@@ -40,20 +42,40 @@ object TaskOverviewOrganizer {
         val routineCount: Int = 0
     )
 
+    @Immutable
     data class DayGroup(
         val date: LocalDate,
         val header: String,
         val tasks: List<TodayTaskItem>
     )
 
+    @Immutable
     data class PlanTimelineEntry(
         val task: TodayTaskItem,
         val isRoutine: Boolean,
         val isCompletedToday: Boolean,
         val isActiveNow: Boolean,
-        val nodeState: TimelineNodeState
+        val nodeState: TimelineNodeState,
+        val scheduledTimeLabel: String = formatTimeOnly(task.scheduledAtLocalIso),
+        val completedTimeLabel: String? = if (isCompletedToday) {
+            formatTimeOnly(task.completedAtLocalIso ?: task.scheduledAtLocalIso)
+        } else {
+            null
+        },
+        val durationLabel: String = formatDuration(task.durationMin),
+        val deadlineTag: String? = if (!isCompletedToday) {
+            formatDeadlineTag(task.deadlineLocalIso, parseTaskLocalDate(task.scheduledAtLocalIso))
+        } else {
+            null
+        },
+        val checkInLabel: String? = if (!isCompletedToday && task.status == "in_progress") {
+            task.checkInAtLocalIso?.takeIf { it.isNotBlank() }?.let { "Проверка ${formatTimeOnly(it)}" } ?: "В работе"
+        } else {
+            null
+        }
     )
 
+    @Immutable
     data class PlanDayTimeline(
         val date: LocalDate,
         val header: String,
@@ -65,6 +87,7 @@ object TaskOverviewOrganizer {
         val currentBeaconTaskId: String?
     )
 
+    @Immutable
     data class Organized(
         val planCount: Int,
         val activeCount: Int,
@@ -225,6 +248,15 @@ object TaskOverviewOrganizer {
                     dayUncompleted
                 }
                 val entries = combined
+                    .asSequence()
+                    .filter { task ->
+                        val routine = isRoutine(task)
+                        when (scopeFilter) {
+                            PlanScopeFilter.ALL -> true
+                            PlanScopeFilter.TASKS_ONLY -> !routine
+                            PlanScopeFilter.ROUTINE_ONLY -> routine
+                        }
+                    }
                     .sortedBy { parseOffsetTime(it.scheduledAtLocalIso) ?: OffsetDateTime.MAX }
                     .map { task ->
                         val completedToday = task.status == "completed"
@@ -235,21 +267,38 @@ object TaskOverviewOrganizer {
                             date == today && task.id == todayBeaconTaskId -> TimelineNodeState.CURRENT
                             else -> TimelineNodeState.UPCOMING
                         }
+                        val scheduledOffset = parseOffsetTime(task.scheduledAtLocalIso)
+                        val scheduledTime = scheduledOffset?.format(HH_MM_FORMATTER) ?: formatTimeOnly(task.scheduledAtLocalIso)
+                        val completedTime = if (completedToday) {
+                            task.completedAtLocalIso?.let(::formatTimeOnly) ?: scheduledTime
+                        } else {
+                            null
+                        }
+                        val deadlineText = if (!completedToday) {
+                            formatDeadlineTag(task.deadlineLocalIso, scheduledOffset?.toLocalDate())
+                        } else {
+                            null
+                        }
+                        val checkInText = if (!completedToday && task.status == "in_progress") {
+                            task.checkInAtLocalIso?.takeIf { it.isNotBlank() }?.let { "Проверка ${formatTimeOnly(it)}" }
+                                ?: "В работе"
+                        } else {
+                            null
+                        }
                         PlanTimelineEntry(
                             task = task,
                             isRoutine = routine,
                             isCompletedToday = completedToday,
                             isActiveNow = activeNow,
-                            nodeState = nodeState
+                            nodeState = nodeState,
+                            scheduledTimeLabel = scheduledTime,
+                            completedTimeLabel = completedTime,
+                            durationLabel = formatDuration(task.durationMin),
+                            deadlineTag = deadlineText,
+                            checkInLabel = checkInText
                         )
                     }
-                    .filter { entry ->
-                        when (scopeFilter) {
-                            PlanScopeFilter.ALL -> true
-                            PlanScopeFilter.TASKS_ONLY -> !entry.isRoutine
-                            PlanScopeFilter.ROUTINE_ONLY -> entry.isRoutine
-                        }
-                    }
+                    .toList()
 
                 if (entries.isEmpty()) {
                     null

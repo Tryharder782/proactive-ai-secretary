@@ -169,5 +169,15 @@ class TaskOverviewOrganizerTest {
         val routineOnly = TaskOverviewOrganizer.organize(response, scopeFilter = TaskOverviewOrganizer.PlanScopeFilter.ROUTINE_ONLY)
         assertEquals(listOf("inprog-routine"), routineOnly.planDays[0].entries.map { it.task.id })
         assertEquals(listOf("next-routine"), routineOnly.planDays[1].entries.map { it.task.id })
+
+        // Verify precomputed display labels avoid runtime formatting during Compose scroll frames.
+        val doneEntry = todayBlock.entries[0]
+        assertEquals("09:00", doneEntry.scheduledTimeLabel)
+        assertEquals("09:40", doneEntry.completedTimeLabel)
+        assertEquals("45м", doneEntry.durationLabel)
+        assertNull(doneEntry.deadlineTag)
+        val activeEntry = todayBlock.entries[2]
+        assertEquals("17:00", activeEntry.scheduledTimeLabel)
+        assertEquals("В работе", activeEntry.checkInLabel)
     }
 }

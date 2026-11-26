@@ -220,10 +220,6 @@ fun SetupScreen(
                     }
 
                     item {
-                        FleetingThinkingBar(active = busy, flareKey = buildDescription)
-                    }
-
-                    item {
                         UiStylePickerSection(
                             selected = style,
                             onSelect = { AppUiStyleStore.select(context, it) }
@@ -418,6 +414,16 @@ fun SetupScreen(
                         }
                     }
                 }
+
+                FleetingThinkingBar(
+                    active = busy,
+                    flareKey = null,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .widthIn(max = metrics.maxContentWidth)
+                        .padding(horizontal = metrics.horizontalPadding)
+                )
             }
         }
         rationale?.let { capability ->

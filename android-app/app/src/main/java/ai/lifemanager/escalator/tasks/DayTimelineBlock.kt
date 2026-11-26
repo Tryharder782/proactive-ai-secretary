@@ -21,10 +21,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,9 +35,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -46,6 +47,8 @@ import kotlinx.coroutines.launch
  * Renders one chronological day's plan entries with a continuous outside timeline gutter rail
  * (zero breaks across card gaps, no vertical line stub on single-item days) and animates the
  * traveling beacon orb + dim/ignite transitions both on in-app completion and on app reopen.
+ * Animated values are read strictly during the draw phase and placement uses parent-relative
+ * coordinates (`onPlaced`) so vertical scroll never triggers layout/recomposition churn.
  */
 @Composable
 fun DayTimelineBlock(
@@ -63,25 +66,15 @@ fun DayTimelineBlock(
         AppUiStyle.PAPER -> 22.dp
     }
 
-    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val rowCoordsMap = remember { mutableStateMapOf<String, LayoutCoordinates>() }
-    val nodeCentersY = remember { mutableStateMapOf<String, Float>() }
-
-    fun recomputeNodeCenters() {
-        val root = containerCoords ?: return
-        if (!root.isAttached) return
-        for (entry in day.entries) {
-            val rowCoords = rowCoordsMap[entry.task.id] ?: continue
-            if (!rowCoords.isAttached) continue
-            val centerY = root.localPositionOf(rowCoords, Offset(0f, rowCoords.size.height / 2f)).y
-            if (nodeCentersY[entry.task.id] != centerY) {
-                nodeCentersY[entry.task.id] = centerY
-            }
-        }
-    }
-
     val entryIds = remember(day.entries) { day.entries.map { it.task.id } }
-    val centersReady = entryIds.all { it in nodeCentersY }
+    val nodeCentersY = remember(day.date) { HashMap<String, Float>() }
+    remember(day.date, entryIds) {
+        nodeCentersY.keys.retainAll(entryIds.toSet())
+    }
+    var layoutVersion by remember(day.date) { mutableIntStateOf(0) }
+    val centersReady = remember(entryIds, layoutVersion) {
+        entryIds.isNotEmpty() && entryIds.all { it in nodeCentersY }
+    }
 
     var hasInitialized by remember(day.date) { mutableStateOf(false) }
     var lastSettledBeaconId by remember(day.date) { mutableStateOf<String?>(null) }
@@ -89,25 +82,33 @@ fun DayTimelineBlock(
     val beaconY = remember(day.date) { Animatable(Float.NaN) }
     val transitionProgress = remember(day.date) { Animatable(1f) }
 
-    val pulseTransition = rememberInfiniteTransition(label = "timelineBeaconPulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.18f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1700, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.24f,
-        targetValue = 0.48f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1700, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
+    val showPulsingOrb = day.isToday && (day.currentBeaconTaskId != null || departingTaskId != null)
+    val pulseScaleState: State<Float>?
+    val pulseAlphaState: State<Float>?
+    if (showPulsingOrb) {
+        val pulseTransition = rememberInfiniteTransition(label = "timelineBeaconPulse")
+        pulseScaleState = pulseTransition.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.18f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1700, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseScale"
+        )
+        pulseAlphaState = pulseTransition.animateFloat(
+            initialValue = 0.24f,
+            targetValue = 0.48f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1700, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseAlpha"
+        )
+    } else {
+        pulseScaleState = null
+        pulseAlphaState = null
+    }
 
     LaunchedEffect(day.isToday, day.currentBeaconTaskId, entryIds, centersReady) {
         if (!centersReady || entryIds.isEmpty()) return@LaunchedEffect
@@ -189,19 +190,14 @@ fun DayTimelineBlock(
         }
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .onGloballyPositioned { coords ->
-                containerCoords = coords
-                recomputeNodeCenters()
-            }
-    ) {
+    Box(modifier = modifier.fillMaxWidth()) {
         Canvas(modifier = Modifier.matchParentSize()) {
-            if (!centersReady || day.entries.isEmpty()) return@Canvas
+            @Suppress("UNUSED_EXPRESSION")
+            layoutVersion
+            if (entryIds.isEmpty() || !entryIds.all { it in nodeCentersY }) return@Canvas
             val railX = gutterWidth.toPx() / 2f
-            val firstY = nodeCentersY[day.entries.first().task.id] ?: return@Canvas
-            val lastY = nodeCentersY[day.entries.last().task.id] ?: return@Canvas
+            val firstY = nodeCentersY[entryIds.first()] ?: return@Canvas
+            val lastY = nodeCentersY[entryIds.last()] ?: return@Canvas
 
             if (day.entries.size >= 2 && lastY > firstY) {
                 drawLine(
@@ -311,6 +307,8 @@ fun DayTimelineBlock(
                 val orbAlpha = if (day.currentBeaconTaskId == null) (1f - progress).coerceIn(0f, 1f) else 1f
                 if (orbAlpha > 0.02f) {
                     val orbCenter = Offset(railX, orbY)
+                    val pulseScale = pulseScaleState?.value ?: 1f
+                    val pulseAlpha = pulseAlphaState?.value ?: 0.32f
                     val haloRadius = 14.dp.toPx() * pulseScale
                     drawCircle(
                         brush = Brush.radialGradient(
@@ -344,14 +342,10 @@ fun DayTimelineBlock(
         ) {
             day.entries.forEach { entry ->
                 val id = entry.task.id
-                DisposableEffect(id) {
-                    onDispose {
-                        rowCoordsMap.remove(id)
-                        nodeCentersY.remove(id)
-                    }
-                }
-
-                val progress = transitionProgress.value
+                val participatingInTransition = departingTaskId != null &&
+                    day.isToday &&
+                    (id == departingTaskId || id == day.currentBeaconTaskId)
+                val progress = if (participatingInTransition) transitionProgress.value else 1f
                 val glowProgress = when {
                     day.isToday && id == departingTaskId -> (1f - progress).coerceIn(0f, 1f)
                     day.isToday && id == day.currentBeaconTaskId -> progress.coerceIn(0f, 1f)
@@ -366,9 +360,13 @@ fun DayTimelineBlock(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onGloballyPositioned { coords ->
-                            rowCoordsMap[id] = coords
-                            recomputeNodeCenters()
+                        .onPlaced { coords ->
+                            val centerY = coords.positionInParent().y + coords.size.height / 2f
+                            val prev = nodeCentersY[id]
+                            if (prev == null || abs(prev - centerY) > 0.5f) {
+                                nodeCentersY[id] = centerY
+                                layoutVersion++
+                            }
                         },
                     verticalAlignment = Alignment.CenterVertically
                 ) {

@@ -45,6 +45,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
@@ -109,6 +110,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching {
+            val maxRefreshRate = display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 0f
+            if (maxRefreshRate > 60f) {
+                window.attributes = window.attributes.apply {
+                    preferredRefreshRate = maxRefreshRate
+                }
+            }
+        }
         ClientDiagnosticsReporter.installCrashHandler()
         AppUiStyleStore.init(applicationContext)
         refresh()
@@ -158,9 +167,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val coreCompleteNow = settings.isCoreSetupComplete(items.value)
-            val activeTasksCount = tasksOverview.value?.let {
-                TaskOverviewOrganizer.organize(it).nonRoutinePlanCount
-            } ?: 0
+            val activeTasksCount = remember(tasksOverview.value) {
+                tasksOverview.value?.let { TaskOverviewOrganizer.organize(it).nonRoutinePlanCount } ?: 0
+            }
 
             if (showMaterials.value) {
                 StudyMaterialsScreen(
