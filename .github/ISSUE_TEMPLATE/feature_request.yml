@@ -1,0 +1,23 @@
+name: Feature Request
+description: Propose a new capability or UX improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Component
+      options:
+        - Backend / Orchestrator
+        - Android 17 Client
+        - Windows Desktop (Tauri 2)
+        - Cross-Platform / Docs
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem & Proposed Solution
+      description: Describe the use case and why it fits the proactive assistant architecture.
+    validations:
+      required: true

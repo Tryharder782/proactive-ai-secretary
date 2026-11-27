@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report a defect in Backend, Android, or Windows Desktop
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Backend (FastAPI / Postgres)
+        - Android 17 App
+        - Windows Desktop App (Tauri 2)
+        - Deployment / Docker
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python/Android/Node/Rust versions (please redact any tokens or private URLs).
