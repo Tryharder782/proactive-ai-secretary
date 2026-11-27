@@ -316,6 +316,7 @@ class UpdateTaskRequest(BaseModel):
 class CancelTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: Optional[str] = Field(default=None, max_length=300)
+    cancel_series: bool = False
 
 
 class TaskLifecycleResponse(BaseModel):
@@ -333,6 +334,8 @@ class TaskLifecycleResponse(BaseModel):
     already_terminal: bool = False
     next_occurrence_id: Optional[str] = None
     next_scheduled_at_iso: Optional[str] = None
+    series_cancelled: bool = False
+    cancelled_count: Optional[int] = None
     alarm_directive: Optional[AndroidAlarmDirective] = None
 
 
@@ -405,6 +408,7 @@ class RecurringAnchorItem(BaseModel):
     criticality: Literal["ordinary", "critical"] = "ordinary"
     location: Optional[str] = None
     notes: Optional[str] = None
+    anchor_date: Optional[str] = None
     is_active: bool = True
 
 

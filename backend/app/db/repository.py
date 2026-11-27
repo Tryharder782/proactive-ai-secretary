@@ -1,7 +1,7 @@
 import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager, nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -899,12 +899,153 @@ class MemoryRepository:
                 "reviewed": True,
             }
 
+    async def _upsert_recurring_anchor(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        user_id: UUID,
+        title: str,
+        category: str,
+        local_start_time: time,
+        duration_min: int,
+        recurrence_rule: str,
+        escalation_level: str,
+        anchor_date: date,
+        anchor_id: UUID | None = None,
+    ) -> UUID:
+        """Create or update an active recurring_schedules template with anchor_date for N-day intervals."""
+        clamped_duration = max(5, min(240, int(duration_min)))
+        clean_time = local_start_time.replace(tzinfo=None, second=0, microsecond=0)
+        if anchor_id is not None:
+            updated_id = await conn.fetchval(
+                """
+                UPDATE recurring_schedules
+                SET title = $3,
+                    category = $4::task_category,
+                    local_start_time = $5,
+                    duration_min = $6,
+                    recurrence_rule = $7,
+                    escalation_level = $8::escalation_level,
+                    anchor_date = $9,
+                    is_active = TRUE,
+                    updated_at = NOW()
+                WHERE id = $1 AND user_id = $2
+                RETURNING id
+                """,
+                anchor_id,
+                user_id,
+                title,
+                category,
+                clean_time,
+                clamped_duration,
+                recurrence_rule,
+                escalation_level,
+                anchor_date,
+            )
+            if updated_id is not None:
+                return updated_id
+        return await conn.fetchval(
+            """
+            INSERT INTO recurring_schedules (
+                user_id, title, category, local_start_time, duration_min,
+                recurrence_rule, escalation_level, criticality, anchor_date, is_active
+            )
+            VALUES ($1, $2, $3::task_category, $4, $5, $6, $7::escalation_level, 'ordinary', $8, TRUE)
+            ON CONFLICT (user_id, title, local_start_time, recurrence_rule)
+            DO UPDATE SET
+                is_active = TRUE,
+                category = EXCLUDED.category,
+                duration_min = EXCLUDED.duration_min,
+                escalation_level = EXCLUDED.escalation_level,
+                anchor_date = EXCLUDED.anchor_date,
+                updated_at = NOW()
+            RETURNING id
+            """,
+            user_id,
+            title,
+            category,
+            clean_time,
+            clamped_duration,
+            recurrence_rule,
+            escalation_level,
+            anchor_date,
+        )
+
     async def create_task_record(self, user_id: UUID, args: CreateTaskArgs) -> str:
-        async with self.pool.acquire() as conn:
+        async with self.pool.acquire() as conn, conn.transaction():
             if args.scheduled_at_iso is None:
                 raise ValueError("Normalize the schedule before persistence")
             scheduled_dt = datetime.fromisoformat(args.scheduled_at_iso)
             deadline_dt = datetime.fromisoformat(args.deadline_iso) if args.deadline_iso else None
+            status_val = "delegated" if args.delegatable_to_ai else "pending"
+            if args.timer_seconds is None and args.recurrence_rule:
+                raw_tz = await conn.fetchval(
+                    "SELECT persona_payload#>>'{identity_summary,timezone}' FROM user_persona_state WHERE user_id = $1",
+                    user_id,
+                )
+                tz = resolve_timezone(raw_tz)
+                scheduled_local = scheduled_dt.astimezone(tz)
+                anchor_d = scheduled_local.date()
+                canonical_rule = normalize_recurrence_rule(args.recurrence_rule) or args.recurrence_rule
+                anchor_id = await self._upsert_recurring_anchor(
+                    conn,
+                    user_id=user_id,
+                    title=args.title,
+                    category=args.category.value,
+                    local_start_time=scheduled_local.timetz(),
+                    duration_min=args.duration_min,
+                    recurrence_rule=canonical_rule,
+                    escalation_level=args.escalation_level.value,
+                    anchor_date=anchor_d,
+                )
+                task_id = await conn.fetchval(
+                    """
+                    INSERT INTO tasks_state_machine (
+                        user_id, title, category, status, scheduled_at, deadline,
+                        duration_min, escalation_level, delegatable_to_ai, fallback_action, timer_seconds,
+                        recurrence_rule, recurring_anchor_id, occurrence_date
+                    )
+                    VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, NULL, $11, $12, $13)
+                    ON CONFLICT (user_id, recurring_anchor_id, occurrence_date)
+                    WHERE recurring_anchor_id IS NOT NULL AND occurrence_date IS NOT NULL
+                    DO UPDATE SET
+                        title = EXCLUDED.title,
+                        category = EXCLUDED.category,
+                        status = EXCLUDED.status,
+                        scheduled_at = EXCLUDED.scheduled_at,
+                        deadline = EXCLUDED.deadline,
+                        duration_min = EXCLUDED.duration_min,
+                        escalation_level = EXCLUDED.escalation_level,
+                        delegatable_to_ai = EXCLUDED.delegatable_to_ai,
+                        fallback_action = EXCLUDED.fallback_action,
+                        recurrence_rule = EXCLUDED.recurrence_rule,
+                        cancelled_at = NULL,
+                        cancellation_reason = NULL,
+                        updated_at = NOW()
+                    RETURNING id::text
+                    """,
+                    user_id,
+                    args.title,
+                    args.category.value,
+                    status_val,
+                    scheduled_dt,
+                    deadline_dt,
+                    args.duration_min,
+                    args.escalation_level.value,
+                    args.delegatable_to_ai,
+                    args.fallback_action,
+                    canonical_rule,
+                    anchor_id,
+                    anchor_d,
+                )
+                await self.ensure_recurring_tasks(
+                    user_id,
+                    conn=conn,
+                    horizon_hours=7 * 24,
+                    now_utc=scheduled_dt.astimezone(timezone.utc),
+                )
+                return task_id
+
             task_id = await conn.fetchval(
                 """
                 INSERT INTO tasks_state_machine (
@@ -918,7 +1059,7 @@ class MemoryRepository:
                 user_id,
                 args.title,
                 args.category.value,
-                "delegated" if args.delegatable_to_ai else "pending",
+                status_val,
                 scheduled_dt,
                 deadline_dt,
                 args.duration_min,
@@ -1130,6 +1271,23 @@ class MemoryRepository:
             user_id,
             title,
         )
+        if len(matches) == 2 and (
+            matches[0]["recurring_anchor_id"] is not None
+            and matches[0]["recurring_anchor_id"] == matches[1]["recurring_anchor_id"]
+        ):
+            distinct_anchors = await conn.fetchval(
+                r"""
+                SELECT COUNT(DISTINCT COALESCE(recurring_anchor_id::text, id::text))
+                FROM tasks_state_machine
+                WHERE user_id=$1 AND timer_seconds IS NULL
+                  AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+                  AND lower(regexp_replace(btrim(title), '\s+', ' ', 'g')) = lower($2)
+                """,
+                user_id,
+                title,
+            )
+            if distinct_anchors == 1:
+                return matches[0], None
         if len(matches) != 1:
             candidates = (
                 matches
@@ -1376,7 +1534,8 @@ class MemoryRepository:
                     updated_at = NOW()
                 WHERE id = $1 AND user_id = $2
                 RETURNING title, category::text AS category, status::text AS status, scheduled_at,
-                    deadline, escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule
+                    deadline, escalation_level::text AS escalation_level, delegatable_to_ai, recurrence_rule,
+                    recurring_anchor_id
                 """,
                 row["id"],
                 user_id,
@@ -1389,6 +1548,48 @@ class MemoryRepository:
                 new_fallback,
                 new_recurrence,
             )
+            if args.recurrence_rule is not None and updated["recurrence_rule"]:
+                updated_local = updated["scheduled_at"].astimezone(owner_timezone)
+                anchor_d = updated_local.date()
+                canonical_rule = normalize_recurrence_rule(updated["recurrence_rule"]) or updated["recurrence_rule"]
+                anchor_id = await self._upsert_recurring_anchor(
+                    conn,
+                    user_id=user_id,
+                    title=updated["title"],
+                    category=updated["category"],
+                    local_start_time=updated_local.timetz(),
+                    duration_min=int(new_duration),
+                    recurrence_rule=canonical_rule,
+                    escalation_level=updated["escalation_level"],
+                    anchor_date=anchor_d,
+                    anchor_id=updated["recurring_anchor_id"],
+                )
+                await conn.execute(
+                    """
+                    UPDATE tasks_state_machine t
+                    SET recurring_anchor_id = $3,
+                        occurrence_date = $4
+                    WHERE t.id = $1
+                      AND t.user_id = $2
+                      AND NOT EXISTS (
+                          SELECT 1 FROM tasks_state_machine existing
+                          WHERE existing.user_id = $2
+                            AND existing.recurring_anchor_id = $3
+                            AND existing.occurrence_date = $4
+                            AND existing.id <> $1
+                      )
+                    """,
+                    row["id"],
+                    user_id,
+                    anchor_id,
+                    anchor_d,
+                )
+                await self.ensure_recurring_tasks(
+                    user_id,
+                    conn=conn,
+                    horizon_hours=7 * 24,
+                    now_utc=updated["scheduled_at"].astimezone(timezone.utc),
+                )
             changed = args.model_dump(exclude_none=True, exclude={"task_id", "match_title", "allow_sleep_window"})
             await conn.execute(
                 """
@@ -1749,7 +1950,7 @@ class MemoryRepository:
             }
 
     async def cancel_task_record(self, user_id: UUID, args: CancelTaskArgs) -> dict[str, Any]:
-        """Cancels an owned non-timer task cleanly and logs cancellation reason."""
+        """Cancels an owned non-timer task (or an entire recurring series when cancel_series=True)."""
         async with self.pool.acquire() as conn, conn.transaction():
             row, err = await self._resolve_non_timer_task(conn, user_id, args.task_id, args.title)
             if err:
@@ -1763,6 +1964,8 @@ class MemoryRepository:
                     "cancelled_at_iso": row["cancelled_at"].isoformat() if row["cancelled_at"] else None,
                     "recurrence_rule": row["recurrence_rule"],
                     "already_terminal": True,
+                    "series_cancelled": False,
+                    "cancelled_count": 0,
                 }
             if row["status"] in {"completed", "failed_abandoned"}:
                 return {"error": "task_already_closed", "message": f"Задача уже закрыта ({row['status']})."}
@@ -1780,6 +1983,57 @@ class MemoryRepository:
                 user_id,
                 args.reason,
             )
+            cancelled_count = 1
+            series_cancelled = False
+            if args.cancel_series:
+                anchor_id = row["recurring_anchor_id"]
+                if anchor_id is None and row["recurrence_rule"]:
+                    anchor_id = await conn.fetchval(
+                        """
+                        SELECT id
+                        FROM recurring_schedules
+                        WHERE user_id = $1
+                          AND title = $2
+                          AND recurrence_rule = $3
+                          AND is_active = TRUE
+                        ORDER BY id ASC
+                        LIMIT 1
+                        """,
+                        user_id,
+                        row["title"],
+                        row["recurrence_rule"],
+                    )
+                if anchor_id is not None:
+                    await conn.execute(
+                        """
+                        UPDATE recurring_schedules
+                        SET is_active = FALSE, updated_at = NOW()
+                        WHERE id = $1 AND user_id = $2
+                        """,
+                        anchor_id,
+                        user_id,
+                    )
+                    extra_rows = await conn.fetch(
+                        """
+                        UPDATE tasks_state_machine
+                        SET status = 'cancelled'::task_status,
+                            cancelled_at = NOW(),
+                            cancellation_reason = COALESCE($3, cancellation_reason),
+                            updated_at = NOW()
+                        WHERE user_id = $1
+                          AND recurring_anchor_id = $2
+                          AND id <> $4
+                          AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+                        RETURNING id
+                        """,
+                        user_id,
+                        anchor_id,
+                        args.reason,
+                        row["id"],
+                    )
+                    cancelled_count += len(extra_rows)
+                    series_cancelled = True
+
             await conn.execute(
                 """
                 INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
@@ -1789,7 +2043,14 @@ class MemoryRepository:
                 row["id"],
                 args.reason or f"Отменено: {row['title']}",
                 json.dumps(
-                    {"tool": "cancel_task", "title": row["title"], "category": row["category"], "reason": args.reason},
+                    {
+                        "tool": "cancel_task",
+                        "title": row["title"],
+                        "category": row["category"],
+                        "reason": args.reason,
+                        "series_cancelled": series_cancelled,
+                        "cancelled_count": cancelled_count,
+                    },
                     ensure_ascii=False,
                 ),
             )
@@ -1800,6 +2061,8 @@ class MemoryRepository:
                 "cancelled_at_iso": updated["cancelled_at"].isoformat(),
                 "recurrence_rule": updated["recurrence_rule"],
                 "already_terminal": False,
+                "series_cancelled": series_cancelled,
+                "cancelled_count": cancelled_count,
             }
 
     async def _project_recurring_schedules(
@@ -1812,7 +2075,8 @@ class MemoryRepository:
         anchors = await conn.fetch(
             """
             SELECT id::text AS id, title, category::text AS category, local_start_time,
-                   duration_min, recurrence_rule, escalation_level::text AS escalation_level
+                   duration_min, recurrence_rule, escalation_level::text AS escalation_level,
+                   anchor_date
             FROM recurring_schedules
             WHERE user_id = $1 AND is_active = TRUE
             ORDER BY local_start_time ASC, id ASC
@@ -1835,6 +2099,7 @@ class MemoryRepository:
                 anchor["recurrence_rule"],
                 start_local,
                 end_local,
+                anchor_date=anchor["anchor_date"],
             ):
                 projected.append(
                     {
@@ -1913,7 +2178,9 @@ class MemoryRepository:
                 SELECT id::text AS id, title, category::text AS category,
                        to_char(local_start_time, 'HH24:MI') AS local_start_hhmm,
                        duration_min, recurrence_rule, escalation_level::text AS escalation_level,
-                       criticality, location, notes, is_active
+                       criticality, location, notes,
+                       CASE WHEN anchor_date IS NOT NULL THEN to_char(anchor_date, 'YYYY-MM-DD') ELSE NULL END AS anchor_date,
+                       is_active
                 FROM recurring_schedules
                 WHERE user_id = $1
                 ORDER BY local_start_time ASC, title ASC

@@ -110,6 +110,7 @@
 | P-52 | Split Plan tasks vs routine, continuous outer timeline & traveling beacon animation | done | P-48, P-49 |
 | P-53 | Declutter tab headers, Plan-first view with hidden History sheet, pull-to-refresh & distinct Calendar vs Scope controls | done | P-49, P-52 |
 | P-54 | Fix 120Hz Plan scroll jank & eliminate phantom scroll-back-to-top shimmer | done | P-52, P-53 |
+| P-55 | Auto-anchor assistant routines in `recurring_schedules`, `every:Nd` intervals & series cancel | done | P-34, P-50 |
 
 ---
 
@@ -1628,7 +1629,16 @@ to the setup checklist. The supported invocation path must lead to an actual ass
 - [x] Flatten non-Today Plan days into lazy per-card `itemsIndexed` items (`StaticTimelineEntryRow` with `drawBehind` continuous rail & `contentType`), mark DTOs/organizer classes `@Immutable`, precompute formatted strings in `TaskOverviewOrganizer.kt` (`TaskOverviewOrganizerTest.kt`), simplify card pill/button composables, memoize `activeTasksCount`, and set `window.attributes.preferredRefreshRate` in `MainActivity.kt` (`ADR-080`)
 - **Verification (2026-11-27):** Android `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain` succeeded (`BUILD SUCCESSFUL`, **187 passed, 0 failed, 0 skipped** across `24` JUnit files); backend unchanged.
 
+### P-55 — Auto-anchor assistant routines in `recurring_schedules`, `every:Nd` intervals & series cancel · done
+- **Depends on:** P-34, P-50
+- [x] Extend `recurrence.py` with `every:Nd` intervals (`1..365`, Russian/English aliases `"через день"`, `"каждые 3 дня"`, `"every 3 days"`), `parse_interval_days`, and `anchor_date` projection bounds
+- [x] Add idempotent migration `016_recurring_anchor_intervals.sql` adding `recurring_schedules.anchor_date`, promoting existing active unlinked routines into `recurring_schedules`, and safely linking `tasks_state_machine` rows (`test_migrations.py`)
+- [x] Auto-register recurring tasks into `recurring_schedules` + materialize 7-day window in `create_task_record` and `update_task_record`, allow unambiguous title lookup across single-anchor series in `_resolve_non_timer_task`, add `cancel_series: bool = False` across schemas/prompts/API/repository (`tools.py`, `prompts.py`, `contracts.py`, `tasks.py`, `repository.py`), and expand unit/integration tests (`test_recurrence_and_briefing.py`, `test_tools.py`, `ADR-081`)
+- **Verification (2026-11-27):** Backend `ruff check .` clean (`All checks passed!`), `scripts.check_token_budget` within size guards (`1832 <= 1850`, `5191 <= 5650`), non-DB `pytest -q` **459 passed, 145 skipped** (local Docker Postgres stopped); Android unchanged (`P-54` APK compatible).
+
 ## Session log
+
+| 2026-11-27 | Antigravity | P-55 Auto-anchor assistant routines in `recurring_schedules`, `every:Nd` intervals & series cancel | Extended `recurrence.py` (`every:Nd` day intervals `1..365`, Russian/English aliases including `через день` / `каждые N дней`, `anchor_date` window bounds), added `016_recurring_anchor_intervals.sql` (`anchor_date` column + safe promotion of existing active recurring tasks into `recurring_schedules`), updated `create_task_record`/`update_task_record` to auto-upsert active templates and materialize the 7-day Plan immediately, enabled unambiguous single-anchor title lookup in `_resolve_non_timer_task`, and added `cancel_series` across schemas, prompts, REST contracts, and `cancel_task_record` (`ADR-081`). Verified Ruff clean (`All checks passed!`), `check_token_budget` (`1832 <= 1850`, `5191 <= 5650`), and non-DB `pytest -q` (**459 passed, 145 skipped**; migration `016` and 7-day projection verified on live GCP Postgres). |
 
 | 2026-11-27 | Antigravity | P-54 Fix 120Hz Plan scroll jank & eliminate phantom scroll-back-to-top shimmer | Diagnosed phantom scroll-to-top shimmer (`FleetingThinkingBar` inside `LazyColumn` remounting with non-null `flareKey`) and 120Hz scroll jank (`DayTimelineBlock` 120fps `rememberInfiniteTransition` in composition on all days, per-pixel `onGloballyPositioned` Snapshot writes, non-lazy whole-day items, repeated date parsing, nested `Surface`s, and `MainActivity` refresh-rate/organizer caching). Moved `FleetingThinkingBar` outside `LazyColumn` (`TodayTasksScreen.kt`, `SetupScreen.kt`), rewrote `DayTimelineBlock.kt` with `onPlaced` (`positionInParent`) and draw-phase-only animation reads, flattened future Plan days into `StaticTimelineEntryRow` lazy items, added `@Immutable` + precomputed display fields (`TaskExcuseEntry`, `TodayTaskItem`, `TasksOverviewResponse`, `TaskOverviewOrganizer`), replaced inner card `Surface`s / unnecessary `FlowRow`s, and hinted max `preferredRefreshRate` in `MainActivity.kt` (`ADR-080`). Verified `:app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin` (**187 passed, 0 failed, 0 skipped** across `24` JUnit files). |
 

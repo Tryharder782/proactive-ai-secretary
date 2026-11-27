@@ -764,3 +764,35 @@ async def test_reschedule_task_emits_alarm_directive_for_shift_and_bargain(ctx: 
     assert bargained.alarm_directive.duration_min == 90
     assert bargained.alarm_directive.has_deadline is True
     assert bargained.alarm_directive.task_status == "snoozed"
+
+
+async def test_create_task_normalizes_interval_recurrence_and_cancel_series(ctx: ToolContext) -> None:
+    from datetime import datetime, timedelta
+    from unittest.mock import AsyncMock
+    from zoneinfo import ZoneInfo
+
+    ctx.repo.create_task_record = AsyncMock(return_value=TASK_ID)
+    slot = (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1)).replace(hour=20, minute=0, second=0, microsecond=0)
+
+    created = await dispatch(
+        "create_task",
+        {
+            "title": "Стирка",
+            "category": "life",
+            "scheduled_at_iso": slot.isoformat(),
+            "recurrence_rule": "каждые 3 дня",
+            "escalation_level": "soft_push",
+        },
+        ctx,
+    )
+    assert not created.is_error
+    assert created.payload["recurrence_rule"] == "every:3d"
+    assert ctx.repo.create_task_record.await_args.args[1].recurrence_rule == "every:3d"
+
+    cancelled = await dispatch(
+        "cancel_task",
+        {"title": "Стирка", "cancel_series": True, "reason": "Неактуально"},
+        ctx,
+    )
+    assert not cancelled.is_error
+    assert ctx.repo.cancel_task_record.await_args.args[1].cancel_series is True

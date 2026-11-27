@@ -158,7 +158,7 @@ async def handle_cancel_task(
     body = request or CancelTaskRequest()
     result = await repo.cancel_task_record(
         user_id,
-        CancelTaskArgs(task_id=str(task_id), reason=body.reason),
+        CancelTaskArgs(task_id=str(task_id), reason=body.reason, cancel_series=body.cancel_series),
     )
     if "error" in result:
         _raise_task_error(result)

@@ -566,6 +566,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             "duration_min": parsed.duration_min,
             "escalation_level": parsed.escalation_level.value,
             "timer_seconds": parsed.timer_seconds,
+            **({"recurrence_rule": parsed.recurrence_rule} if parsed.recurrence_rule else {}),
             **dedupe_meta,
         }
         if plan is not None:

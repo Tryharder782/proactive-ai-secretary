@@ -65,7 +65,7 @@ class CreateTaskArgs(BaseModel):
     recurrence_rule: Optional[str] = Field(
         default=None,
         max_length=64,
-        description="Optional recurrence: daily, weekdays, weekends, weekly, or 'mon,wed,fri'."
+        description="Optional recurrence: daily, weekdays, weekends, weekly, 'mon,wed,fri', or 'every:Nd' (e.g. 'every:3d')."
     )
 
     @model_validator(mode="after")
@@ -290,7 +290,7 @@ class UpdateTaskArgs(BaseModel):
     duration_min: Optional[StrictInt] = Field(default=None, ge=1, le=240)
     escalation_level: Optional[EscalationLevelEnum] = Field(default=None)
     fallback_action: Optional[str] = Field(default=None, max_length=300)
-    recurrence_rule: Optional[str] = Field(default=None, max_length=64, description="Recurrence: daily, weekdays, mon,wed,fri.")
+    recurrence_rule: Optional[str] = Field(default=None, max_length=64, description="Recurrence: daily, weekdays, mon,wed,fri, or every:Nd.")
     allow_sleep_window: bool = Field(default=False, description="Allow sleep_window only on explicit emergency.")
 
     @model_validator(mode="after")
@@ -325,6 +325,10 @@ class CancelTaskArgs(BaseModel):
     task_id: Optional[str] = Field(default=None, description="Task UUID, or omit for exact title lookup.")
     title: Optional[str] = Field(default=None, min_length=1, max_length=255, description="Exact title when task_id omitted.")
     reason: Optional[str] = Field(default=None, max_length=300, description="Reason for cancelling.")
+    cancel_series: bool = Field(
+        default=False,
+        description="True disables recurring template and cancels future slots; False cancels one occurrence.",
+    )
 
     @model_validator(mode="after")
     def validate_selector(self) -> Self:

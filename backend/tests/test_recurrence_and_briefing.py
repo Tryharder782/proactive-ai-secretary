@@ -1,6 +1,6 @@
 """Unit, PostgreSQL, tool dispatcher, and HTTP API tests for P-34 recurrence & proactive briefings."""
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -20,6 +20,7 @@ from app.services.recurrence import (
     materialize_window_occurrences,
     next_occurrence_after,
     normalize_recurrence_rule,
+    parse_interval_days,
 )
 from app.services.tools import ToolContext, dispatch
 from tests.test_interactions import state  # noqa: F401
@@ -35,14 +36,26 @@ def test_recurrence_normalization_and_next_occurrence() -> None:
     assert normalize_recurrence_rule("fri, mon, wed") == "mon,wed,fri"
     assert normalize_recurrence_rule("пн,ср,пт") == "mon,wed,fri"
     assert normalize_recurrence_rule("days:вт,чт") == "tue,thu"
+    assert normalize_recurrence_rule("каждый день") == "daily"
+    assert normalize_recurrence_rule("every 1 day") == "daily"
+    assert normalize_recurrence_rule("через день") == "every:2d"
+    assert normalize_recurrence_rule("every 3 days") == "every:3d"
+    assert normalize_recurrence_rule("каждые 4 дня") == "every:4d"
+    assert parse_interval_days("every:3d") == 3
+    assert parse_interval_days("daily") is None
 
     with pytest.raises(ValueError):
         normalize_recurrence_rule("every_leap_year")
+    with pytest.raises(ValueError):
+        normalize_recurrence_rule("every:0d")
+    with pytest.raises(ValueError):
+        normalize_recurrence_rule("every:400d")
 
     # Mon 2026-11-16 -> next in mon,wed,fri is Wed 2026-11-18 at exact same local time.
     mon_gym = datetime(2026, 11, 16, 16, 55, tzinfo=JST)
     nxt = next_occurrence_after(mon_gym, "mon,wed,fri")
     assert nxt == datetime(2026, 11, 18, 16, 55, tzinfo=JST)
+    assert next_occurrence_after(mon_gym, "every:3d") == datetime(2026, 11, 19, 16, 55, tzinfo=JST)
 
     # Friday -> next weekday in "weekdays" is Monday.
     fri_task = datetime(2026, 11, 20, 9, 0, tzinfo=JST)
@@ -57,6 +70,19 @@ def test_recurrence_normalization_and_next_occurrence() -> None:
     assert occs == [
         datetime(2026, 11, 16, 14, 5, tzinfo=JST),
         datetime(2026, 11, 18, 14, 5, tzinfo=JST),
+    ]
+
+    interval_occs = materialize_window_occurrences(
+        time(21, 0),
+        "every:3d",
+        datetime(2026, 11, 15, 0, 0, tzinfo=JST),
+        datetime(2026, 11, 24, 23, 59, tzinfo=JST),
+        anchor_date=date(2026, 11, 17),
+    )
+    assert interval_occs == [
+        datetime(2026, 11, 17, 21, 0, tzinfo=JST),
+        datetime(2026, 11, 20, 21, 0, tzinfo=JST),
+        datetime(2026, 11, 23, 21, 0, tzinfo=JST),
     ]
 
 
@@ -141,38 +167,77 @@ async def test_default_owner_anchors_and_recurring_completion_materialization(
     persona, _ = await repo.get_persona_and_active_slice(random_owner)
     assert await repo.list_recurring_anchors(random_owner) == []
 
-    # Ad-hoc recurring task materializes next occurrence upon completion (and stays idempotent on repeat).
-    mon_slot = datetime(2026, 11, 16, 10, 0, tzinfo=JST)
+    # Recurring tasks created via create_task auto-register in recurring_schedules, materialize the
+    # 7-day window immediately, keep completion idempotent without clones, and support single vs series cancel.
+    start_slot = (datetime.now(JST) + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
     task_id = await repo.create_task_record(
         random_owner,
         CreateTaskArgs(
-            title="Английский созвон",
-            category=TaskCategoryEnum.PROJECT,
-            scheduled_at_iso=mon_slot.isoformat(),
-            duration_min=30,
+            title="Витамины через день",
+            category=TaskCategoryEnum.LIFE,
+            scheduled_at_iso=start_slot.isoformat(),
+            duration_min=10,
             escalation_level=EscalationLevelEnum.SOFT_PUSH,
-            recurrence_rule="mon,wed,fri",
+            recurrence_rule="через день",
         ),
     )
-    ctx = ToolContext(random_owner, persona, repo, state)
-    completed = await dispatch("complete_task", {"task_id": task_id, "actual_duration_min": 28}, ctx)
-    assert not completed.is_error
-    assert completed.payload["next_occurrence_id"] is not None
-    next_id = completed.payload["next_occurrence_id"]
-    assert completed.payload["next_scheduled_at_iso"].startswith("2026-11-18T10:00")
-
-    next_row = await conn.fetchrow(
-        "SELECT title, status::text, recurrence_rule FROM tasks_state_machine WHERE id=$1",
-        UUID(next_id),
+    created_anchors = await repo.list_recurring_anchors(random_owner)
+    assert len(created_anchors) == 1
+    assert created_anchors[0]["recurrence_rule"] == "every:2d"
+    assert created_anchors[0]["anchor_date"] == start_slot.date().isoformat()
+    materialized_count = await conn.fetchval(
+        "SELECT count(*) FROM tasks_state_machine WHERE user_id=$1 AND title='Витамины через день'",
+        random_owner,
     )
-    assert next_row["title"] == "Английский созвон"
-    assert next_row["status"] == "pending"
-    assert next_row["recurrence_rule"] == "mon,wed,fri"
+    assert materialized_count == 4  # days +1, +3, +5, +7 within 7-day projection horizon
 
-    # Re-completing same task is idempotent and creates no duplicate occurrence.
+    ctx = ToolContext(random_owner, persona, repo, state)
+    completed = await dispatch("complete_task", {"task_id": task_id, "actual_duration_min": 8}, ctx)
+    assert not completed.is_error
+    assert completed.payload["next_occurrence_id"] is None
+
+    # Repeat completion is idempotent; total occurrences remain 4.
     repeat = await dispatch("complete_task", {"task_id": task_id}, ctx)
     assert repeat.payload["already_terminal"] is True
-    assert await conn.fetchval("SELECT count(*) FROM tasks_state_machine WHERE user_id=$1", random_owner) == 2
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM tasks_state_machine WHERE user_id=$1 AND title='Витамины через день'",
+            random_owner,
+        )
+        == 4
+    )
+
+    # Cancelling by title without cancel_series cancels only the earliest upcoming slot;
+    # re-running ensure_recurring_tasks never resurrects that cancelled day.
+    single_cancel = await dispatch("cancel_task", {"title": "Витамины через день", "reason": "Пропущу один раз"}, ctx)
+    assert not single_cancel.is_error
+    assert single_cancel.payload["series_cancelled"] is False
+    assert single_cancel.payload["cancelled_count"] == 1
+    assert await repo.ensure_recurring_tasks(random_owner, horizon_hours=7 * 24, now_utc=start_slot.astimezone(ZoneInfo("UTC"))) == 0
+
+    # Cancelling with cancel_series=True disables the template and cancels all remaining pending slots.
+    series_cancel = await dispatch(
+        "cancel_task",
+        {"title": "Витамины через день", "reason": "Больше не нужно", "cancel_series": True},
+        ctx,
+    )
+    assert not series_cancel.is_error
+    assert series_cancel.payload["series_cancelled"] is True
+    assert series_cancel.payload["cancelled_count"] == 2
+    assert (
+        await conn.fetchval(
+            "SELECT is_active FROM recurring_schedules WHERE user_id=$1 AND title='Витамины через день'",
+            random_owner,
+        )
+        is False
+    )
+    assert (
+        await conn.fetchval(
+            "SELECT count(*) FROM tasks_state_machine WHERE user_id=$1 AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')",
+            random_owner,
+        )
+        == 0
+    )
 
 
 @pytest.mark.integration
