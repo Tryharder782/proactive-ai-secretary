@@ -4,12 +4,13 @@
 
 ## 1. Product in one paragraph
 
-A personal anti-procrastination assistant for a university student. The user talks to it by holding the
-**Android power button** (or via the Android 17 system agent through AppFunctions/MCP). A backend
-**Orchestrator** (`gemini-3.8-flash`) turns speech into task-state changes. Routine homework ("халтура")
+A personal anti-procrastination assistant for a university student and developer. The user talks to it via the
+**Android power button** (or Android 17 system agent through AppFunctions/MCP), or from Windows via the
+**Tauri 2 Glassmorphism Desktop app** (`Alt+Space` Command Bar, Live Voice Studio, and Focus Pill). A backend
+**Orchestrator** (`gemini-4-hydrogen`) turns speech, text, and screenshots into task-state changes. Routine homework
 is drafted in the background by an AI worker; exam prep is enforced as live sprints with an isolated
-**`gemini-4-argon` tutor**. When the user procrastinates, the phone escalates: notification → voice nag →
-**un-swipeable full-screen lock** with a sarcastic TTS "kick" and a live voice channel where the user can
+**`gemini-4-hydrogen` tutor**. When the user procrastinates, the phone escalates: notification → voice nag →
+**un-swipeable full-screen lock** with a TTS "kick" and a live voice channel (`gemini-3.8-live`) where the user can
 bargain for a delay — but only in exchange for a locked-in minimum `fallback_action`.
 
 ## 2. Components
@@ -22,6 +23,12 @@ flowchart LR
         ESC["Escalation engine<br/>AlarmManager + FGS"]
         LOCK["FullScreenLockActivity"]
     end
+    subgraph Desktop["Windows Desktop client (desktop-app/)"]
+        TRAY["Tauri 2 Glassmorphism UI<br/>3 Themes + Timeline"]
+        CMD["Global Command Bar<br/>Alt+Space + Screen Capture"]
+        PILL["Floating Focus Pill"]
+        DVOICE["Live Voice Bridge<br/>16kHz/24kHz PCM WS"]
+    end
     subgraph Backend["FastAPI backend (backend/)"]
         ORC["/api/v1/orchestrator/voice-turn"]
         SUB["/api/v1/subagent/study-turn"]
@@ -30,19 +37,22 @@ flowchart LR
         HW["Homework worker (background)"]
     end
     subgraph Gemini["Gemini API"]
-        F["gemini-3.8-flash"]
-        A["gemini-4-argon"]
+        F["gemini-4-hydrogen"]
+        A["gemini-4-hydrogen (isolated tutor)"]
         T["gemini-3.8-flash-tts"]
-        L["Live model"]
-        E["Embeddings"]
-        LITE["Flash-Lite (archivist)"]
+        L["gemini-3.8-live"]
+        E["gemini-embedding-001"]
     end
     DB[("PostgreSQL 16 + pgvector")]
 
-    PB -- "PCM 16k over WS" --> WS
+    PB -- "Voice / Dictation" --> ORC
     MCP -- REST --> ORC
     LOCK -- "REST / WS" --> ORC
     LOCK --> WS
+    TRAY -- "REST (Adaptive Routing)" --> ORC
+    CMD -- "Screen + Text" --> ORC
+    PILL -- "Start / Check-in / Done" --> ORC
+    DVOICE -- "PCM 16k/24k over WS" --> WS
     ORC -- "alarm_directive" --> ESC
     ESC --> LOCK
     ORC --> F
@@ -51,7 +61,7 @@ flowchart LR
     ORC -- "spawn" --> A
     SUB --> A
     WS --> L
-    CRON --> LITE
+    CRON --> F
     ORC --> E
     ORC --> DB
     SUB --> DB
