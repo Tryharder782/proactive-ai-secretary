@@ -547,7 +547,7 @@ private fun AnalyticsHeader(
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Аналитика и затраты",
+                text = "Расход ИИ / API",
                 style = MaterialTheme.typography.headlineSmall,
                 color = tokens.textPrimary,
                 maxLines = 1,

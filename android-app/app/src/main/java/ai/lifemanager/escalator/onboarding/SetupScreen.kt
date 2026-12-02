@@ -77,6 +77,7 @@ fun SetupScreen(
     onDismissRationale: () -> Unit,
     onOpenMaterials: (() -> Unit)? = null,
     onOpenTodayTasks: (() -> Unit)? = null,
+    onOpenWallet: (() -> Unit)? = null,
     onOpenIdeas: (() -> Unit)? = null,
     onOpenAnalytics: (() -> Unit)? = null,
     onOpenAppUsage: (() -> Unit)? = null,
@@ -120,6 +121,7 @@ fun SetupScreen(
                             when (dest) {
                                 AppNavDestination.HOME -> onOpenAssistantHome?.invoke()
                                 AppNavDestination.TASKS -> onOpenTodayTasks?.invoke()
+                                AppNavDestination.WALLET -> onOpenWallet?.invoke()
                                 AppNavDestination.IDEAS -> onOpenIdeas?.invoke()
                                 AppNavDestination.SETTINGS -> Unit
                             }
@@ -415,7 +417,7 @@ fun SetupScreen(
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
-                                            text = "Аналитика и затраты",
+                                            text = "Расход ИИ / API",
                                             style = MaterialTheme.typography.titleMedium,
                                             color = tokens.textPrimary
                                         )

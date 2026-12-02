@@ -240,6 +240,16 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert app_usage_delete_route["security"] == [{"HTTPBearer": []}]
     tester_report_route = actual["paths"].pop("/internal/testers/{user_id}/report")["get"]
     assert tester_report_route["security"] == [{"HTTPBearer": []}]
+    finance_overview_route = actual["paths"].pop("/api/v1/finance/overview")["get"]
+    assert finance_overview_route["security"] == [{"HTTPBearer": []}]
+    finance_tx_create_route = actual["paths"].pop("/api/v1/finance/transactions")["post"]
+    assert finance_tx_create_route["security"] == [{"HTTPBearer": []}]
+    finance_tx_item_route = actual["paths"].pop("/api/v1/finance/transactions/{tx_id}")
+    assert finance_tx_item_route["patch"]["security"] == [{"HTTPBearer": []}]
+    assert finance_tx_item_route["delete"]["security"] == [{"HTTPBearer": []}]
+    finance_settings_route = actual["paths"].pop("/api/v1/finance/settings")
+    assert finance_settings_route["get"]["security"] == [{"HTTPBearer": []}]
+    assert finance_settings_route["put"]["security"] == [{"HTTPBearer": []}]
     app_update_route = actual["paths"].pop("/api/v1/system/app-update")["get"]
     assert app_update_route["security"] == [{"HTTPBearer": []}]
     app_update_apk_route = actual["paths"].pop("/api/v1/system/app-update/apk")["get"]
@@ -270,6 +280,14 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "AppUsageCategoryBreakdown",
         "AppUsageSummaryResponse",
         "TesterReportResponse",
+        "FinanceSettingsResponse",
+        "FinanceSettingsUpdateRequest",
+        "FinanceTransactionCreateRequest",
+        "FinanceTransactionUpdateRequest",
+        "FinanceCategoryBreakdownItem",
+        "FinanceTransactionItem",
+        "FinanceOverviewResponse",
+        "FinanceDeleteResponse",
     ):
         actual["components"]["schemas"].pop(schema_name)
     subagent_model_prop = actual["components"]["schemas"]["ActiveSubagentSession"]["properties"]["model"]

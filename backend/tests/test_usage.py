@@ -72,8 +72,8 @@ def test_owner_approved_ten_task_baseline_has_a_size_regression_guard() -> None:
     assert not report["prompt_estimate_within_600"]
     assert report["tool_characters"] > 7000
     assert report["full_char_div_4"] > report["prompt_char_div_4"] > 600
-    assert report["prompt_char_div_4"] <= 2040
-    assert report["full_char_div_4"] <= 6760
+    assert report["prompt_char_div_4"] <= 2090
+    assert report["full_char_div_4"] <= 7190
     # P-12 adds neutral general-question routing and one read-only Flash tool: 1824/3879 char/4.
     # P-31 tightens prompt/persona to demo owner's compact profile (1710 char/4) and adds update_persona_profile (4388 full char/4).
     # P-32 adds complete_task/update_task/cancel_task lifecycle declarations (5124 full char/4).

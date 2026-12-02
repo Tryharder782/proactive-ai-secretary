@@ -64,7 +64,7 @@ fun StyleNavigationBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 6.dp),
+                        .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -94,6 +94,21 @@ fun StyleNavigationBar(
                             if (current != AppNavDestination.TASKS) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelect(AppNavDestination.TASKS)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FocusNavItem(
+                        icon = AppIcons.Wallet,
+                        label = "Бюджет",
+                        selected = current == AppNavDestination.WALLET,
+                        badgeText = null,
+                        showAttentionDot = false,
+                        tokens = tokens,
+                        onClick = {
+                            if (current != AppNavDestination.WALLET) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(AppNavDestination.WALLET)
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -187,6 +202,22 @@ fun StyleNavigationBar(
                             modifier = Modifier.weight(1f)
                         )
                         PaperNavItem(
+                            icon = AppIcons.Wallet,
+                            label = "Бюджет",
+                            selected = current == AppNavDestination.WALLET,
+                            badgeText = null,
+                            showDot = false,
+                            dotColor = tokens.accentPrimary,
+                            tokens = tokens,
+                            onClick = {
+                                if (current != AppNavDestination.WALLET) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(AppNavDestination.WALLET)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        PaperNavItem(
                             icon = AppIcons.Lightbulb,
                             label = "Идеи",
                             selected = current == AppNavDestination.IDEAS,
@@ -254,8 +285,8 @@ private fun FocusNavItem(
         Box(contentAlignment = Alignment.TopEnd) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(start = 8.dp, top = 4.dp, end = 8.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(start = 4.dp, top = 4.dp, end = 4.dp)
             ) {
                 Icon(
                     imageVector = icon,
@@ -267,6 +298,7 @@ private fun FocusNavItem(
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold
                         ),
@@ -288,11 +320,14 @@ private fun FocusNavItem(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                letterSpacing = 0.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             ),
             color = contentColor,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.Clip,
             softWrap = false
         )
     }

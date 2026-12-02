@@ -164,6 +164,21 @@ object AssistantTurnCoordinator {
         if (ideaSaved && toolNames.size == 1) {
             return "Идея сохранена"
         }
+        val financeStatus = response.executedActions.firstNotNullOfOrNull { entry ->
+            val toolName = (entry["tool"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (toolName == "manage_finance") {
+                ((entry["result"] as? JsonObject)?.get("status") as? JsonPrimitive)?.takeIf { it.isString }?.content
+            } else null
+        }
+        if (financeStatus != null && toolNames.size == 1) {
+            return when (financeStatus) {
+                "finance_logged" -> "Записано в бюджет"
+                "finance_updated" -> "Запись бюджета обновлена"
+                "finance_deleted" -> "Удалено из бюджета"
+                "finance_settings_updated" -> "Настройки бюджета обновлены"
+                else -> "Сводка бюджета готова"
+            }
+        }
         if ("reschedule_task" in toolNames && (response.alarmDirective != null || response.alarmDirectives.isNotEmpty())) {
             return "Задача перенесена и будильник обновлён"
         }

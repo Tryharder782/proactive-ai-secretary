@@ -1,5 +1,5 @@
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -3591,6 +3591,414 @@ class MemoryRepository:
             if lvl in counts:
                 counts[lvl] = int(row["cnt"])
         return counts
+
+    @staticmethod
+    def _serialize_finance_settings_row(row: asyncpg.Record | dict[str, Any] | None, user_id: UUID) -> dict[str, Any]:
+        if row is None:
+            return {
+                "user_id": str(user_id),
+                "base_currency": "JPY",
+                "monthly_spending_limit": None,
+                "nightly_advice_enabled": False,
+            }
+        raw_limit = row["monthly_spending_limit"]
+        return {
+            "user_id": str(row["user_id"]),
+            "base_currency": str(row["base_currency"]),
+            "monthly_spending_limit": float(raw_limit) if raw_limit is not None else None,
+            "nightly_advice_enabled": bool(row["nightly_advice_enabled"]),
+        }
+
+    @staticmethod
+    def _serialize_finance_tx_row(row: asyncpg.Record | dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": str(row["id"]),
+            "user_id": str(row["user_id"]),
+            "kind": str(row["kind"]),
+            "category": str(row["category"]),
+            "title": str(row["title"]),
+            "amount": float(row["amount"]),
+            "currency": str(row["currency"]),
+            "base_amount": float(row["base_amount"]),
+            "base_currency": str(row["base_currency"]),
+            "fx_rate": float(row["fx_rate"]),
+            "fx_source": str(row["fx_source"]),
+            "note": str(row["note"] or ""),
+            "source": str(row["source"]),
+            "occurred_at": row["occurred_at"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    async def get_finance_settings(self, user_id: UUID) -> dict[str, Any]:
+        """Returns persisted wallet preferences or safe defaults without modifying DB."""
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT user_id, base_currency, monthly_spending_limit, nightly_advice_enabled
+                FROM finance_settings
+                WHERE user_id = $1
+                """,
+                user_id,
+            )
+        return self._serialize_finance_settings_row(row, user_id)
+
+    async def upsert_finance_settings(
+        self,
+        user_id: UUID,
+        *,
+        base_currency: str | None = None,
+        monthly_spending_limit: float | None = None,
+        clear_monthly_limit: bool = False,
+        nightly_advice_enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        """Creates or updates wallet settings scoped to `user_id`."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "INSERT INTO user_persona_state (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+                user_id,
+            )
+            current = await conn.fetchrow(
+                """
+                SELECT user_id, base_currency, monthly_spending_limit, nightly_advice_enabled
+                FROM finance_settings
+                WHERE user_id = $1
+                FOR UPDATE
+                """,
+                user_id,
+            )
+            next_currency = (
+                base_currency.strip().upper()
+                if isinstance(base_currency, str) and base_currency.strip()
+                else (str(current["base_currency"]) if current is not None else "JPY")
+            )
+            if clear_monthly_limit:
+                next_limit = None
+            elif monthly_spending_limit is not None:
+                if monthly_spending_limit <= 0:
+                    raise ValueError("monthly_spending_limit must be > 0")
+                next_limit = round(float(monthly_spending_limit), 2)
+            else:
+                next_limit = (
+                    float(current["monthly_spending_limit"])
+                    if current is not None and current["monthly_spending_limit"] is not None
+                    else None
+                )
+            next_advice = (
+                bool(nightly_advice_enabled)
+                if nightly_advice_enabled is not None
+                else (bool(current["nightly_advice_enabled"]) if current is not None else False)
+            )
+            row = await conn.fetchrow(
+                """
+                INSERT INTO finance_settings (user_id, base_currency, monthly_spending_limit, nightly_advice_enabled)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (user_id) DO UPDATE SET
+                    base_currency = EXCLUDED.base_currency,
+                    monthly_spending_limit = EXCLUDED.monthly_spending_limit,
+                    nightly_advice_enabled = EXCLUDED.nightly_advice_enabled,
+                    updated_at = NOW()
+                RETURNING user_id, base_currency, monthly_spending_limit, nightly_advice_enabled
+                """,
+                user_id,
+                next_currency,
+                next_limit,
+                next_advice,
+            )
+        return self._serialize_finance_settings_row(row, user_id)
+
+    async def get_fx_rates(self, base_currency: str) -> dict[str, Any] | None:
+        """Reads cached daily FX map for `base_currency` if stored."""
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT base_currency, rates_json, provider, fetched_at
+                FROM finance_fx_rates
+                WHERE base_currency = $1
+                """,
+                base_currency.strip().upper(),
+            )
+        if row is None:
+            return None
+        rates_raw = row["rates_json"]
+        rates = json.loads(rates_raw) if isinstance(rates_raw, str) else rates_raw
+        return {
+            "base_currency": str(row["base_currency"]),
+            "rates_json": rates if isinstance(rates, dict) else {},
+            "provider": str(row["provider"]),
+            "fetched_at": row["fetched_at"],
+        }
+
+    async def upsert_fx_rates(self, base_currency: str, rates: dict[str, float], provider: str) -> None:
+        """Persists fetched FX rates for 24h DB reuse."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO finance_fx_rates (base_currency, rates_json, provider, fetched_at)
+                VALUES ($1, $2::jsonb, $3, NOW())
+                ON CONFLICT (base_currency) DO UPDATE SET
+                    rates_json = EXCLUDED.rates_json,
+                    provider = EXCLUDED.provider,
+                    fetched_at = NOW()
+                """,
+                base_currency.strip().upper(),
+                json.dumps(rates, ensure_ascii=False),
+                provider[:64],
+            )
+
+    async def create_finance_transaction(
+        self,
+        user_id: UUID,
+        *,
+        kind: str,
+        category: str,
+        title: str,
+        amount: float,
+        currency: str,
+        base_amount: float,
+        base_currency: str,
+        fx_rate: float,
+        fx_source: str,
+        note: str = "",
+        source: str = "assistant",
+        occurred_at: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Inserts a finance transaction strictly scoped to `user_id`."""
+        clean_title = " ".join(title.split())[:160]
+        if not clean_title:
+            raise ValueError("title must not be empty")
+        if amount <= 0 or base_amount <= 0 or fx_rate <= 0:
+            raise ValueError("amounts and fx_rate must be positive")
+        when = occurred_at or datetime.now(timezone.utc)
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "INSERT INTO user_persona_state (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+                user_id,
+            )
+            row = await conn.fetchrow(
+                """
+                INSERT INTO finance_transactions (
+                    user_id, kind, category, title, amount, currency,
+                    base_amount, base_currency, fx_rate, fx_source, note, source, occurred_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                RETURNING id, user_id, kind, category, title, amount, currency,
+                          base_amount, base_currency, fx_rate, fx_source, note, source,
+                          occurred_at, created_at, updated_at
+                """,
+                user_id,
+                kind,
+                category,
+                clean_title,
+                round(float(amount), 2),
+                currency.strip().upper()[:8],
+                round(float(base_amount), 2),
+                base_currency.strip().upper()[:8],
+                float(fx_rate),
+                fx_source[:64],
+                note.strip()[:1000],
+                source,
+                when,
+            )
+        return self._serialize_finance_tx_row(row)
+
+    async def list_finance_transactions(
+        self,
+        user_id: UUID,
+        *,
+        start_utc: datetime,
+        end_utc: datetime,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Lists owner finance transactions inside `[start_utc, end_utc)` ordered newest first."""
+        capped = max(1, min(500, int(limit)))
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT id, user_id, kind, category, title, amount, currency,
+                       base_amount, base_currency, fx_rate, fx_source, note, source,
+                       occurred_at, created_at, updated_at
+                FROM finance_transactions
+                WHERE user_id = $1 AND occurred_at >= $2 AND occurred_at < $3
+                ORDER BY occurred_at DESC, id DESC
+                LIMIT $4
+                """,
+                user_id,
+                start_utc,
+                end_utc,
+                capped,
+            )
+        return [self._serialize_finance_tx_row(row) for row in rows]
+
+    async def get_latest_finance_transaction(
+        self,
+        user_id: UUID,
+        *,
+        within_hours: int = 48,
+    ) -> dict[str, Any] | None:
+        """Returns the most recent transaction created by `user_id` within `within_hours`."""
+        since = datetime.now(timezone.utc) - timedelta(hours=max(1, within_hours))
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT id, user_id, kind, category, title, amount, currency,
+                       base_amount, base_currency, fx_rate, fx_source, note, source,
+                       occurred_at, created_at, updated_at
+                FROM finance_transactions
+                WHERE user_id = $1 AND created_at >= $2
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+                """,
+                user_id,
+                since,
+            )
+        return self._serialize_finance_tx_row(row) if row is not None else None
+
+    async def get_finance_transaction(self, user_id: UUID, tx_id: UUID) -> dict[str, Any] | None:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT id, user_id, kind, category, title, amount, currency,
+                       base_amount, base_currency, fx_rate, fx_source, note, source,
+                       occurred_at, created_at, updated_at
+                FROM finance_transactions
+                WHERE id = $1 AND user_id = $2
+                """,
+                tx_id,
+                user_id,
+            )
+        return self._serialize_finance_tx_row(row) if row is not None else None
+
+    async def update_finance_transaction(
+        self,
+        user_id: UUID,
+        tx_id: UUID,
+        *,
+        kind: str | None = None,
+        category: str | None = None,
+        title: str | None = None,
+        amount: float | None = None,
+        currency: str | None = None,
+        base_amount: float | None = None,
+        base_currency: str | None = None,
+        fx_rate: float | None = None,
+        fx_source: str | None = None,
+        note: str | None = None,
+        occurred_at: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Updates mutable fields on an owner-scoped transaction."""
+        assignments: list[str] = []
+        params: list[Any] = [tx_id, user_id]
+
+        def add_param(col: str, val: Any) -> None:
+            params.append(val)
+            assignments.append(f"{col} = ${len(params)}")
+
+        if kind is not None:
+            add_param("kind", kind)
+        if category is not None:
+            add_param("category", category)
+        if title is not None:
+            clean_title = " ".join(title.split())[:160]
+            if not clean_title:
+                raise ValueError("title must not be empty")
+            add_param("title", clean_title)
+        if amount is not None:
+            if amount <= 0:
+                raise ValueError("amount must be > 0")
+            add_param("amount", round(float(amount), 2))
+        if currency is not None:
+            add_param("currency", currency.strip().upper()[:8])
+        if base_amount is not None:
+            if base_amount <= 0:
+                raise ValueError("base_amount must be > 0")
+            add_param("base_amount", round(float(base_amount), 2))
+        if base_currency is not None:
+            add_param("base_currency", base_currency.strip().upper()[:8])
+        if fx_rate is not None:
+            if fx_rate <= 0:
+                raise ValueError("fx_rate must be > 0")
+            add_param("fx_rate", float(fx_rate))
+        if fx_source is not None:
+            add_param("fx_source", fx_source[:64])
+        if note is not None:
+            add_param("note", note.strip()[:1000])
+        if occurred_at is not None:
+            add_param("occurred_at", occurred_at)
+
+        if not assignments:
+            raise ValueError("At least one field to update is required")
+        assignments.append("updated_at = NOW()")
+        set_sql = ", ".join(assignments)
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                f"""
+                UPDATE finance_transactions
+                SET {set_sql}
+                WHERE id = $1 AND user_id = $2
+                RETURNING id, user_id, kind, category, title, amount, currency,
+                          base_amount, base_currency, fx_rate, fx_source, note, source,
+                          occurred_at, created_at, updated_at
+                """,
+                *params,
+            )
+        return self._serialize_finance_tx_row(row) if row is not None else None
+
+    async def delete_finance_transaction(self, user_id: UUID, tx_id: UUID) -> dict[str, Any] | None:
+        """Deletes an owner-scoped transaction and returns the deleted payload if present."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                """
+                DELETE FROM finance_transactions
+                WHERE id = $1 AND user_id = $2
+                RETURNING id, user_id, kind, category, title, amount, currency,
+                          base_amount, base_currency, fx_rate, fx_source, note, source,
+                          occurred_at, created_at, updated_at
+                """,
+                tx_id,
+                user_id,
+            )
+        return self._serialize_finance_tx_row(row) if row is not None else None
+
+    async def reconvert_user_transactions_to_base(
+        self,
+        user_id: UUID,
+        *,
+        new_base_currency: str,
+        convert_fn: Callable[[float, str, str], Awaitable[tuple[float, float, str]]],
+    ) -> int:
+        """Re-computes `base_amount` for stored transactions after switching the wallet base currency."""
+        target = new_base_currency.strip().upper()[:8]
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT id, amount, currency
+                FROM finance_transactions
+                WHERE user_id = $1 AND base_currency <> $2
+                """,
+                user_id,
+                target,
+            )
+        updates: list[tuple[UUID, float, float, str]] = []
+        for row in rows:
+            base_amt, rate, src = await convert_fn(float(row["amount"]), str(row["currency"]), target)
+            updates.append((row["id"], round(float(base_amt), 2), float(rate), src[:64]))
+        if not updates:
+            return 0
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.executemany(
+                """
+                UPDATE finance_transactions
+                SET base_amount = $3,
+                    base_currency = $4,
+                    fx_rate = $5,
+                    fx_source = $6,
+                    updated_at = NOW()
+                WHERE id = $1 AND user_id = $2
+                """,
+                [(tx_id, user_id, base_amt, target, rate, src) for tx_id, base_amt, rate, src in updates],
+            )
+        return len(updates)
 
 
 

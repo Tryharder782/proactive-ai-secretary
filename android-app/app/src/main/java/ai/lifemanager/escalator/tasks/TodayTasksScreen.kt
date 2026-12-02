@@ -103,6 +103,7 @@ fun TodayTasksScreen(
     onUpdateTask: (TodayTaskItem, TaskUpdateRequest) -> Unit = { _, _ -> },
     onCancelTask: (TodayTaskItem, Boolean) -> Unit = { _, _ -> },
     onBack: () -> Unit,
+    onOpenWallet: (() -> Unit)? = null,
     onOpenIdeas: (() -> Unit)? = null,
     onOpenSetup: (() -> Unit)? = null,
     setupNeedsAttention: Boolean = false
@@ -152,6 +153,7 @@ fun TodayTasksScreen(
                             when (dest) {
                                 AppNavDestination.HOME -> onBack()
                                 AppNavDestination.TASKS -> Unit
+                                AppNavDestination.WALLET -> onOpenWallet?.invoke()
                                 AppNavDestination.IDEAS -> onOpenIdeas?.invoke()
                                 AppNavDestination.SETTINGS -> onOpenSetup?.invoke()
                             }

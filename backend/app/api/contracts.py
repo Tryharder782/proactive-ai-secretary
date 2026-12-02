@@ -923,5 +923,98 @@ class TesterReportResponse(BaseModel):
     voice_recognitions: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class FinanceSettingsResponse(BaseModel):
+    base_currency: str
+    monthly_spending_limit: Optional[float] = None
+    nightly_advice_enabled: bool = False
+
+
+class FinanceSettingsUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    base_currency: Optional[str] = Field(default=None, min_length=1, max_length=16)
+    monthly_spending_limit: Optional[float] = Field(default=None, ge=0, le=100_000_000)
+    clear_monthly_limit: bool = False
+    nightly_advice_enabled: Optional[bool] = None
+
+
+class FinanceTransactionCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["debit", "credit"] = "debit"
+    category: Optional[str] = Field(default=None, max_length=32)
+    title: str = Field(..., min_length=1, max_length=160)
+    amount: float = Field(..., gt=0, le=100_000_000)
+    currency: Optional[str] = Field(default=None, max_length=16)
+    note: Optional[str] = Field(default=None, max_length=1000)
+    occurred_at_iso: Optional[str] = Field(default=None, max_length=40)
+
+
+class FinanceTransactionUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Optional[Literal["debit", "credit"]] = None
+    category: Optional[str] = Field(default=None, max_length=32)
+    title: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    amount: Optional[float] = Field(default=None, gt=0, le=100_000_000)
+    currency: Optional[str] = Field(default=None, max_length=16)
+    note: Optional[str] = Field(default=None, max_length=1000)
+    occurred_at_iso: Optional[str] = Field(default=None, max_length=40)
+
+
+class FinanceCategoryBreakdownItem(BaseModel):
+    category: str
+    label_ru: str
+    amount_base: float
+    tx_count: int
+    share_pct: float
+
+
+class FinanceTransactionItem(BaseModel):
+    id: str
+    kind: Literal["debit", "credit"]
+    category: str
+    category_label_ru: str
+    title: str
+    amount: float
+    currency: str
+    base_amount: float
+    base_currency: str
+    fx_rate: float
+    fx_source: str
+    note: str = ""
+    source: str = "assistant"
+    occurred_at_local_iso: str
+
+
+class FinanceOverviewResponse(BaseModel):
+    timezone: str
+    range: Literal["week", "month"]
+    period_label_ru: str
+    generated_at_local_iso: str
+    base_currency: str
+    hero_mode: Literal["budget_limit", "net_balance"]
+    hero_amount_base: float
+    effective_limit_base: Optional[float] = None
+    reserved_plans_base: float = 0.0
+    total_income_base: float = 0.0
+    total_expense_base: float = 0.0
+    net_balance_base: float = 0.0
+    spent_fraction: Optional[float] = None
+    elapsed_fraction: float
+    days_left: int
+    daily_safe_pace_base: Optional[float] = None
+    settings: FinanceSettingsResponse
+    expense_categories: List[FinanceCategoryBreakdownItem] = Field(default_factory=list)
+    income_categories: List[FinanceCategoryBreakdownItem] = Field(default_factory=list)
+    transactions: List[FinanceTransactionItem] = Field(default_factory=list)
+
+
+class FinanceDeleteResponse(BaseModel):
+    id: str
+    deleted: bool = True
+
+
+
 
 

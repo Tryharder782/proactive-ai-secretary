@@ -509,6 +509,49 @@ class ManageSavedPlaceArgs(BaseModel):
         return self
 
 
+class FinanceCategoryEnum(str, Enum):
+    FOOD = "food"
+    TRANSPORT = "transport"
+    HOUSING = "housing"
+    STUDY_WORK = "study_work"
+    HEALTH_SPORT = "health_sport"
+    FUN_SOCIAL = "fun_social"
+    SHOPPING = "shopping"
+    TRAVEL = "travel"
+    OTHER = "other"
+    WORK_FREELANCE = "work_freelance"
+    SALARY_STIPEND = "salary_stipend"
+    TRANSFER_GIFT = "transfer_gift"
+    REFUND_OTHER = "refund_other"
+
+
+class ManageFinanceArgs(BaseModel):
+    action: Literal["log", "summary", "set_limit", "update", "delete"]
+    kind: Optional[Literal["debit", "credit"]] = None
+    amount: Optional[float] = Field(default=None, gt=0, le=100_000_000)
+    currency: Optional[str] = Field(default=None, max_length=16)
+    category: Optional[FinanceCategoryEnum] = None
+    title: Optional[str] = Field(default=None, max_length=160)
+    note: Optional[str] = Field(default=None, max_length=400)
+    occurred_at_iso: Optional[str] = Field(default=None, max_length=40)
+    transaction_id: Optional[str] = Field(default=None, max_length=64)
+    period: Literal["week", "month"] = "month"
+    monthly_limit: Optional[float] = Field(default=None, ge=0, le=100_000_000)
+    base_currency: Optional[str] = Field(default=None, max_length=16)
+
+    @model_validator(mode="after")
+    def validate_action(self) -> Self:
+        if isinstance(self.title, str):
+            self.title = " ".join(self.title.split()) or None
+        if self.action == "log":
+            if self.amount is None or not self.title:
+                raise ValueError("amount and title are required for action='log'")
+        elif self.action == "set_limit":
+            if self.monthly_limit is None and not (self.base_currency or "").strip():
+                raise ValueError("monthly_limit or base_currency is required for action='set_limit'")
+        return self
+
+
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {"type": "function", "name": "answer_question",
      "description": "Answer factual/general questions, fresh weather, or questions about an attached screen screenshot/image through Flash (Flash receives the attached image automatically). No actions, exams or homework; preserve explicit location.",
@@ -627,6 +670,15 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "name": "manage_saved_place",
         "description": "Saves, lists, or deletes owner's places ('дом', 'кампус') and walk times.",
         "parameters": to_function_parameters(ManageSavedPlaceArgs),
+    },
+    {
+        "type": "function",
+        "name": "manage_finance",
+        "description": (
+            "Logs expenses/income ('log', incl. receipt photos), shows budget summary ('summary'), "
+            "sets monthly limit/currency ('set_limit'), or fixes/deletes entries ('update'/'delete')."
+        ),
+        "parameters": to_function_parameters(ManageFinanceArgs),
     },
 ]
 

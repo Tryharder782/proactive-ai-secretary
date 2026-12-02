@@ -120,8 +120,8 @@ android {
         applicationId = "ai.lifemanager.escalator"
         minSdk = 34
         targetSdk = 37
-        versionCode = 4
-        versionName = "2026.11.4"
+        versionCode = 5
+        versionName = "2026.11.5"
         testInstrumentationRunner = "ai.lifemanager.escalator.IsolatedAndroidTestRunner"
         buildConfigField("String", "DEVICE_API_TOKEN", "\"$deviceApiToken\"")
         buildConfigField("String", "SOURCE_REVISION", javaString(sourceRevision))

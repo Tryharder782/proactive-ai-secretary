@@ -28,6 +28,7 @@ from app.schemas.tools import (
     EscalationLevelEnum,
     ListScheduleArgs,
     LookupPlaceInfoArgs,
+    ManageFinanceArgs,
     ManageIdeasArgs,
     ManageSavedPlaceArgs,
     PlanCommuteArgs,
@@ -44,6 +45,7 @@ from app.schemas.tools import (
 )
 from app.services.briefing import build_proactive_briefing
 from app.services.embeddings import compute_embedding
+from app.services import finance as finance_service
 from app.services.scheduler import evaluate_schedule_plan, is_critical_exam_task
 from app.services.study import spawn_isolated_study_subagent
 from app.services.tts import synthesize_tts_kick
@@ -480,6 +482,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         "read_webpage",
         "plan_commute",
         "manage_saved_place",
+        "manage_finance",
     }
     if name not in known:
         return ToolOutcome({"error": "unknown_tool", "message": "Неизвестная команда.", "name": name}, is_error=True)
@@ -1130,6 +1133,209 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 is_default_origin=parsed.is_default_origin,
             )
             outcome.payload = {"status": "saved", "place": saved_place}
+
+    elif name == "manage_finance":
+        parsed = ManageFinanceArgs.model_validate(args)
+        tz = ctx.persona.timezone_info
+        settings_row = await ctx.repo.get_finance_settings(ctx.user_id)
+        base_currency = str(settings_row["base_currency"])
+
+        if parsed.action == "log":
+            assert parsed.amount is not None and parsed.title is not None
+            raw_cat = parsed.category.value if parsed.category is not None else None
+            kind = finance_service.infer_kind_from_category(raw_cat, parsed.kind)
+            category = finance_service.normalize_category(kind, raw_cat)
+            currency = finance_service.normalize_currency(parsed.currency, fallback=base_currency)
+            occurred_at = finance_service.parse_occurred_at_iso(parsed.occurred_at_iso, tz)
+            base_amount, fx_rate, fx_source = await finance_service.resolve_fx_conversion(
+                ctx.repo,
+                amount=parsed.amount,
+                currency=currency,
+                base_currency=base_currency,
+            )
+            source = "receipt_photo" if ctx.attached_image is not None else "assistant"
+            created = await ctx.repo.create_finance_transaction(
+                ctx.user_id,
+                kind=kind,
+                category=category,
+                title=parsed.title,
+                amount=parsed.amount,
+                currency=currency,
+                base_amount=base_amount,
+                base_currency=base_currency,
+                fx_rate=fx_rate,
+                fx_source=fx_source,
+                note=parsed.note or "",
+                source=source,
+                occurred_at=occurred_at,
+            )
+            window = finance_service.resolve_finance_window("month", tz)
+            month_rows = await ctx.repo.list_finance_transactions(
+                ctx.user_id,
+                start_utc=window["start_utc"],
+                end_utc=window["end_utc"],
+            )
+            overview = finance_service.build_finance_overview(
+                settings=settings_row,
+                transactions=month_rows,
+                range_key="month",
+                tz=tz,
+            )
+            outcome.payload = {
+                "status": "finance_logged",
+                "transaction_id": created["id"],
+                "kind": created["kind"],
+                "category": created["category"],
+                "category_label_ru": finance_service.category_label_ru(created["category"]),
+                "title": created["title"],
+                "amount": created["amount"],
+                "currency": created["currency"],
+                "base_amount": created["base_amount"],
+                "base_currency": created["base_currency"],
+                "source": created["source"],
+                "hero_mode": overview["hero_mode"],
+                "hero_amount_base": overview["hero_amount_base"],
+                "daily_safe_pace_base": overview["daily_safe_pace_base"],
+            }
+
+        elif parsed.action == "summary":
+            window = finance_service.resolve_finance_window(parsed.period, tz)
+            rows = await ctx.repo.list_finance_transactions(
+                ctx.user_id,
+                start_utc=window["start_utc"],
+                end_utc=window["end_utc"],
+            )
+            overview = finance_service.build_finance_overview(
+                settings=settings_row,
+                transactions=rows,
+                range_key=parsed.period,
+                tz=tz,
+            )
+            outcome.payload = {
+                "status": "ok",
+                "period": overview["range"],
+                "period_label_ru": overview["period_label_ru"],
+                "base_currency": overview["base_currency"],
+                "hero_mode": overview["hero_mode"],
+                "hero_amount_base": overview["hero_amount_base"],
+                "effective_limit_base": overview["effective_limit_base"],
+                "total_income_base": overview["total_income_base"],
+                "total_expense_base": overview["total_expense_base"],
+                "net_balance_base": overview["net_balance_base"],
+                "daily_safe_pace_base": overview["daily_safe_pace_base"],
+                "tx_count": len(overview["transactions"]),
+                "top_expense_categories": overview["expense_categories"][:5],
+                "top_income_categories": overview["income_categories"][:3],
+            }
+
+        elif parsed.action == "set_limit":
+            next_currency = (
+                finance_service.normalize_currency(parsed.base_currency, fallback=base_currency)
+                if parsed.base_currency
+                else base_currency
+            )
+            clear_limit = parsed.monthly_limit is not None and parsed.monthly_limit <= 0
+            limit_val = parsed.monthly_limit if (parsed.monthly_limit is not None and parsed.monthly_limit > 0) else None
+            updated_settings = await ctx.repo.upsert_finance_settings(
+                ctx.user_id,
+                base_currency=next_currency,
+                monthly_spending_limit=limit_val,
+                clear_monthly_limit=clear_limit,
+            )
+            if next_currency != base_currency:
+                await ctx.repo.reconvert_user_transactions_to_base(
+                    ctx.user_id,
+                    new_base_currency=next_currency,
+                    convert_fn=lambda amt, cur, target: finance_service.resolve_fx_conversion(
+                        ctx.repo, amount=amt, currency=cur, base_currency=target
+                    ),
+                )
+            outcome.payload = {
+                "status": "finance_settings_updated",
+                "base_currency": updated_settings["base_currency"],
+                "monthly_spending_limit": updated_settings["monthly_spending_limit"],
+            }
+
+        elif parsed.action in ("update", "delete"):
+            target_tx: dict[str, Any] | None = None
+            if parsed.transaction_id:
+                try:
+                    target_tx = await ctx.repo.get_finance_transaction(ctx.user_id, UUID(parsed.transaction_id))
+                except ValueError:
+                    target_tx = None
+            else:
+                target_tx = await ctx.repo.get_latest_finance_transaction(ctx.user_id, within_hours=48)
+            if target_tx is None:
+                return ToolOutcome(
+                    {"error": "finance_tx_not_found", "message": "Подходящая операция не найдена."},
+                    is_error=True,
+                )
+            target_id = UUID(target_tx["id"])
+            if parsed.action == "delete":
+                deleted = await ctx.repo.delete_finance_transaction(ctx.user_id, target_id)
+                assert deleted is not None
+                outcome.payload = {
+                    "status": "finance_deleted",
+                    "transaction_id": deleted["id"],
+                    "title": deleted["title"],
+                    "amount": deleted["amount"],
+                    "currency": deleted["currency"],
+                }
+            else:
+                next_kind = finance_service.infer_kind_from_category(
+                    parsed.category.value if parsed.category is not None else None,
+                    parsed.kind or target_tx["kind"],
+                )
+                next_cat = (
+                    finance_service.normalize_category(next_kind, parsed.category.value)
+                    if parsed.category is not None
+                    else finance_service.normalize_category(next_kind, target_tx["category"])
+                )
+                next_amount = parsed.amount if parsed.amount is not None else float(target_tx["amount"])
+                next_currency = (
+                    finance_service.normalize_currency(parsed.currency, fallback=target_tx["currency"])
+                    if parsed.currency is not None
+                    else str(target_tx["currency"])
+                )
+                next_occurred = (
+                    finance_service.parse_occurred_at_iso(parsed.occurred_at_iso, tz)
+                    if parsed.occurred_at_iso
+                    else None
+                )
+                base_amount, fx_rate, fx_source = await finance_service.resolve_fx_conversion(
+                    ctx.repo,
+                    amount=next_amount,
+                    currency=next_currency,
+                    base_currency=base_currency,
+                )
+                updated = await ctx.repo.update_finance_transaction(
+                    ctx.user_id,
+                    target_id,
+                    kind=next_kind,
+                    category=next_cat,
+                    title=parsed.title,
+                    amount=next_amount,
+                    currency=next_currency,
+                    base_amount=base_amount,
+                    base_currency=base_currency,
+                    fx_rate=fx_rate,
+                    fx_source=fx_source,
+                    note=parsed.note,
+                    occurred_at=next_occurred,
+                )
+                assert updated is not None
+                outcome.payload = {
+                    "status": "finance_updated",
+                    "transaction_id": updated["id"],
+                    "kind": updated["kind"],
+                    "category": updated["category"],
+                    "category_label_ru": finance_service.category_label_ru(updated["category"]),
+                    "title": updated["title"],
+                    "amount": updated["amount"],
+                    "currency": updated["currency"],
+                    "base_amount": updated["base_amount"],
+                    "base_currency": updated["base_currency"],
+                }
 
     if outcome.action is None:
         outcome.action = {"tool": name, "result": outcome.payload}

@@ -37,6 +37,7 @@ sealed interface LiveToolAction {
     data class TimerCancelled(val cancellation: TimerCancellation) : LiveToolAction
     data class StudyStarted(val session: ActiveSubagentSession) : LiveToolAction
     data class IdeaSaved(val ideaId: String, val title: String) : LiveToolAction
+    data class FinanceUpdated(val summary: String) : LiveToolAction
     data class QuestionAnswered(val answer: String, val hasImage: Boolean = false) : LiveToolAction
     data object ReadOnlyCancelled : LiveToolAction
     data class Other(val name: String) : LiveToolAction
@@ -184,6 +185,23 @@ sealed interface LiveToolAction {
                             val title = event.result.getValue("title").jsonPrimitive.content
                             require(ideaId.isNotBlank() && title.isNotBlank())
                             IdeaSaved(ideaId = ideaId, title = title)
+                        }
+                    }
+                    "manage_finance" -> {
+                        val status = (event.result["status"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        val title = (event.result["title"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        when (status) {
+                            "finance_logged" -> FinanceUpdated(
+                                if (!title.isNullOrBlank()) "Записано в бюджет: $title" else "Записано в бюджет"
+                            )
+                            "finance_updated" -> FinanceUpdated(
+                                if (!title.isNullOrBlank()) "Обновлено в бюджете: $title" else "Запись бюджета обновлена"
+                            )
+                            "finance_deleted" -> FinanceUpdated(
+                                if (!title.isNullOrBlank()) "Удалено из бюджета: $title" else "Запись бюджета удалена"
+                            )
+                            "finance_settings_updated" -> FinanceUpdated("Настройки бюджета обновлены")
+                            else -> Other(event.name)
                         }
                     }
                     else -> Other(event.name)

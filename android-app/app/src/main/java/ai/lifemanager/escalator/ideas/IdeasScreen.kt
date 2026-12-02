@@ -87,6 +87,7 @@ fun IdeasScreen(
     onDeleteIdea: (IdeaItem) -> Unit,
     onBack: () -> Unit,
     onOpenTodayTasks: (() -> Unit)? = null,
+    onOpenWallet: (() -> Unit)? = null,
     onOpenSetup: (() -> Unit)? = null,
     setupNeedsAttention: Boolean = false
 ) {
@@ -171,6 +172,7 @@ fun IdeasScreen(
                             when (dest) {
                                 AppNavDestination.HOME -> onBack()
                                 AppNavDestination.TASKS -> onOpenTodayTasks?.invoke()
+                                AppNavDestination.WALLET -> onOpenWallet?.invoke()
                                 AppNavDestination.IDEAS -> Unit
                                 AppNavDestination.SETTINGS -> onOpenSetup?.invoke()
                             }

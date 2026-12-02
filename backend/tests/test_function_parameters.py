@@ -17,6 +17,7 @@ from app.schemas.tools import (
     EscalationLevelEnum,
     ListScheduleArgs,
     LookupPlaceInfoArgs,
+    ManageFinanceArgs,
     ManageIdeasArgs,
     ManageSavedPlaceArgs,
     PlanCommuteArgs,
@@ -50,6 +51,7 @@ TOOL_MODELS = (
     ReadWebpageArgs,
     PlanCommuteArgs,
     ManageSavedPlaceArgs,
+    ManageFinanceArgs,
 )
 
 

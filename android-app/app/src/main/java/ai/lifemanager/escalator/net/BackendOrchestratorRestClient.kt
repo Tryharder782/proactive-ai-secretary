@@ -28,6 +28,13 @@ import ai.lifemanager.escalator.net.dto.AppUsageDeleteResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSummaryResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSyncRequest
 import ai.lifemanager.escalator.net.dto.AppUsageSyncResponse
+import ai.lifemanager.escalator.net.dto.FinanceDeleteResponse
+import ai.lifemanager.escalator.net.dto.FinanceOverviewResponse
+import ai.lifemanager.escalator.net.dto.FinanceSettingsResponse
+import ai.lifemanager.escalator.net.dto.FinanceSettingsUpdateRequest
+import ai.lifemanager.escalator.net.dto.FinanceTransactionCreateRequest
+import ai.lifemanager.escalator.net.dto.FinanceTransactionItem
+import ai.lifemanager.escalator.net.dto.FinanceTransactionUpdateRequest
 import ai.lifemanager.escalator.net.dto.UsageAnalyticsSummaryResponse
 import ai.lifemanager.escalator.net.dto.UsageHistoryResponse
 import ai.lifemanager.escalator.net.dto.UsageTurnsResponse
@@ -392,6 +399,36 @@ class BackendOrchestratorRestClient(
     suspend fun deleteAllAppUsage(): BackendResult<AppUsageDeleteResponse> =
         delete("/api/v1/analytics/app-usage")
 
+    suspend fun fetchFinanceOverview(range: String = "month"): BackendResult<FinanceOverviewResponse> {
+        val cleanRange = if (range == "week") "week" else "month"
+        return get("/api/v1/finance/overview?range=$cleanRange")
+    }
+
+    suspend fun createFinanceTransaction(
+        request: FinanceTransactionCreateRequest
+    ): BackendResult<FinanceTransactionItem> =
+        post("/api/v1/finance/transactions", BackendJson.format.encodeToString(request))
+
+    suspend fun updateFinanceTransaction(
+        txId: String,
+        request: FinanceTransactionUpdateRequest
+    ): BackendResult<FinanceTransactionItem> {
+        val id = runCatching { java.util.UUID.fromString(txId.trim()).toString() }.getOrNull()
+            ?: return invalidResponse()
+        return patch("/api/v1/finance/transactions/$id", BackendJson.format.encodeToString(request))
+    }
+
+    suspend fun deleteFinanceTransaction(txId: String): BackendResult<FinanceDeleteResponse> {
+        val id = runCatching { java.util.UUID.fromString(txId.trim()).toString() }.getOrNull()
+            ?: return invalidResponse()
+        return delete("/api/v1/finance/transactions/$id")
+    }
+
+    suspend fun updateFinanceSettings(
+        request: FinanceSettingsUpdateRequest
+    ): BackendResult<FinanceSettingsResponse> =
+        put("/api/v1/finance/settings", BackendJson.format.encodeToString(request))
+
     private fun buildQueryPath(basePath: String, params: List<Pair<String, String?>>): String {
         val encoded = params.mapNotNull { (key, rawValue) ->
             val trimmed = rawValue?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
@@ -413,6 +450,17 @@ class BackendOrchestratorRestClient(
         path,
         MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())),
         method = "POST",
+        validate = validate
+    )
+
+    private suspend inline fun <reified T> put(
+        path: String,
+        payload: String,
+        crossinline validate: (String) -> Unit = {}
+    ): BackendResult<T> = executeRequest(
+        path,
+        MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())),
+        method = "PUT",
         validate = validate
     )
 

@@ -107,6 +107,7 @@ fun AssistantHomeScreen(
     onToggleSpeakReply: () -> Unit,
     onOpenStudySprint: (String) -> Unit,
     onOpenTodayTasks: () -> Unit,
+    onOpenWallet: () -> Unit = {},
     onOpenIdeas: () -> Unit = {},
     onOpenSetup: () -> Unit,
     onSnackbarConsumed: () -> Unit,
@@ -318,6 +319,7 @@ fun AssistantHomeScreen(
                             when (dest) {
                                 AppNavDestination.HOME -> Unit
                                 AppNavDestination.TASKS -> onOpenTodayTasks()
+                                AppNavDestination.WALLET -> onOpenWallet()
                                 AppNavDestination.IDEAS -> onOpenIdeas()
                                 AppNavDestination.SETTINGS -> onOpenSetup()
                             }

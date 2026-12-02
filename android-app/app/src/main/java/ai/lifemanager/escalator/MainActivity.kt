@@ -18,6 +18,7 @@ import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.escalation.FullScreenLockActivity
 import ai.lifemanager.escalator.escalation.TodayTaskAlarmSync
+import ai.lifemanager.escalator.finance.FinanceWalletScreen
 import ai.lifemanager.escalator.ideas.IdeasScreen
 import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
 import ai.lifemanager.escalator.materials.StudyMaterialsScreen
@@ -27,6 +28,11 @@ import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
 import ai.lifemanager.escalator.net.dto.AppUpdateInfoResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSummaryResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSyncRequest
+import ai.lifemanager.escalator.net.dto.FinanceOverviewResponse
+import ai.lifemanager.escalator.net.dto.FinanceSettingsUpdateRequest
+import ai.lifemanager.escalator.net.dto.FinanceTransactionCreateRequest
+import ai.lifemanager.escalator.net.dto.FinanceTransactionItem
+import ai.lifemanager.escalator.net.dto.FinanceTransactionUpdateRequest
 import ai.lifemanager.escalator.net.dto.IdeaCreateRequest
 import ai.lifemanager.escalator.net.dto.IdeaItem
 import ai.lifemanager.escalator.net.dto.IdeaUpdateRequest
@@ -97,9 +103,13 @@ class MainActivity : ComponentActivity() {
     private val userOpenedSetup = mutableStateOf(false)
     private val showMaterials = mutableStateOf(false)
     private val showTodayTasks = mutableStateOf(false)
+    private val showWallet = mutableStateOf(false)
     private val showIdeas = mutableStateOf(false)
     private val showAnalytics = mutableStateOf(false)
     private val tasksOverview = mutableStateOf<TasksOverviewResponse?>(null)
+    private val financeOverview = mutableStateOf<FinanceOverviewResponse?>(null)
+    private val financeRange = mutableStateOf("month")
+    private val financeBusy = mutableStateOf(false)
     private val ideas = mutableStateOf<List<IdeaItem>>(emptyList())
     private val ideasBusy = mutableStateOf(false)
     private val analyticsSummary = mutableStateOf<UsageAnalyticsSummaryResponse?>(null)
@@ -185,6 +195,8 @@ class MainActivity : ComponentActivity() {
             userOpenedSetup.value = savedInstanceState.getBoolean(KEY_USER_OPENED_SETUP, false)
             showMaterials.value = savedInstanceState.getBoolean(KEY_SHOW_MATERIALS, false)
             showTodayTasks.value = savedInstanceState.getBoolean(KEY_SHOW_TODAY_TASKS, false)
+            showWallet.value = savedInstanceState.getBoolean(KEY_SHOW_WALLET, false)
+            financeRange.value = savedInstanceState.getString(KEY_FINANCE_RANGE) ?: "month"
             showIdeas.value = savedInstanceState.getBoolean(KEY_SHOW_IDEAS, false)
             showAnalytics.value = savedInstanceState.getBoolean(KEY_SHOW_ANALYTICS, false)
             showAppUsage.value = savedInstanceState.getBoolean(KEY_SHOW_APP_USAGE, false)
@@ -197,6 +209,7 @@ class MainActivity : ComponentActivity() {
             previousInteractionId.value = savedInstanceState.getString(KEY_PREVIOUS_INTERACTION_ID)
             if (showMaterials.value) refreshMaterials()
             if (showTodayTasks.value) refreshTodayTasks()
+            if (showWallet.value) refreshFinanceOverview()
             if (showIdeas.value) refreshIdeas()
             if (showAnalytics.value) refreshAnalytics()
             if (showAppUsage.value) refreshAppUsage(forceSync = false)
@@ -223,6 +236,7 @@ class MainActivity : ComponentActivity() {
                     showAppUsage.value ||
                     showMaterials.value ||
                     showTodayTasks.value ||
+                    showWallet.value ||
                     showIdeas.value ||
                     (showSetup.value && userOpenedSetup.value)
             ) {
@@ -239,6 +253,7 @@ class MainActivity : ComponentActivity() {
                     }
                     showMaterials.value -> showMaterials.value = false
                     showTodayTasks.value -> showTodayTasks.value = false
+                    showWallet.value -> showWallet.value = false
                     showIdeas.value -> showIdeas.value = false
                     showSetup.value && userOpenedSetup.value -> enterAssistantHome()
                 }
@@ -280,6 +295,30 @@ class MainActivity : ComponentActivity() {
                         message.value = null
                         showTodayTasks.value = false
                     },
+                    onOpenWallet = ::openWalletFromNav,
+                    onOpenIdeas = ::openIdeasFromNav,
+                    onOpenSetup = ::openSetupFromNav,
+                    setupNeedsAttention = !coreCompleteNow
+                )
+            } else if (showWallet.value) {
+                FinanceWalletScreen(
+                    overview = financeOverview.value,
+                    selectedRange = financeRange.value,
+                    busy = financeBusy.value,
+                    message = message.value,
+                    activeTaskCount = activeTasksCount,
+                    onSelectRange = ::selectFinanceRange,
+                    onRefresh = ::refreshFinanceOverview,
+                    onCreateTransaction = ::createFinanceTx,
+                    onUpdateTransaction = ::updateFinanceTx,
+                    onDeleteTransaction = ::deleteFinanceTx,
+                    onUpdateSettings = ::saveFinanceSettings,
+                    onQuickVoiceLog = ::openQuickFinanceVoice,
+                    onBack = {
+                        message.value = null
+                        showWallet.value = false
+                    },
+                    onOpenTodayTasks = ::openTasksFromNav,
                     onOpenIdeas = ::openIdeasFromNav,
                     onOpenSetup = ::openSetupFromNav,
                     setupNeedsAttention = !coreCompleteNow
@@ -301,6 +340,7 @@ class MainActivity : ComponentActivity() {
                         showIdeas.value = false
                     },
                     onOpenTodayTasks = ::openTasksFromNav,
+                    onOpenWallet = ::openWalletFromNav,
                     onOpenSetup = ::openSetupFromNav,
                     setupNeedsAttention = !coreCompleteNow
                 )
@@ -369,6 +409,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onDismissRationale = { rationale.value = null },
                     onOpenTodayTasks = ::openTasksFromNav,
+                    onOpenWallet = ::openWalletFromNav,
                     onOpenIdeas = ::openIdeasFromNav,
                     onOpenAnalytics = ::openAnalyticsFromSetup,
                     onOpenAppUsage = ::openAppUsageFromSetup,
@@ -426,6 +467,7 @@ class MainActivity : ComponentActivity() {
                     onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
                     onOpenStudySprint = ::openStudySprint,
                     onOpenTodayTasks = ::openTasksFromNav,
+                    onOpenWallet = ::openWalletFromNav,
                     onOpenIdeas = ::openIdeasFromNav,
                     onOpenSetup = ::openSetupFromNav,
                     onSnackbarConsumed = { message.value = null },
@@ -453,6 +495,8 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean(KEY_USER_OPENED_SETUP, userOpenedSetup.value)
         outState.putBoolean(KEY_SHOW_MATERIALS, showMaterials.value)
         outState.putBoolean(KEY_SHOW_TODAY_TASKS, showTodayTasks.value)
+        outState.putBoolean(KEY_SHOW_WALLET, showWallet.value)
+        outState.putString(KEY_FINANCE_RANGE, financeRange.value)
         outState.putBoolean(KEY_SHOW_IDEAS, showIdeas.value)
         outState.putBoolean(KEY_SHOW_ANALYTICS, showAnalytics.value)
         outState.putBoolean(KEY_SHOW_APP_USAGE, showAppUsage.value)
@@ -488,6 +532,7 @@ class MainActivity : ComponentActivity() {
                 EscalationAlarmScheduler.restore(applicationContext)
                 if (!showSetup.value && settings.isCoreSetupComplete(items.value)) {
                     reloadTasksOverview(reportError = false)
+                    if (showWallet.value) reloadFinanceOverview(reportError = false)
                     if (showIdeas.value) reloadIdeas(reportError = false)
                 }
                 if (showAnalytics.value && !analyticsBusy.value) {
@@ -524,6 +569,7 @@ class MainActivity : ComponentActivity() {
         requestedPermissions.edit().putBoolean(KEY_ENTERED_HOME, true).apply()
         userOpenedSetup.value = false
         showSetup.value = false
+        showWallet.value = false
         showIdeas.value = false
         showAnalytics.value = false
         showAppUsage.value = false
@@ -534,6 +580,7 @@ class MainActivity : ComponentActivity() {
         replySpeaker.stop()
         message.value = null
         showMaterials.value = false
+        showWallet.value = false
         showIdeas.value = false
         showAnalytics.value = false
         showAppUsage.value = false
@@ -543,12 +590,42 @@ class MainActivity : ComponentActivity() {
         refreshTodayTasks()
     }
 
+    private fun openWalletFromNav() {
+        closeDictation()
+        replySpeaker.stop()
+        message.value = null
+        showMaterials.value = false
+        showTodayTasks.value = false
+        showIdeas.value = false
+        showAnalytics.value = false
+        showAppUsage.value = false
+        userOpenedSetup.value = false
+        showSetup.value = false
+        showWallet.value = true
+        refreshFinanceOverview()
+    }
+
+    private fun openQuickFinanceVoice() {
+        message.value = null
+        showMaterials.value = false
+        showTodayTasks.value = false
+        showWallet.value = false
+        showIdeas.value = false
+        showAnalytics.value = false
+        showAppUsage.value = false
+        userOpenedSetup.value = false
+        showSetup.value = false
+        enterAssistantHome()
+        toggleVoiceInput()
+    }
+
     private fun openIdeasFromNav() {
         closeDictation()
         replySpeaker.stop()
         message.value = null
         showMaterials.value = false
         showTodayTasks.value = false
+        showWallet.value = false
         showAnalytics.value = false
         showAppUsage.value = false
         userOpenedSetup.value = false
@@ -563,6 +640,7 @@ class MainActivity : ComponentActivity() {
         message.value = null
         showMaterials.value = false
         showTodayTasks.value = false
+        showWallet.value = false
         showIdeas.value = false
         showAnalytics.value = false
         showAppUsage.value = false
@@ -673,6 +751,8 @@ class MainActivity : ComponentActivity() {
                         clearAttachedImage()
                         if (outcome.toolBadge == "Идея сохранена") {
                             lifecycleScope.launch { reloadIdeas(reportError = false) }
+                        } else if (outcome.toolBadge?.contains("бюджет", ignoreCase = true) == true) {
+                            lifecycleScope.launch { reloadFinanceOverview(reportError = false) }
                         } else if (outcome.toolBadge != null) {
                             lifecycleScope.launch { reloadTasksOverview(reportError = false) }
                         }
@@ -808,6 +888,7 @@ class MainActivity : ComponentActivity() {
         materialTitle.value = draft.title
         materialContent.value = draft.content
         message.value = null
+        showWallet.value = false
         showIdeas.value = false
         showMaterials.value = true
         refreshMaterials()
@@ -1384,6 +1465,156 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private suspend fun reloadFinanceOverview(reportError: Boolean = true): Boolean {
+        return when (val res = restClient().fetchFinanceOverview(financeRange.value)) {
+            is BackendResult.Success -> {
+                financeOverview.value = res.value
+                true
+            }
+            is BackendResult.Failure -> {
+                if (reportError) message.value = res.message
+                false
+            }
+        }
+    }
+
+    private fun refreshFinanceOverview() {
+        if (financeBusy.value) return
+        financeBusy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                reloadFinanceOverview(reportError = true)
+            } finally {
+                financeBusy.value = false
+            }
+        }
+    }
+
+    private fun selectFinanceRange(range: String) {
+        if (financeRange.value == range) return
+        financeRange.value = range
+        refreshFinanceOverview()
+    }
+
+    private fun createFinanceTx(
+        kind: String,
+        category: String,
+        title: String,
+        amount: Double,
+        currency: String,
+        note: String
+    ) {
+        if (financeBusy.value) return
+        financeBusy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                val req = FinanceTransactionCreateRequest(
+                    kind = kind,
+                    category = category,
+                    title = title,
+                    amount = amount,
+                    currency = currency,
+                    note = note.takeIf { it.isNotBlank() }
+                )
+                when (val res = restClient().createFinanceTransaction(req)) {
+                    is BackendResult.Success -> {
+                        message.value = if (kind == "credit") "Доход записан" else "Трата записана"
+                        reloadFinanceOverview(reportError = false)
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                financeBusy.value = false
+            }
+        }
+    }
+
+    private fun updateFinanceTx(
+        tx: FinanceTransactionItem,
+        kind: String,
+        category: String,
+        title: String,
+        amount: Double,
+        currency: String,
+        note: String
+    ) {
+        if (financeBusy.value) return
+        financeBusy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                val req = FinanceTransactionUpdateRequest(
+                    kind = kind,
+                    category = category,
+                    title = title,
+                    amount = amount,
+                    currency = currency,
+                    note = note
+                )
+                when (val res = restClient().updateFinanceTransaction(tx.id, req)) {
+                    is BackendResult.Success -> {
+                        message.value = "Операция обновлена"
+                        reloadFinanceOverview(reportError = false)
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                financeBusy.value = false
+            }
+        }
+    }
+
+    private fun deleteFinanceTx(tx: FinanceTransactionItem) {
+        if (financeBusy.value) return
+        financeBusy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().deleteFinanceTransaction(tx.id)) {
+                    is BackendResult.Success -> {
+                        message.value = "Операция удалена"
+                        reloadFinanceOverview(reportError = false)
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                financeBusy.value = false
+            }
+        }
+    }
+
+    private fun saveFinanceSettings(
+        baseCurrency: String,
+        monthlyLimit: Double?,
+        clearLimit: Boolean,
+        nightlyAdviceEnabled: Boolean
+    ) {
+        if (financeBusy.value) return
+        financeBusy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                val req = FinanceSettingsUpdateRequest(
+                    baseCurrency = baseCurrency,
+                    monthlySpendingLimit = monthlyLimit,
+                    clearMonthlyLimit = clearLimit,
+                    nightlyAdviceEnabled = nightlyAdviceEnabled
+                )
+                when (val res = restClient().updateFinanceSettings(req)) {
+                    is BackendResult.Success -> {
+                        message.value = "Настройки кошелька сохранены"
+                        reloadFinanceOverview(reportError = false)
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                financeBusy.value = false
+            }
+        }
+    }
+
     private fun deleteIdea(idea: IdeaItem) {
         if (ideasBusy.value) return
         ideasBusy.value = true
@@ -1619,6 +1850,8 @@ class MainActivity : ComponentActivity() {
         private const val KEY_USER_OPENED_SETUP = "user_opened_setup"
         private const val KEY_SHOW_MATERIALS = "show_materials"
         private const val KEY_SHOW_TODAY_TASKS = "show_today_tasks"
+        private const val KEY_SHOW_WALLET = "show_wallet"
+        private const val KEY_FINANCE_RANGE = "finance_range"
         private const val KEY_SHOW_IDEAS = "show_ideas"
         private const val KEY_SHOW_ANALYTICS = "show_analytics"
         private const val KEY_SHOW_APP_USAGE = "show_app_usage"

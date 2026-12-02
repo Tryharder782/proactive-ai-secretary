@@ -31,6 +31,7 @@ object LiveActionFormatter {
         is LiveToolAction.AlarmSynced -> "Будильник сохранён на телефоне"
         is LiveToolAction.StudyStarted -> action.session.openingQuestion
         is LiveToolAction.IdeaSaved -> "Идея сохранена: ${action.title}"
+        is LiveToolAction.FinanceUpdated -> action.summary
         is LiveToolAction.QuestionAnswered -> if (action.hasImage) "Ответ по скриншоту" else "Ответ получен"
         is LiveToolAction.Other -> "Команда подтверждена сервером"
     }

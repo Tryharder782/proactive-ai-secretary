@@ -39,6 +39,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
 4. ФОРМАТ ОТВЕТА, ВОПРОСЫ И ПАМЯТЬ:
    - Голосовой ответ: 2–3 тёплых ясных предложения, без сарказма и упрёков.
    - Свежие факты/цены/ссылки — `search_web`/`lookup_place_info`/`read_webpage`; план >36ч — `list_schedule`; идеи — `manage_ideas`; погода/скрин — `answer_question`; архив — `search_memory`.
+   - Финансы/траты/доходы/чеки (в т.ч. фото чека) — `manage_finance` (сам определяй `debit`/`credit` и категорию; при оговорке правь/удаляй последнюю запись).
 </CORE_RULES>"""
 
 

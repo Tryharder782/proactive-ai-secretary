@@ -511,6 +511,48 @@ abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
         return response.userMessage()
     }
 
+    /**
+     * Logs expenses/income, queries wallet summary, sets monthly limit, or fixes/deletes entries.
+     * @param action One of log, summary, set_limit, update, delete.
+     * @param title Short item description when logging or updating.
+     * @param amount Monetary amount when logging, setting limit, or updating.
+     * @param currency Optional currency code or symbol (e.g. JPY, USD, KGS, RUB).
+     * @param category Optional fixed debit/credit category code.
+     * @param kind Optional debit (expense) or credit (income).
+     * @param period Period for summary: week or month.
+     * @return Russian confirmation or concise wallet summary.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun manage_finance(
+        action: String,
+        title: String? = null,
+        amount: Double? = null,
+        currency: String? = null,
+        category: String? = null,
+        kind: String? = null,
+        period: String? = null
+    ): String {
+        val cleanAction = action.trim().lowercase()
+        if (cleanAction !in setOf("log", "summary", "set_limit", "update", "delete")) {
+            invalid("Действие должно быть log, summary, set_limit, update или delete.")
+        }
+        val details = buildString {
+            title?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" название='$it'") }
+            amount?.takeIf { it > 0.0 }?.let { append(" сумма=$it") }
+            currency?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" валюта='$it'") }
+            category?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" категория='$it'") }
+            kind?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" тип='$it'") }
+            period?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" период='$it'") }
+        }
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Выполни manage_finance (action=$cleanAction)$details.",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
     private fun nonblank(value: String, field: String) {
         if (value.isBlank()) invalid("$field: значение не должно быть пустым.")
     }

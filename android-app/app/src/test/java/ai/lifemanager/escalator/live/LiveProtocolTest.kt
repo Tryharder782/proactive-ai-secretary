@@ -250,4 +250,25 @@ class LiveProtocolTest {
         )
         assertTrue(listed is LiveToolAction.Other)
     }
+
+    @Test
+    fun manageFinanceParsesMutationsAsFinanceUpdatedAndSummaryAsOther() {
+        val logged = LiveToolAction.parse(
+            event("""{"status":"finance_logged","transaction_id":"$task","title":"Рамен"}""", "manage_finance"),
+            null
+        ) as LiveToolAction.FinanceUpdated
+        assertTrue(logged.summary.contains("Рамен"))
+
+        val deleted = LiveToolAction.parse(
+            event("""{"status":"finance_deleted","transaction_id":"$task","title":"Кофе"}""", "manage_finance"),
+            null
+        ) as LiveToolAction.FinanceUpdated
+        assertTrue(deleted.summary.contains("Удалено"))
+
+        val summary = LiveToolAction.parse(
+            event("""{"status":"ok","period":"month","tx_count":3}""", "manage_finance"),
+            null
+        )
+        assertTrue(summary is LiveToolAction.Other)
+    }
 }

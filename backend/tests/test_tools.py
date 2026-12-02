@@ -92,6 +92,51 @@ def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
             }
         ),
         delete_saved_place=AsyncMock(return_value=True),
+        get_finance_settings=AsyncMock(
+            return_value={
+                "user_id": str(USER_ID),
+                "base_currency": "JPY",
+                "monthly_spending_limit": None,
+                "nightly_advice_enabled": False,
+            }
+        ),
+        upsert_finance_settings=AsyncMock(
+            return_value={
+                "user_id": str(USER_ID),
+                "base_currency": "JPY",
+                "monthly_spending_limit": 80000.0,
+                "nightly_advice_enabled": False,
+            }
+        ),
+        get_fx_rates=AsyncMock(return_value=None),
+        upsert_fx_rates=AsyncMock(),
+        create_finance_transaction=AsyncMock(
+            return_value={
+                "id": TASK_ID,
+                "user_id": str(USER_ID),
+                "kind": "debit",
+                "category": "food",
+                "title": "Кофе",
+                "amount": 480.0,
+                "currency": "JPY",
+                "base_amount": 480.0,
+                "base_currency": "JPY",
+                "fx_rate": 1.0,
+                "fx_source": "identity",
+                "note": "",
+                "source": "assistant",
+                "occurred_at": __import__("datetime").datetime(
+                    2026, 12, 2, 12, 0, tzinfo=__import__("datetime").timezone.utc
+                ),
+                "created_at": __import__("datetime").datetime(
+                    2026, 12, 2, 12, 0, tzinfo=__import__("datetime").timezone.utc
+                ),
+                "updated_at": __import__("datetime").datetime(
+                    2026, 12, 2, 12, 0, tzinfo=__import__("datetime").timezone.utc
+                ),
+            }
+        ),
+        list_finance_transactions=AsyncMock(return_value=[]),
     )
     return ToolContext(USER_ID, persona, repo, state)
 
@@ -156,6 +201,14 @@ ARGS = {
         "latitude": 35.657,
         "longitude": 138.600,
         "walk_to_station_min": 5,
+    },
+    "manage_finance": {
+        "action": "log",
+        "kind": "debit",
+        "category": "food",
+        "title": "Кофе",
+        "amount": 480,
+        "currency": "JPY",
     },
 }
 
@@ -268,6 +321,10 @@ async def test_each_declared_tool_returns_result_and_side_effects(
     elif name == "manage_saved_place":
         ctx.repo.upsert_saved_place.assert_awaited_once()
         assert result.payload["status"] == "saved"
+    elif name == "manage_finance":
+        ctx.repo.create_finance_transaction.assert_awaited_once()
+        assert result.payload["status"] == "finance_logged"
+        assert result.payload["category"] == "food"
     if name not in {"sync_android_alarm_state", "create_task", "update_task", "reschedule_task"}:
         assert result.alarm_directive is None
     if name != "spawn_study_subagent":

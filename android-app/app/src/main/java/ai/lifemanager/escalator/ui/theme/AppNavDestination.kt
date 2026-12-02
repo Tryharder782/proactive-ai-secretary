@@ -4,6 +4,7 @@ package ai.lifemanager.escalator.ui.theme
 enum class AppNavDestination {
     HOME,
     TASKS,
+    WALLET,
     IDEAS,
     SETTINGS
 }

@@ -619,6 +619,36 @@ object AppIcons {
         }
     }
 
+    val Wallet: ImageVector by lazy {
+        strokeIcon("Wallet") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4f, 6.5f)
+                curveTo(4f, 5.4f, 4.9f, 4.5f, 6f, 4.5f)
+                horizontalLineTo(17.5f)
+                curveTo(18.6f, 4.5f, 19.5f, 5.4f, 19.5f, 6.5f)
+                verticalLineTo(9f)
+                horizontalLineTo(15.5f)
+                curveTo(14.1f, 9f, 13f, 10.1f, 13f, 11.5f)
+                curveTo(13f, 12.9f, 14.1f, 14f, 15.5f, 14f)
+                horizontalLineTo(19.5f)
+                verticalLineTo(17.5f)
+                curveTo(19.5f, 18.6f, 18.6f, 19.5f, 17.5f, 19.5f)
+                horizontalLineTo(6f)
+                curveTo(4.9f, 19.5f, 4f, 18.6f, 4f, 17.5f)
+                close()
+                moveTo(15.5f, 11.5f)
+                horizontalLineTo(20.2f)
+                verticalLineTo(13.8f)
+                horizontalLineTo(15.5f)
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

@@ -5,6 +5,9 @@ import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
 import ai.lifemanager.escalator.net.dto.AppUsageBucketInput
 import ai.lifemanager.escalator.net.dto.AppUsageSyncRequest
 import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.net.dto.FinanceSettingsUpdateRequest
+import ai.lifemanager.escalator.net.dto.FinanceTransactionCreateRequest
+import ai.lifemanager.escalator.net.dto.FinanceTransactionUpdateRequest
 import ai.lifemanager.escalator.net.dto.IdeaCreateRequest
 import ai.lifemanager.escalator.net.dto.IdeaUpdateRequest
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
@@ -1161,5 +1164,83 @@ class BackendOrchestratorRestClientTest {
         assertEquals("GET", updateReq.method)
         assertEquals("/prefix/api/v1/system/app-update", updateReq.path)
         assertEquals("Bearer $token", updateReq.getHeader("Authorization"))
+    }
+
+    @Test
+    fun financeOverviewAndCrudRoundTripDtos() = runBlocking {
+        val txId = "00000000-0000-0000-0000-000000000777"
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                  "timezone":"Asia/Tokyo",
+                  "range":"month",
+                  "period_label_ru":"Декабрь 2026",
+                  "generated_at_local_iso":"2026-12-02T20:00+09:00",
+                  "base_currency":"JPY",
+                  "hero_mode":"budget_limit",
+                  "hero_amount_base":49520.0,
+                  "effective_limit_base":50000.0,
+                  "reserved_plans_base":0.0,
+                  "total_income_base":0.0,
+                  "total_expense_base":480.0,
+                  "net_balance_base":-480.0,
+                  "spent_fraction":0.0096,
+                  "elapsed_fraction":0.0645,
+                  "days_left":30,
+                  "daily_safe_pace_base":1651.0,
+                  "settings":{"base_currency":"JPY","monthly_spending_limit":50000.0,"nightly_advice_enabled":false},
+                  "expense_categories":[{"category":"food","label_ru":"Еда и кофе","amount_base":480.0,"tx_count":1,"share_pct":100.0}],
+                  "income_categories":[],
+                  "transactions":[{"id":"$txId","kind":"debit","category":"food","category_label_ru":"Еда и кофе","title":"Кофе","amount":480.0,"currency":"JPY","base_amount":480.0,"base_currency":"JPY","fx_rate":1.0,"fx_source":"identity","note":"","source":"assistant","occurred_at_local_iso":"2026-12-02T19:50+09:00"}]
+                }"""
+            )
+        )
+        val ovRes = client.fetchFinanceOverview("month") as BackendResult.Success
+        assertEquals(49520.0, ovRes.value.heroAmountBase, 0.01)
+        assertEquals("Кофе", ovRes.value.transactions.single().title)
+        val ovReq = server.takeRequest()
+        assertEquals("GET", ovReq.method)
+        assertEquals("/prefix/api/v1/finance/overview?range=month", ovReq.path)
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$txId","kind":"debit","category":"food","category_label_ru":"Еда и кофе","title":"Рамен","amount":950.0,"currency":"JPY","base_amount":950.0,"base_currency":"JPY","fx_rate":1.0,"fx_source":"identity","note":"","source":"manual","occurred_at_local_iso":"2026-12-02T20:00+09:00"}"""
+            )
+        )
+        val createRes = client.createFinanceTransaction(
+            FinanceTransactionCreateRequest(kind = "debit", category = "food", title = "Рамен", amount = 950.0, currency = "JPY")
+        ) as BackendResult.Success
+        assertEquals("Рамен", createRes.value.title)
+        val createReq = server.takeRequest()
+        assertEquals("POST", createReq.method)
+        assertEquals("/prefix/api/v1/finance/transactions", createReq.path)
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"$txId","kind":"debit","category":"food","category_label_ru":"Еда и кофе","title":"Рамен","amount":1050.0,"currency":"JPY","base_amount":1050.0,"base_currency":"JPY","fx_rate":1.0,"fx_source":"identity","note":"","source":"manual","occurred_at_local_iso":"2026-12-02T20:00+09:00"}"""
+            )
+        )
+        val patchRes = client.updateFinanceTransaction(txId, FinanceTransactionUpdateRequest(amount = 1050.0)) as BackendResult.Success
+        assertEquals(1050.0, patchRes.value.amount, 0.01)
+        val patchReq = server.takeRequest()
+        assertEquals("PATCH", patchReq.method)
+        assertEquals("/prefix/api/v1/finance/transactions/$txId", patchReq.path)
+
+        server.enqueue(MockResponse().setBody("""{"base_currency":"USD","monthly_spending_limit":1000.0,"nightly_advice_enabled":true}"""))
+        val setRes = client.updateFinanceSettings(
+            FinanceSettingsUpdateRequest(baseCurrency = "USD", monthlySpendingLimit = 1000.0, nightlyAdviceEnabled = true)
+        ) as BackendResult.Success
+        assertEquals("USD", setRes.value.baseCurrency)
+        assertTrue(setRes.value.nightlyAdviceEnabled)
+        val setReq = server.takeRequest()
+        assertEquals("PUT", setReq.method)
+        assertEquals("/prefix/api/v1/finance/settings", setReq.path)
+
+        server.enqueue(MockResponse().setBody("""{"id":"$txId","deleted":true}"""))
+        val delRes = client.deleteFinanceTransaction(txId) as BackendResult.Success
+        assertTrue(delRes.value.deleted)
+        val delReq = server.takeRequest()
+        assertEquals("DELETE", delReq.method)
+        assertEquals("/prefix/api/v1/finance/transactions/$txId", delReq.path)
     }
 }

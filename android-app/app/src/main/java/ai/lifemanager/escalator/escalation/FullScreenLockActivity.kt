@@ -617,6 +617,7 @@ class FullScreenLockActivity : ComponentActivity() {
                     }
                     is LiveToolAction.TaskUpdated -> voiceNotice.value = "Обновлено: ${action.title}"
                     is LiveToolAction.IdeaSaved -> voiceNotice.value = "Идея сохранена: ${action.title}"
+                    is LiveToolAction.FinanceUpdated -> voiceNotice.value = action.summary
                     is LiveToolAction.QuestionAnswered -> voiceNotice.value = "Ответ получен"
                     is LiveToolAction.Other -> voiceNotice.value = "Команда подтверждена сервером"
                 }
