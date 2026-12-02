@@ -23,6 +23,8 @@ from app.schemas.tools import ORCHESTRATOR_TOOL_DECLARATIONS
 from app.services.llm import connect_live
 from app.services.device_feedback import DeviceReceipt
 from app.services.tools import BackgroundJob, ToolContext, ToolOutcome, _optional_repo_method, dispatch
+from app.services.usage import UsageMeter
+from app.services.usage_ledger import build_tool_detail, extract_live_usage, record_usage_event
 from app.build_info import get_build_info
 from app.services.timer_labels import CurrentRecognition, has_intelligible_words
 
@@ -426,10 +428,72 @@ async def live_voice_negotiation_ws(
             valid_locked_task_id = str(UUID(locked_task_id.strip()))
         except ValueError:
             valid_locked_task_id = None
+    live_turn_started = monotonic()
+    live_turn_tools: list[str] = []
+    live_turn_tool_details: list[dict[str, Any]] = []
+    live_turn_prev_phrases: list[str] = []
+    live_turn_input_text = ""
+    live_turn_output_parts: list[str] = []
+    live_turn_model_text_parts: list[str] = []
+    live_turn_usage_meta: Any | None = None
+    live_turn_seq = 1
+
+    async def flush_live_turn_usage(turn_outcome: str) -> None:
+        nonlocal live_turn_started, live_turn_usage_meta, live_turn_seq, live_turn_input_text
+        if live_turn_usage_meta is None and not live_turn_tools:
+            return
+        inp, cached, out = extract_live_usage(live_turn_usage_meta)
+        tools_snapshot = list(live_turn_tools)
+        tool_details_snapshot = list(live_turn_tool_details)
+        inp_preview = live_turn_input_text.strip() or None
+        out_preview = "".join(live_turn_output_parts).strip() or "".join(live_turn_model_text_parts).strip() or None
+        live_turn_usage_meta = None
+        live_turn_tools.clear()
+        live_turn_tool_details.clear()
+        live_turn_prev_phrases.clear()
+        live_turn_input_text = ""
+        live_turn_output_parts.clear()
+        live_turn_model_text_parts.clear()
+        seq = live_turn_seq
+        live_turn_seq += 1
+        started_t = live_turn_started
+        live_turn_started = monotonic()
+        turn_request_id = f"{live_session_id}:t{seq}"
+        await record_usage_event(
+            state,
+            user_id=user_id,
+            purpose="live_voice",
+            endpoint="/ws/v1/live-voice",
+            configured_model=state.settings.model_voice_live,
+            modality="live_audio",
+            outcome=turn_outcome,
+            latency_ms=round((monotonic() - started_t) * 1000),
+            tools_invoked=tools_snapshot,
+            request_id=turn_request_id,
+            session_id=live_session_id,
+            round_index=seq,
+            input_tokens=inp,
+            cached_tokens=cached,
+            output_tokens=out,
+            input_preview=inp_preview,
+            output_preview=out_preview,
+            tool_details=tool_details_snapshot,
+        )
+
     try:
         repo = MemoryRepository(state.db_pool)
         persona, active_slice_json = await repo.get_persona_and_active_slice(user_id)
-        ctx = ToolContext(user_id, persona, repo, state)
+        initial_turn_req_id = f"{live_session_id}:t{live_turn_seq}"
+        ctx = ToolContext(
+            user_id,
+            persona,
+            repo,
+            state,
+            usage_meter=UsageMeter(
+                scope="live", user_id=user_id, request_id=initial_turn_req_id, endpoint="/ws/v1/live-voice"
+            ),
+            request_id=initial_turn_req_id,
+        )
         config = live_config(
             build_orchestrator_system_prompt(persona.to_compact_prompt_block()),
             transcription_languages=state.settings.voice_transcription_languages,
@@ -494,7 +558,7 @@ async def live_voice_negotiation_ws(
                         raise ValueError("Unsupported Live control frame")
 
             async def gemini_to_client() -> str:
-                nonlocal turn_audio_received
+                nonlocal turn_audio_received, live_turn_started, live_turn_usage_meta, live_turn_input_text
                 recognition = CurrentRecognition()
                 diagnostic_connection = str(uuid4())
                 diagnostic_revision = get_build_info().revision
@@ -517,11 +581,15 @@ async def live_voice_negotiation_ws(
                     # SDK receive() stops at each completed model turn; keep listening for later turns.
                     async for response in session.receive():
                         received = True
+                        if getattr(response, "usage_metadata", None) is not None:
+                            live_turn_usage_meta = response.usage_metadata
                         activity = response.voice_activity
                         if activity and activity.voice_activity_type in {
                             types.VoiceActivityType.ACTIVITY_START, types.VoiceActivityType.ACTIVITY_END,
                         }:
                             if activity.voice_activity_type == types.VoiceActivityType.ACTIVITY_START:
+                                if live_turn_usage_meta is None and not live_turn_tools:
+                                    live_turn_started = monotonic()
                                 await websocket.send_json({
                                     "type": "turn_state",
                                     "state": "speech_start",
@@ -541,7 +609,18 @@ async def live_voice_negotiation_ws(
                         if content is not None:
                             if content.input_transcription is not None:
                                 turn_saw_transcript = True
+                                if (
+                                    content.input_transcription.text
+                                    and recognition.finished
+                                    and recognition.text.strip()
+                                ):
+                                    live_turn_prev_phrases.append(recognition.text.strip())
                                 recognition.append(content.input_transcription.text, content.input_transcription.finished)
+                                combined_input = " ".join(
+                                    part for part in [*live_turn_prev_phrases, recognition.text.strip()] if part
+                                ).strip()
+                                if combined_input:
+                                    live_turn_input_text = combined_input
                                 if pending_input_ended and has_intelligible_words(recognition.text):
                                     await flush_pending_input_ended()
                                 if user_id in state.settings.voice_diagnostic_users and (
@@ -564,6 +643,7 @@ async def live_voice_negotiation_ws(
                                         if part.inline_data and part.inline_data.data:
                                             await websocket.send_bytes(part.inline_data.data)
                                         if part.text and not getattr(part, "thought", False):
+                                            live_turn_model_text_parts.append(part.text)
                                             await websocket.send_json(
                                                 {"type": "transcript", "source": "assistant", "text": part.text}
                                             )
@@ -572,6 +652,8 @@ async def live_voice_negotiation_ws(
                                     ("assistant", content.output_transcription),
                                 ):
                                     if transcription and transcription.text:
+                                        if source == "assistant":
+                                            live_turn_output_parts.append(transcription.text)
                                         await websocket.send_json(
                                             {
                                                 "type": "transcript",
@@ -610,6 +692,16 @@ async def live_voice_negotiation_ws(
                         calls = response.tool_call.function_calls if response.tool_call else []
                         if calls:
                             if turn_speech_allowed():
+                                turn_req_id = f"{live_session_id}:t{live_turn_seq}"
+                                ctx.request_id = turn_req_id
+                                if ctx.usage_meter is not None:
+                                    ctx.usage_meter.request_id = turn_req_id
+                                live_turn_tools.extend(c.name for c in calls if getattr(c, "name", None))
+                                live_turn_tool_details.extend(
+                                    build_tool_detail(c.name, getattr(c, "args", None), status="called")
+                                    for c in calls
+                                    if getattr(c, "name", None)
+                                )
                                 await flush_pending_input_ended()
                                 await websocket.send_json({"type": "turn_state", "state": "tool_running", "source": "provider"})
                                 executor.enqueue(calls, recognition.snapshot(), recognition.complete_phrase())
@@ -629,7 +721,12 @@ async def live_voice_negotiation_ws(
                                 if responses:
                                     await session.send_tool_response(function_responses=responses)
                         if content is not None and content.turn_complete:
+                            await flush_live_turn_usage("completed")
                             recognition.complete_turn()
+                            next_req_id = f"{live_session_id}:t{live_turn_seq}"
+                            ctx.request_id = next_req_id
+                            if ctx.usage_meter is not None:
+                                ctx.usage_meter.request_id = next_req_id
                             pending_input_ended = False
                             turn_saw_transcript = False
                             turn_audio_received = False
@@ -683,6 +780,11 @@ async def live_voice_negotiation_ws(
         except (RuntimeError, WebSocketDisconnect):
             pass
     finally:
+        if live_turn_usage_meta is not None or live_turn_tools:
+            try:
+                await flush_live_turn_usage("error" if reason == "error" else "cancelled")
+            except BaseException:
+                pass
         state.live_sessions.pop(live_session_id, None)
         try:
             await websocket.send_json({"type": "session_end", "reason": reason})

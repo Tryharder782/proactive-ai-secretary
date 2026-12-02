@@ -1,5 +1,11 @@
 package ai.lifemanager.escalator
 
+import ai.lifemanager.escalator.analytics.UsageAnalyticsScreen
+import ai.lifemanager.escalator.analytics.UsageRangeOption
+import ai.lifemanager.escalator.appusage.AndroidAppUsageCollector
+import ai.lifemanager.escalator.appusage.AppUsageConsentStore
+import ai.lifemanager.escalator.appusage.AppUsageRangeOption
+import ai.lifemanager.escalator.appusage.AppUsageScreen
 import ai.lifemanager.escalator.assist.AssistantHomeScreen
 import ai.lifemanager.escalator.assist.AssistantTurnCoordinator
 import ai.lifemanager.escalator.assist.AssistantTurnOutcome
@@ -17,6 +23,8 @@ import ai.lifemanager.escalator.materials.StudyMaterialsScreen
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.BackendResult
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
+import ai.lifemanager.escalator.net.dto.AppUsageSummaryResponse
+import ai.lifemanager.escalator.net.dto.AppUsageSyncRequest
 import ai.lifemanager.escalator.net.dto.IdeaCreateRequest
 import ai.lifemanager.escalator.net.dto.IdeaItem
 import ai.lifemanager.escalator.net.dto.IdeaUpdateRequest
@@ -26,6 +34,8 @@ import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.TasksOverviewResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.dto.UsageAnalyticsSummaryResponse
+import ai.lifemanager.escalator.net.dto.UsageTurnsResponse
 import ai.lifemanager.escalator.onboarding.OnboardingSettings
 import ai.lifemanager.escalator.onboarding.SetupCapability
 import ai.lifemanager.escalator.onboarding.SetupItem
@@ -57,6 +67,8 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
@@ -76,9 +88,33 @@ class MainActivity : ComponentActivity() {
     private val showMaterials = mutableStateOf(false)
     private val showTodayTasks = mutableStateOf(false)
     private val showIdeas = mutableStateOf(false)
+    private val showAnalytics = mutableStateOf(false)
     private val tasksOverview = mutableStateOf<TasksOverviewResponse?>(null)
     private val ideas = mutableStateOf<List<IdeaItem>>(emptyList())
     private val ideasBusy = mutableStateOf(false)
+    private val analyticsSummary = mutableStateOf<UsageAnalyticsSummaryResponse?>(null)
+    private val analyticsTurns = mutableStateOf<UsageTurnsResponse?>(null)
+    private val analyticsRange = mutableStateOf(UsageRangeOption.H24)
+    private val analyticsCustomStartIso = mutableStateOf<String?>(null)
+    private val analyticsCustomEndIso = mutableStateOf<String?>(null)
+    private val analyticsModelFilter = mutableStateOf<String?>(null)
+    private val analyticsPurposeFilter = mutableStateOf<String?>(null)
+    private val analyticsBusy = mutableStateOf(false)
+    private val analyticsLoadingMore = mutableStateOf(false)
+    private val analyticsError = mutableStateOf<String?>(null)
+    private val appUsageConsentStore by lazy { AppUsageConsentStore(this) }
+    private val showAppUsage = mutableStateOf(false)
+    private val appUsageConsentEnabled = mutableStateOf(false)
+    private val appUsageOsGranted = mutableStateOf(false)
+    private val appUsageSummary = mutableStateOf<AppUsageSummaryResponse?>(null)
+    private val appUsageRange = mutableStateOf(AppUsageRangeOption.TODAY)
+    private val appUsageCustomStartIso = mutableStateOf<String?>(null)
+    private val appUsageCustomEndIso = mutableStateOf<String?>(null)
+    private val appUsagePackageFilter = mutableStateOf<String?>(null)
+    private val appUsageCategoryFilter = mutableStateOf<String?>(null)
+    private val appUsageBusy = mutableStateOf(false)
+    private val appUsageStatus = mutableStateOf<String?>(null)
+    private val appUsageError = mutableStateOf<String?>(null)
     private val materialSubject = mutableStateOf("")
     private val materialTitle = mutableStateOf("")
     private val materialContent = mutableStateOf("")
@@ -139,6 +175,8 @@ class MainActivity : ComponentActivity() {
             showMaterials.value = savedInstanceState.getBoolean(KEY_SHOW_MATERIALS, false)
             showTodayTasks.value = savedInstanceState.getBoolean(KEY_SHOW_TODAY_TASKS, false)
             showIdeas.value = savedInstanceState.getBoolean(KEY_SHOW_IDEAS, false)
+            showAnalytics.value = savedInstanceState.getBoolean(KEY_SHOW_ANALYTICS, false)
+            showAppUsage.value = savedInstanceState.getBoolean(KEY_SHOW_APP_USAGE, false)
             materialSubject.value = savedInstanceState.getString(KEY_MATERIAL_SUBJECT).orEmpty()
             materialTitle.value = savedInstanceState.getString(KEY_MATERIAL_TITLE).orEmpty()
             materialContent.value = savedInstanceState.getString(KEY_MATERIAL_CONTENT).orEmpty()
@@ -149,9 +187,12 @@ class MainActivity : ComponentActivity() {
             if (showMaterials.value) refreshMaterials()
             if (showTodayTasks.value) refreshTodayTasks()
             if (showIdeas.value) refreshIdeas()
+            if (showAnalytics.value) refreshAnalytics()
+            if (showAppUsage.value) refreshAppUsage(forceSync = false)
         } else {
             consumeShareIntent(intent)
         }
+        refreshAppUsagePrivacyState()
         ClientDiagnosticsReporter.report(
             source = "main_home",
             code = "main_opened",
@@ -167,13 +208,24 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             BackHandler(
-                enabled = showMaterials.value ||
+                enabled = showAnalytics.value ||
+                    showAppUsage.value ||
+                    showMaterials.value ||
                     showTodayTasks.value ||
                     showIdeas.value ||
                     (showSetup.value && userOpenedSetup.value)
             ) {
                 message.value = null
                 when {
+                    showAnalytics.value -> {
+                        analyticsError.value = null
+                        showAnalytics.value = false
+                    }
+                    showAppUsage.value -> {
+                        appUsageError.value = null
+                        appUsageStatus.value = null
+                        showAppUsage.value = false
+                    }
                     showMaterials.value -> showMaterials.value = false
                     showTodayTasks.value -> showTodayTasks.value = false
                     showIdeas.value -> showIdeas.value = false
@@ -241,6 +293,56 @@ class MainActivity : ComponentActivity() {
                     onOpenSetup = ::openSetupFromNav,
                     setupNeedsAttention = !coreCompleteNow
                 )
+            } else if (showAnalytics.value) {
+                UsageAnalyticsScreen(
+                    summary = analyticsSummary.value,
+                    turns = analyticsTurns.value,
+                    selectedRange = analyticsRange.value,
+                    customStartIso = analyticsCustomStartIso.value,
+                    customEndIso = analyticsCustomEndIso.value,
+                    selectedModel = analyticsModelFilter.value,
+                    selectedPurpose = analyticsPurposeFilter.value,
+                    busy = analyticsBusy.value,
+                    loadingMore = analyticsLoadingMore.value,
+                    errorMessage = analyticsError.value,
+                    onSelectRange = ::selectAnalyticsRange,
+                    onSelectCustomRange = ::selectAnalyticsCustomRange,
+                    onSelectModel = ::selectAnalyticsModel,
+                    onSelectPurpose = ::selectAnalyticsPurpose,
+                    onRefresh = ::refreshAnalytics,
+                    onLoadMoreTurns = ::loadMoreAnalyticsTurns,
+                    onBack = {
+                        analyticsError.value = null
+                        showAnalytics.value = false
+                    }
+                )
+            } else if (showAppUsage.value) {
+                AppUsageScreen(
+                    summary = appUsageSummary.value,
+                    consentEnabled = appUsageConsentEnabled.value,
+                    osPermissionGranted = appUsageOsGranted.value,
+                    selectedRange = appUsageRange.value,
+                    customStartIso = appUsageCustomStartIso.value,
+                    customEndIso = appUsageCustomEndIso.value,
+                    selectedPackage = appUsagePackageFilter.value,
+                    selectedCategory = appUsageCategoryFilter.value,
+                    busy = appUsageBusy.value,
+                    statusMessage = appUsageStatus.value,
+                    errorMessage = appUsageError.value,
+                    onToggleConsent = ::toggleAppUsageConsent,
+                    onOpenUsageSettings = ::openAppUsageSettings,
+                    onEraseAllData = ::eraseAllAppUsage,
+                    onSelectRange = ::selectAppUsageRange,
+                    onSelectCustomRange = ::selectAppUsageCustomRange,
+                    onSelectPackage = ::selectAppUsagePackage,
+                    onSelectCategory = ::selectAppUsageCategory,
+                    onRefresh = { refreshAppUsage(forceSync = true) },
+                    onBack = {
+                        appUsageError.value = null
+                        appUsageStatus.value = null
+                        showAppUsage.value = false
+                    }
+                )
             } else if (showSetup.value) {
                 SetupScreen(
                     items = items.value,
@@ -257,6 +359,8 @@ class MainActivity : ComponentActivity() {
                     onDismissRationale = { rationale.value = null },
                     onOpenTodayTasks = ::openTasksFromNav,
                     onOpenIdeas = ::openIdeasFromNav,
+                    onOpenAnalytics = ::openAnalyticsFromSetup,
+                    onOpenAppUsage = ::openAppUsageFromSetup,
                     onOpenAssistantHome = ::enterAssistantHome,
                     buildDescription = "APK ${BuildConfig.VERSION_NAME} / ${BuildConfig.BUILD_TYPE}\n" +
                         "${BuildConfig.SOURCE_REVISION}" +
@@ -333,6 +437,8 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean(KEY_SHOW_MATERIALS, showMaterials.value)
         outState.putBoolean(KEY_SHOW_TODAY_TASKS, showTodayTasks.value)
         outState.putBoolean(KEY_SHOW_IDEAS, showIdeas.value)
+        outState.putBoolean(KEY_SHOW_ANALYTICS, showAnalytics.value)
+        outState.putBoolean(KEY_SHOW_APP_USAGE, showAppUsage.value)
         outState.putString(KEY_MATERIAL_SUBJECT, materialSubject.value)
         outState.putString(KEY_MATERIAL_TITLE, materialTitle.value)
         outState.putString(KEY_MATERIAL_CONTENT, materialContent.value)
@@ -344,6 +450,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        refreshAppUsagePrivacyState()
         if (showSetup.value && !userOpenedSetup.value && settings.isCoreSetupComplete(items.value)) {
             enterAssistantHome()
         }
@@ -353,6 +460,14 @@ class MainActivity : ComponentActivity() {
                 if (!showSetup.value && settings.isCoreSetupComplete(items.value)) {
                     reloadTasksOverview(reportError = false)
                     if (showIdeas.value) reloadIdeas(reportError = false)
+                }
+                if (showAnalytics.value && !analyticsBusy.value) {
+                    reloadAnalytics(reportError = false)
+                }
+                if (showAppUsage.value && !appUsageBusy.value) {
+                    reloadAppUsage(forceSync = true, reportError = false)
+                } else if (!appUsageBusy.value && shouldAutoSyncAppUsage()) {
+                    syncAppUsageBucketsIfEligible()
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -381,6 +496,8 @@ class MainActivity : ComponentActivity() {
         userOpenedSetup.value = false
         showSetup.value = false
         showIdeas.value = false
+        showAnalytics.value = false
+        showAppUsage.value = false
     }
 
     private fun openTasksFromNav() {
@@ -389,6 +506,8 @@ class MainActivity : ComponentActivity() {
         message.value = null
         showMaterials.value = false
         showIdeas.value = false
+        showAnalytics.value = false
+        showAppUsage.value = false
         userOpenedSetup.value = false
         showSetup.value = false
         showTodayTasks.value = true
@@ -401,6 +520,8 @@ class MainActivity : ComponentActivity() {
         message.value = null
         showMaterials.value = false
         showTodayTasks.value = false
+        showAnalytics.value = false
+        showAppUsage.value = false
         userOpenedSetup.value = false
         showSetup.value = false
         showIdeas.value = true
@@ -414,8 +535,32 @@ class MainActivity : ComponentActivity() {
         showMaterials.value = false
         showTodayTasks.value = false
         showIdeas.value = false
+        showAnalytics.value = false
+        showAppUsage.value = false
         userOpenedSetup.value = true
         showSetup.value = true
+    }
+
+    private fun openAnalyticsFromSetup() {
+        closeDictation()
+        replySpeaker.stop()
+        message.value = null
+        analyticsError.value = null
+        showAppUsage.value = false
+        showAnalytics.value = true
+        refreshAnalytics()
+    }
+
+    private fun openAppUsageFromSetup() {
+        closeDictation()
+        replySpeaker.stop()
+        message.value = null
+        appUsageError.value = null
+        appUsageStatus.value = null
+        showAnalytics.value = false
+        showAppUsage.value = true
+        refreshAppUsagePrivacyState()
+        refreshAppUsage(forceSync = true)
     }
 
     private fun launchImagePicker() {
@@ -725,6 +870,291 @@ class MainActivity : ComponentActivity() {
                 reloadIdeas(reportError = true)
             } finally {
                 ideasBusy.value = false
+            }
+        }
+    }
+
+    private fun selectAnalyticsRange(option: UsageRangeOption) {
+        if (analyticsRange.value == option && option != UsageRangeOption.CUSTOM) return
+        analyticsRange.value = option
+        if (option != UsageRangeOption.CUSTOM) {
+            analyticsCustomStartIso.value = null
+            analyticsCustomEndIso.value = null
+        }
+        refreshAnalytics()
+    }
+
+    private fun selectAnalyticsCustomRange(startIso: String, endIso: String) {
+        analyticsRange.value = UsageRangeOption.CUSTOM
+        analyticsCustomStartIso.value = startIso
+        analyticsCustomEndIso.value = endIso
+        refreshAnalytics()
+    }
+
+    private fun selectAnalyticsModel(model: String?) {
+        analyticsModelFilter.value = model?.trim()?.takeIf { it.isNotEmpty() }
+        refreshAnalytics()
+    }
+
+    private fun selectAnalyticsPurpose(purpose: String?) {
+        analyticsPurposeFilter.value = purpose?.trim()?.takeIf { it.isNotEmpty() }
+        refreshAnalytics()
+    }
+
+    private fun refreshAnalytics() {
+        if (analyticsBusy.value) return
+        analyticsBusy.value = true
+        analyticsError.value = null
+        lifecycleScope.launch {
+            try {
+                reloadAnalytics(reportError = true)
+            } finally {
+                analyticsBusy.value = false
+            }
+        }
+    }
+
+    private suspend fun reloadAnalytics(reportError: Boolean = true) {
+        val range = analyticsRange.value.apiValue
+        val startIso = analyticsCustomStartIso.value
+        val endIso = analyticsCustomEndIso.value
+        val model = analyticsModelFilter.value
+        val purpose = analyticsPurposeFilter.value
+        if (analyticsRange.value == UsageRangeOption.CUSTOM && (startIso.isNullOrBlank() || endIso.isNullOrBlank())) {
+            return
+        }
+        val (sumRes, turnsRes) = coroutineScope {
+            val sumDef = async {
+                restClient().getUsageAnalyticsSummary(
+                    range = range,
+                    startIso = startIso,
+                    endIso = endIso,
+                    model = model,
+                    purpose = purpose
+                )
+            }
+            val turnsDef = async {
+                restClient().getUsageAnalyticsTurns(
+                    range = range,
+                    startIso = startIso,
+                    endIso = endIso,
+                    model = model,
+                    purpose = purpose,
+                    limit = 20,
+                    offset = 0
+                )
+            }
+            sumDef.await() to turnsDef.await()
+        }
+        var failureMsg: String? = null
+        when (sumRes) {
+            is BackendResult.Success -> analyticsSummary.value = sumRes.value
+            is BackendResult.Failure -> failureMsg = sumRes.message
+        }
+        when (turnsRes) {
+            is BackendResult.Success -> analyticsTurns.value = turnsRes.value
+            is BackendResult.Failure -> if (failureMsg == null) failureMsg = turnsRes.message
+        }
+        if (failureMsg != null && reportError) {
+            analyticsError.value = failureMsg
+        }
+    }
+
+    private fun loadMoreAnalyticsTurns() {
+        val current = analyticsTurns.value ?: return
+        if (!current.hasMore || analyticsBusy.value || analyticsLoadingMore.value) return
+        analyticsLoadingMore.value = true
+        analyticsError.value = null
+        lifecycleScope.launch {
+            try {
+                val res = restClient().getUsageAnalyticsTurns(
+                    range = analyticsRange.value.apiValue,
+                    startIso = analyticsCustomStartIso.value,
+                    endIso = analyticsCustomEndIso.value,
+                    model = analyticsModelFilter.value,
+                    purpose = analyticsPurposeFilter.value,
+                    limit = current.limit.coerceIn(1, 100),
+                    offset = current.items.size
+                )
+                when (res) {
+                    is BackendResult.Success -> {
+                        val seen = HashSet<String>(current.items.size + res.value.items.size)
+                        val merged = buildList {
+                            current.items.forEach { if (seen.add(it.turnId)) add(it) }
+                            res.value.items.forEach { if (seen.add(it.turnId)) add(it) }
+                        }
+                        analyticsTurns.value = res.value.copy(items = merged)
+                    }
+                    is BackendResult.Failure -> analyticsError.value = res.message
+                }
+            } finally {
+                analyticsLoadingMore.value = false
+            }
+        }
+    }
+
+    private fun refreshAppUsagePrivacyState() {
+        appUsageConsentEnabled.value = appUsageConsentStore.isConsentEnabled()
+        appUsageOsGranted.value = AndroidAppUsageCollector.hasUsageStatsPermission(this)
+    }
+
+    private fun shouldAutoSyncAppUsage(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!appUsageConsentEnabled.value || !appUsageOsGranted.value) return false
+        val lastSynced = appUsageConsentStore.lastSyncedAtMs()
+        return nowMs - lastSynced >= APP_USAGE_AUTO_SYNC_INTERVAL_MS
+    }
+
+    private fun toggleAppUsageConsent(enabled: Boolean) {
+        val nowMs = System.currentTimeMillis()
+        appUsageConsentStore.setConsentEnabled(enabled, nowMs = nowMs)
+        refreshAppUsagePrivacyState()
+        appUsageError.value = null
+        appUsageStatus.value = when {
+            enabled && !appUsageOsGranted.value ->
+                "Согласие включено. Выдайте доступ к статистике использования в настройках Android."
+            enabled ->
+                "Сбор экранного времени включён (только время и длительность в приложениях)."
+            else ->
+                "Сбор остановлен. Ранее сохранённую историю можно удалить кнопкой ниже."
+        }
+        if (enabled && appUsageOsGranted.value) {
+            refreshAppUsage(forceSync = true)
+        }
+    }
+
+    private fun openAppUsageSettings() {
+        appUsageError.value = null
+        if (!AndroidAppUsageCollector.openUsageAccessSettings(this)) {
+            appUsageError.value = "Не удалось открыть системный экран доступа к статистике использования."
+        }
+    }
+
+    private fun eraseAllAppUsage() {
+        if (appUsageBusy.value) return
+        appUsageBusy.value = true
+        appUsageError.value = null
+        appUsageStatus.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().deleteAllAppUsage()) {
+                    is BackendResult.Success -> {
+                        appUsageConsentStore.markErasedAndDisable()
+                        refreshAppUsagePrivacyState()
+                        appUsagePackageFilter.value = null
+                        appUsageCategoryFilter.value = null
+                        appUsageSummary.value = null
+                        appUsageStatus.value =
+                            "Удалено записей на сервере: ${res.value.deletedRows}. Локальный сбор отключён."
+                        reloadAppUsage(forceSync = false, reportError = false)
+                    }
+                    is BackendResult.Failure -> appUsageError.value = res.message
+                }
+            } finally {
+                appUsageBusy.value = false
+            }
+        }
+    }
+
+    private fun selectAppUsageRange(option: AppUsageRangeOption) {
+        if (appUsageRange.value == option && option != AppUsageRangeOption.CUSTOM) return
+        appUsageRange.value = option
+        if (option != AppUsageRangeOption.CUSTOM) {
+            appUsageCustomStartIso.value = null
+            appUsageCustomEndIso.value = null
+        }
+        refreshAppUsage(forceSync = false)
+    }
+
+    private fun selectAppUsageCustomRange(startIso: String, endIso: String) {
+        appUsageRange.value = AppUsageRangeOption.CUSTOM
+        appUsageCustomStartIso.value = startIso
+        appUsageCustomEndIso.value = endIso
+        refreshAppUsage(forceSync = false)
+    }
+
+    private fun selectAppUsagePackage(packageName: String?) {
+        val clean = packageName?.trim()?.takeIf { it.isNotEmpty() }
+        appUsagePackageFilter.value = if (appUsagePackageFilter.value == clean) null else clean
+        refreshAppUsage(forceSync = false)
+    }
+
+    private fun selectAppUsageCategory(category: String?) {
+        val clean = category?.trim()?.takeIf { it.isNotEmpty() }
+        appUsageCategoryFilter.value = if (appUsageCategoryFilter.value == clean) null else clean
+        refreshAppUsage(forceSync = false)
+    }
+
+    private fun refreshAppUsage(forceSync: Boolean = true) {
+        if (appUsageBusy.value) return
+        appUsageBusy.value = true
+        appUsageError.value = null
+        lifecycleScope.launch {
+            try {
+                reloadAppUsage(forceSync = forceSync, reportError = true)
+            } finally {
+                appUsageBusy.value = false
+            }
+        }
+    }
+
+    private suspend fun syncAppUsageBucketsIfEligible(nowMs: Long = System.currentTimeMillis()): String? {
+        if (!appUsageConsentStore.isConsentEnabled()) return null
+        if (!AndroidAppUsageCollector.hasUsageStatsPermission(applicationContext)) return null
+        val floorMs = appUsageConsentStore.collectionFloorMs()
+        val lastSyncMs = appUsageConsentStore.lastSyncedAtMs()
+        val sinceMs = when {
+            lastSyncMs > 0L -> maxOf(floorMs, (lastSyncMs - 2 * 3_600_000L).coerceAtLeast(0L))
+            floorMs > 0L -> floorMs
+            else -> (nowMs - 24 * 3_600_000L).coerceAtLeast(0L)
+        }
+        val buckets = AndroidAppUsageCollector.collectHourlyBuckets(
+            context = applicationContext,
+            sinceMs = sinceMs,
+            untilMs = nowMs
+        )
+        if (buckets.isNotEmpty()) {
+            for (chunk in buckets.chunked(500)) {
+                when (val syncRes = restClient().syncAppUsage(AppUsageSyncRequest(buckets = chunk))) {
+                    is BackendResult.Success -> Unit
+                    is BackendResult.Failure -> return syncRes.message
+                }
+            }
+        }
+        appUsageConsentStore.markSynced(nowMs)
+        return null
+    }
+
+    private suspend fun reloadAppUsage(forceSync: Boolean, reportError: Boolean) {
+        refreshAppUsagePrivacyState()
+        val range = appUsageRange.value.apiValue
+        val startIso = appUsageCustomStartIso.value
+        val endIso = appUsageCustomEndIso.value
+        if (appUsageRange.value == AppUsageRangeOption.CUSTOM && (startIso.isNullOrBlank() || endIso.isNullOrBlank())) {
+            return
+        }
+        var syncFailure: String? = null
+        if (forceSync) {
+            syncFailure = syncAppUsageBucketsIfEligible()
+        }
+        when (
+            val res = restClient().getAppUsageSummary(
+                range = range,
+                startIso = startIso,
+                endIso = endIso,
+                packageName = appUsagePackageFilter.value,
+                category = appUsageCategoryFilter.value
+            )
+        ) {
+            is BackendResult.Success -> {
+                appUsageSummary.value = res.value
+                if (syncFailure != null && reportError) {
+                    appUsageError.value = syncFailure
+                }
+            }
+            is BackendResult.Failure -> {
+                if (reportError) {
+                    appUsageError.value = syncFailure ?: res.message
+                }
             }
         }
     }
@@ -1053,6 +1483,9 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SHOW_MATERIALS = "show_materials"
         private const val KEY_SHOW_TODAY_TASKS = "show_today_tasks"
         private const val KEY_SHOW_IDEAS = "show_ideas"
+        private const val KEY_SHOW_ANALYTICS = "show_analytics"
+        private const val KEY_SHOW_APP_USAGE = "show_app_usage"
+        private const val APP_USAGE_AUTO_SYNC_INTERVAL_MS = 15 * 60_000L
         private const val KEY_MATERIAL_SUBJECT = "material_subject"
         private const val KEY_MATERIAL_TITLE = "material_title"
         private const val KEY_MATERIAL_CONTENT = "material_content"

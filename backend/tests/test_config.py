@@ -143,3 +143,17 @@ def test_example_documents_all_settings() -> None:
     example = (ENV_FILE.parent / ".env.example").read_text(encoding="utf-8")
     names = {line.split("=", 1)[0] for line in example.splitlines() if line and not line.startswith("#")}
     assert names == {name.upper() for name in Settings.model_fields}
+
+
+def test_production_cold_start_readiness_configuration() -> None:
+    root = ENV_FILE.parent
+    dockerfile = (root / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    compose = (root / "docker-compose.prod.yml").read_text(encoding="utf-8")
+    entrypoint = (root / "backend" / "docker-entrypoint.sh").read_text(encoding="utf-8")
+
+    assert "start-period=60s" in dockerfile
+    assert "retries=6" in dockerfile
+    assert "start_period: 60s" in compose
+    assert "retries: 6" in compose
+    assert "entrypoint_start" in entrypoint
+    assert "entrypoint_migrations_done" in entrypoint

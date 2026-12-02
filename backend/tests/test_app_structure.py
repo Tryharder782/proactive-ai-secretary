@@ -226,6 +226,42 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "CommutePlanRequest",
     ):
         actual["components"]["schemas"].pop(schema_name)
+    analytics_summary_route = actual["paths"].pop("/api/v1/analytics/usage/summary")["get"]
+    assert analytics_summary_route["security"] == [{"HTTPBearer": []}]
+    analytics_history_route = actual["paths"].pop("/api/v1/analytics/usage/history")["get"]
+    assert analytics_history_route["security"] == [{"HTTPBearer": []}]
+    analytics_turns_route = actual["paths"].pop("/api/v1/analytics/usage/turns")["get"]
+    assert analytics_turns_route["security"] == [{"HTTPBearer": []}]
+    app_usage_sync_route = actual["paths"].pop("/api/v1/analytics/app-usage/sync")["post"]
+    assert app_usage_sync_route["security"] == [{"HTTPBearer": []}]
+    app_usage_summary_route = actual["paths"].pop("/api/v1/analytics/app-usage/summary")["get"]
+    assert app_usage_summary_route["security"] == [{"HTTPBearer": []}]
+    app_usage_delete_route = actual["paths"].pop("/api/v1/analytics/app-usage")["delete"]
+    assert app_usage_delete_route["security"] == [{"HTTPBearer": []}]
+    for schema_name in (
+        "UsageKpiSummary",
+        "UsagePeriodTotal",
+        "UsageTimeBucket",
+        "UsageBreakdownItem",
+        "UsageToolBreakdownItem",
+        "UsageAnalyticsSummaryResponse",
+        "UsageToolDetail",
+        "UsageEventItem",
+        "UsageHistoryResponse",
+        "UsageTurnItem",
+        "UsageTurnsResponse",
+        "AppUsageBucketInput",
+        "AppUsageSyncRequest",
+        "AppUsageSyncResponse",
+        "AppUsageDeleteResponse",
+        "AppUsageKpiSummary",
+        "AppUsageTimeBucket",
+        "AppUsageHourProfile",
+        "AppUsageAppBreakdown",
+        "AppUsageCategoryBreakdown",
+        "AppUsageSummaryResponse",
+    ):
+        actual["components"]["schemas"].pop(schema_name)
     subagent_model_prop = actual["components"]["schemas"]["ActiveSubagentSession"]["properties"]["model"]
     assert subagent_model_prop["default"] == "gemini-4-hydrogen"
     subagent_model_prop["default"] = "gemini-4-argon"

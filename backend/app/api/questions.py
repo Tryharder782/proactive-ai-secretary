@@ -5,7 +5,7 @@ import json
 import logging
 from time import monotonic
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException
@@ -69,7 +69,15 @@ async def handle_question(
     started = monotonic()
     try:
         async with asyncio.timeout(35):
-            result = await answer_question(req.question, state, user_timezone, image=image)
+            result = await answer_question(
+                req.question,
+                state,
+                user_timezone,
+                image=image,
+                user_id=user_id,
+                endpoint="/api/v1/assistant/question",
+                request_id=str(uuid4()),
+            )
     except TimeoutError:
         logger.warning(
             "assistant_question_failed %s",

@@ -75,6 +75,8 @@ fun SetupScreen(
     onOpenMaterials: (() -> Unit)? = null,
     onOpenTodayTasks: (() -> Unit)? = null,
     onOpenIdeas: (() -> Unit)? = null,
+    onOpenAnalytics: (() -> Unit)? = null,
+    onOpenAppUsage: (() -> Unit)? = null,
     onOpenAssistantHome: (() -> Unit)? = null,
     buildDescription: String? = null,
     onCheckServer: (() -> Unit)? = null,
@@ -365,6 +367,136 @@ fun SetupScreen(
                                                 },
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (onOpenAnalytics != null) {
+                        item {
+                            ObsidianCard {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !busy, role = Role.Button) { onOpenAnalytics() }
+                                        .padding(15.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(tokens.controlCorner),
+                                        color = tokens.accentPrimary.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = AppIcons.Analytics,
+                                                contentDescription = null,
+                                                tint = tokens.accentPrimary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Аналитика и затраты",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = tokens.textPrimary
+                                        )
+                                        Text(
+                                            text = "Токены, латентность, ошибки и оценка расходов Gemini API",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = tokens.textSecondary
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(tokens.chipCorner),
+                                        color = tokens.surfaceInteractive,
+                                        border = BorderStroke(1.dp, tokens.borderSubtle),
+                                        modifier = Modifier
+                                            .heightIn(min = 40.dp)
+                                            .clip(RoundedCornerShape(tokens.chipCorner))
+                                            .clickable(enabled = !busy, role = Role.Button) { onOpenAnalytics() }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "Открыть",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = tokens.accentPrimary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (onOpenAppUsage != null) {
+                        item {
+                            ObsidianCard {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !busy, role = Role.Button) { onOpenAppUsage() }
+                                        .padding(15.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(tokens.controlCorner),
+                                        color = tokens.accentSecondary.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = AppIcons.ScreenTime,
+                                                contentDescription = null,
+                                                tint = tokens.accentSecondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Экранное время",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = tokens.textPrimary
+                                        )
+                                        Text(
+                                            text = "Статистика по приложениям с вашим согласием и полным удалением",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = tokens.textSecondary
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(tokens.chipCorner),
+                                        color = tokens.surfaceInteractive,
+                                        border = BorderStroke(1.dp, tokens.borderSubtle),
+                                        modifier = Modifier
+                                            .heightIn(min = 40.dp)
+                                            .clip(RoundedCornerShape(tokens.chipCorner))
+                                            .clickable(enabled = !busy, role = Role.Button) { onOpenAppUsage() }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "Открыть",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = tokens.accentPrimary,
+                                                maxLines = 1,
+                                                softWrap = false,
                                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                             )
                                         }

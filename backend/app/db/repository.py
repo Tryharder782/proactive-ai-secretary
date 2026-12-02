@@ -3222,3 +3222,248 @@ class MemoryRepository:
                 source[:80],
             )
 
+    @staticmethod
+    def _serialize_usage_row(row: Any) -> dict[str, Any]:
+        return {
+            "id": str(row["id"]),
+            "created_at": row["created_at"],
+            "purpose": str(row["purpose"]),
+            "endpoint": str(row["endpoint"]),
+            "configured_model": str(row["configured_model"]),
+            "reported_model": row["reported_model"],
+            "modality": str(row["modality"]),
+            "outcome": str(row["outcome"]),
+            "latency_ms": int(row["latency_ms"]) if row["latency_ms"] is not None else None,
+            "tools_invoked": list(row["tools_invoked"] or ()),
+            "request_id": row["request_id"],
+            "session_id": row["session_id"],
+            "round_index": int(row["round_index"]),
+            "input_tokens": int(row["input_tokens"]) if row["input_tokens"] is not None else None,
+            "cached_tokens": int(row["cached_tokens"]) if row["cached_tokens"] is not None else None,
+            "output_tokens": int(row["output_tokens"]) if row["output_tokens"] is not None else None,
+            "estimated_cost_usd": float(row["estimated_cost_usd"]) if row["estimated_cost_usd"] is not None else None,
+            "pricing_status": str(row["pricing_status"]),
+            "price_version": str(row["price_version"]),
+            "input_preview": row.get("input_preview"),
+            "output_preview": row.get("output_preview"),
+            "tool_details": row.get("tool_details") if isinstance(row.get("tool_details"), list) else json.loads(row.get("tool_details") or "[]") if isinstance(row.get("tool_details"), str) else [],
+        }
+
+    @staticmethod
+    def _build_usage_where(
+        user_id: UUID,
+        start_utc: datetime,
+        end_utc: datetime,
+        *,
+        model: str | None = None,
+        purpose: str | None = None,
+        outcome: str | None = None,
+    ) -> tuple[str, list[Any]]:
+        clauses = ["user_id = $1", "created_at >= $2", "created_at <= $3"]
+        params: list[Any] = [user_id, start_utc, end_utc]
+        if model and model.strip():
+            params.append(model.strip())
+            clauses.append(f"configured_model = ${len(params)}")
+        if purpose and purpose.strip():
+            params.append(purpose.strip())
+            clauses.append(f"purpose = ${len(params)}")
+        if outcome and outcome.strip():
+            params.append(outcome.strip())
+            clauses.append(f"outcome = ${len(params)}")
+        return " AND ".join(clauses), params
+
+    async def list_usage_events_in_range(
+        self,
+        user_id: UUID,
+        *,
+        start_utc: datetime,
+        end_utc: datetime,
+        model: str | None = None,
+        purpose: str | None = None,
+        outcome: str | None = None,
+        max_rows: int = 5000,
+    ) -> list[dict[str, Any]]:
+        """Returns owner-scoped usage events within `[start_utc, end_utc]` for GCP-style analytics."""
+        where_sql, params = self._build_usage_where(
+            user_id, start_utc, end_utc, model=model, purpose=purpose, outcome=outcome
+        )
+        params.append(max(1, min(10000, int(max_rows))))
+        limit_param = f"${len(params)}"
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT id, created_at, purpose, endpoint, configured_model, reported_model,
+                       modality, outcome, latency_ms, tools_invoked, request_id, session_id, round_index,
+                       input_tokens, cached_tokens, output_tokens, estimated_cost_usd,
+                       pricing_status, price_version, input_preview, output_preview, tool_details
+                FROM llm_usage_events
+                WHERE {where_sql}
+                ORDER BY created_at DESC, id DESC
+                LIMIT {limit_param}
+                """,
+                *params,
+            )
+        return [self._serialize_usage_row(row) for row in rows]
+
+    async def list_usage_events_page(
+        self,
+        user_id: UUID,
+        *,
+        start_utc: datetime,
+        end_utc: datetime,
+        model: str | None = None,
+        purpose: str | None = None,
+        outcome: str | None = None,
+        limit: int = 30,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Returns one paginated page of owner-scoped usage events and total match count."""
+        where_sql, params = self._build_usage_where(
+            user_id, start_utc, end_utc, model=model, purpose=purpose, outcome=outcome
+        )
+        safe_limit = max(1, min(100, int(limit)))
+        safe_offset = max(0, int(offset))
+        async with self.pool.acquire() as conn:
+            total_count = int(
+                await conn.fetchval(f"SELECT COUNT(*) FROM llm_usage_events WHERE {where_sql}", *params) or 0
+            )
+            page_params = [*params, safe_limit, safe_offset]
+            rows = await conn.fetch(
+                f"""
+                SELECT id, created_at, purpose, endpoint, configured_model, reported_model,
+                       modality, outcome, latency_ms, tools_invoked, request_id, session_id, round_index,
+                       input_tokens, cached_tokens, output_tokens, estimated_cost_usd,
+                       pricing_status, price_version, input_preview, output_preview, tool_details
+                FROM llm_usage_events
+                WHERE {where_sql}
+                ORDER BY created_at DESC, id DESC
+                LIMIT ${len(page_params) - 1} OFFSET ${len(page_params)}
+                """,
+                *page_params,
+            )
+        return [self._serialize_usage_row(row) for row in rows], total_count
+
+    async def upsert_app_usage_buckets(
+        self,
+        user_id: UUID,
+        buckets: list[dict[str, Any]],
+    ) -> int:
+        """Idempotently upsert hourly foreground/launch counters for the authenticated owner."""
+        if not buckets:
+            return 0
+        from app.services.app_usage import truncate_utc_hour
+
+        dedup: dict[tuple[datetime, str], tuple[str, str, int, int]] = {}
+        for item in buckets:
+            hour_utc = (
+                item["bucket_start_utc"]
+                if isinstance(item["bucket_start_utc"], datetime)
+                else truncate_utc_hour(str(item["bucket_start_utc"]))
+            )
+            pkg = str(item["package_name"]).strip()[:160]
+            label = str(item["app_label"]).strip()[:160] or pkg
+            cat = str(item.get("category") or "other").strip()[:32] or "other"
+            fg_ms = max(0, min(3_600_000, int(item.get("foreground_ms") or 0)))
+            launches = max(0, min(5_000, int(item.get("launch_count") or 0)))
+            if not pkg:
+                continue
+            key = (hour_utc, pkg)
+            prev = dedup.get(key)
+            if prev is None:
+                dedup[key] = (label, cat, fg_ms, launches)
+            else:
+                dedup[key] = (label, cat, max(prev[2], fg_ms), max(prev[3], launches))
+
+        records = [
+            (user_id, hour_utc, pkg, val[0], val[1], val[2], val[3])
+            for (hour_utc, pkg), val in dedup.items()
+        ]
+        if not records:
+            return 0
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.executemany(
+                """
+                INSERT INTO app_usage_hourly (
+                    user_id, bucket_start_utc, package_name, app_label, category,
+                    foreground_ms, launch_count, updated_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+                ON CONFLICT (user_id, bucket_start_utc, package_name) DO UPDATE SET
+                    app_label = EXCLUDED.app_label,
+                    category = EXCLUDED.category,
+                    foreground_ms = GREATEST(app_usage_hourly.foreground_ms, EXCLUDED.foreground_ms),
+                    launch_count = GREATEST(app_usage_hourly.launch_count, EXCLUDED.launch_count),
+                    updated_at = NOW()
+                """,
+                records,
+            )
+        return len(records)
+
+    @staticmethod
+    def _build_app_usage_where(
+        user_id: UUID,
+        start_utc: datetime,
+        end_utc: datetime,
+        *,
+        package_name: str | None = None,
+        category: str | None = None,
+    ) -> tuple[str, list[Any]]:
+        clauses = ["user_id = $1", "bucket_start_utc >= $2", "bucket_start_utc <= $3"]
+        params: list[Any] = [user_id, start_utc, end_utc]
+        if package_name and package_name.strip():
+            params.append(package_name.strip())
+            clauses.append(f"package_name = ${len(params)}")
+        if category and category.strip():
+            params.append(category.strip())
+            clauses.append(f"category = ${len(params)}")
+        return " AND ".join(clauses), params
+
+    async def list_app_usage_in_range(
+        self,
+        user_id: UUID,
+        *,
+        start_utc: datetime,
+        end_utc: datetime,
+        package_name: str | None = None,
+        category: str | None = None,
+        max_rows: int = 10000,
+    ) -> list[dict[str, Any]]:
+        """Return hourly app-usage buckets scoped strictly to one user and time window."""
+        where_sql, params = self._build_app_usage_where(
+            user_id, start_utc, end_utc, package_name=package_name, category=category
+        )
+        params.append(max(1, min(20000, int(max_rows))))
+        limit_param = f"${len(params)}"
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT bucket_start_utc, package_name, app_label, category, foreground_ms, launch_count
+                FROM app_usage_hourly
+                WHERE {where_sql}
+                ORDER BY bucket_start_utc ASC, package_name ASC
+                LIMIT {limit_param}
+                """,
+                *params,
+            )
+        return [
+            {
+                "bucket_start_utc": row["bucket_start_utc"],
+                "package_name": str(row["package_name"]),
+                "app_label": str(row["app_label"]),
+                "category": str(row["category"]),
+                "foreground_ms": int(row["foreground_ms"]),
+                "launch_count": int(row["launch_count"]),
+            }
+            for row in rows
+        ]
+
+    async def delete_all_app_usage(self, user_id: UUID) -> int:
+        """Delete every stored app-usage row for this user when consent is revoked or data wiped."""
+        async with self.pool.acquire() as conn:
+            res = await conn.execute("DELETE FROM app_usage_hourly WHERE user_id = $1", user_id)
+        try:
+            return max(0, int(str(res).split()[-1]))
+        except (ValueError, IndexError):
+            return 0
+
+

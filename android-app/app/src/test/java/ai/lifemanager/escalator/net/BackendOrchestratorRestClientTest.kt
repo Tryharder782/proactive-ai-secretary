@@ -2,6 +2,8 @@ package ai.lifemanager.escalator.net
 
 import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
+import ai.lifemanager.escalator.net.dto.AppUsageBucketInput
+import ai.lifemanager.escalator.net.dto.AppUsageSyncRequest
 import ai.lifemanager.escalator.net.dto.EscalationLevel
 import ai.lifemanager.escalator.net.dto.IdeaCreateRequest
 import ai.lifemanager.escalator.net.dto.IdeaUpdateRequest
@@ -769,5 +771,354 @@ class BackendOrchestratorRestClientTest {
         val cancelReq = server.takeRequest()
         val cancelJson = BackendJson.format.parseToJsonElement(cancelReq.body.readUtf8()).jsonObject
         assertEquals("true", cancelJson["cancel_series"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun analyticsSummaryAndHistoryEncodeFiltersAndParseDtos() = runBlocking {
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                    "timezone":"Asia/Tokyo",
+                    "range":"custom",
+                    "start_iso":"2026-11-27",
+                    "end_iso":"2026-11-28",
+                    "bucket_size":"1d",
+                    "price_version":"2026-11-28-v1",
+                    "price_source_url":"https://ai.google.dev/gemini-api/docs/pricing",
+                    "billing_disclaimer":"Оценка по публичным тарифам Gemini API.",
+                    "summary":{
+                        "requests_total":4,
+                        "requests_completed":3,
+                        "requests_failed":1,
+                        "error_rate_pct":25.0,
+                        "latency_p50_ms":900,
+                        "latency_p95_ms":2100,
+                        "latency_avg_ms":1100,
+                        "input_tokens":5000,
+                        "cached_tokens":2000,
+                        "output_tokens":400,
+                        "missing_counter_requests":1,
+                        "cache_hit_ratio_pct":40.0,
+                        "estimated_cost_usd":0.00765,
+                        "cost_completeness":"partial",
+                        "unpriced_requests":1
+                    },
+                    "today_total":{
+                        "requests":2,
+                        "errors":0,
+                        "input_tokens":2200,
+                        "cached_tokens":1000,
+                        "output_tokens":200,
+                        "estimated_cost_usd":0.003375,
+                        "cost_completeness":"complete",
+                        "unpriced_requests":0
+                    },
+                    "month_total":{
+                        "requests":12,
+                        "errors":1,
+                        "input_tokens":18000,
+                        "cached_tokens":6000,
+                        "output_tokens":1400,
+                        "estimated_cost_usd":0.02895,
+                        "cost_completeness":"partial",
+                        "unpriced_requests":1
+                    },
+                    "buckets":[
+                        {
+                            "bucket_start_iso":"2026-11-28T00:00:00+09:00",
+                            "label":"28.11",
+                            "requests":4,
+                            "errors":1,
+                            "latency_p50_ms":900,
+                            "latency_p95_ms":2100,
+                            "input_tokens":5000,
+                            "cached_tokens":2000,
+                            "output_tokens":400,
+                            "cache_hit_ratio_pct":40.0,
+                            "estimated_cost_usd":0.00765,
+                            "cost_completeness":"partial"
+                        }
+                    ],
+                    "by_model":[
+                        {
+                            "key":"gemini-4-hydrogen",
+                            "label":"gemini-4-hydrogen",
+                            "requests":4,
+                            "errors":1,
+                            "latency_p50_ms":900,
+                            "input_tokens":5000,
+                            "cached_tokens":2000,
+                            "output_tokens":400,
+                            "estimated_cost_usd":0.00765,
+                            "cost_completeness":"partial",
+                            "unpriced_requests":1
+                        }
+                    ],
+                    "by_purpose":[
+                        {
+                            "key":"orchestrator",
+                            "label":"Оркестратор (планирование и действия)",
+                            "requests":4,
+                            "errors":1,
+                            "latency_p50_ms":900,
+                            "input_tokens":5000,
+                            "cached_tokens":2000,
+                            "output_tokens":400,
+                            "estimated_cost_usd":0.00765,
+                            "cost_completeness":"partial",
+                            "unpriced_requests":1
+                        }
+                    ],
+                    "by_tool":[
+                        {"tool":"plan_commute","calls":2,"errors":0,"avg_turn_latency_ms":1400}
+                    ]
+                }"""
+            )
+        )
+        val summaryRes = client.getUsageAnalyticsSummary(
+            range = "custom",
+            startIso = "2026-11-27",
+            endIso = "2026-11-28",
+            model = "gemini-4-hydrogen",
+            purpose = "orchestrator"
+        ) as BackendResult.Success
+        assertEquals("partial", summaryRes.value.summary.costCompleteness)
+        assertEquals(0.00765, summaryRes.value.summary.estimatedCostUsd!!, 1e-6)
+        assertEquals(1, summaryRes.value.byTool.size)
+        val sumReq = server.takeRequest()
+        assertEquals("GET", sumReq.method)
+        assertEquals(
+            "/prefix/api/v1/analytics/usage/summary?range=custom&start_iso=2026-11-27&end_iso=2026-11-28&model=gemini-4-hydrogen&purpose=orchestrator",
+            sumReq.path
+        )
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                    "timezone":"Asia/Tokyo",
+                    "start_iso":"2026-11-27",
+                    "end_iso":"2026-11-28",
+                    "total_count":35,
+                    "limit":15,
+                    "offset":15,
+                    "has_more":true,
+                    "billing_disclaimer":"Оценка по публичным тарифам Gemini API.",
+                    "items":[
+                        {
+                            "id":"ev-1",
+                            "created_at_utc":"2026-11-28T03:00:00+00:00",
+                            "created_at_local":"2026-11-28T12:00:00+09:00",
+                            "purpose":"orchestrator",
+                            "purpose_label":"Оркестратор (планирование и действия)",
+                            "endpoint":"POST /api/v1/orchestrator/turn",
+                            "configured_model":"gemini-4-hydrogen",
+                            "reported_model":"gemini-4-hydrogen",
+                            "modality":"text",
+                            "outcome":"completed",
+                            "latency_ms":1200,
+                            "tools_invoked":["plan_commute","google_maps"],
+                            "request_id":"req-1",
+                            "session_id":null,
+                            "round_index":1,
+                            "input_tokens":1000,
+                            "cached_tokens":500,
+                            "output_tokens":100,
+                            "estimated_cost_usd":0.0015375,
+                            "pricing_status":"priced",
+                            "price_version":"2026-11-28-v1"
+                        }
+                    ]
+                }"""
+            )
+        )
+        val histRes = client.getUsageAnalyticsHistory(
+            range = "24h",
+            model = "gemini-4-hydrogen",
+            purpose = "orchestrator",
+            limit = 15,
+            offset = 15
+        ) as BackendResult.Success
+        assertTrue(histRes.value.hasMore)
+        assertEquals(35, histRes.value.totalCount)
+        assertEquals(listOf("plan_commute", "google_maps"), histRes.value.items.single().toolsInvoked)
+        val histReq = server.takeRequest()
+        assertEquals(
+            "/prefix/api/v1/analytics/usage/history?range=24h&model=gemini-4-hydrogen&purpose=orchestrator&limit=15&offset=15",
+            histReq.path
+        )
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                    "timezone":"Asia/Tokyo",
+                    "start_iso":"2026-11-28T00:00+09:00",
+                    "end_iso":"2026-11-29T15:00+09:00",
+                    "total_count":1,
+                    "limit":20,
+                    "offset":0,
+                    "has_more":false,
+                    "billing_disclaimer":"Оценка по публичным тарифам Gemini API.",
+                    "items":[
+                        {
+                            "turn_id":"req:req-1",
+                            "started_at_utc":"2026-11-29T05:57:05+00:00",
+                            "started_at_local":"2026-11-29T14:57:05+09:00",
+                            "finished_at_utc":"2026-11-29T05:57:13+00:00",
+                            "finished_at_local":"2026-11-29T14:57:13+09:00",
+                            "primary_purpose":"orchestrator",
+                            "primary_purpose_label":"Оркестратор (планирование и действия)",
+                            "endpoint":"/api/v1/orchestrator/voice-turn",
+                            "models":["gemini-4-hydrogen","gemini-embedding-001"],
+                            "modality":"text",
+                            "outcome":"completed",
+                            "step_count":2,
+                            "total_latency_ms":3980,
+                            "input_tokens":8292,
+                            "cached_tokens":0,
+                            "output_tokens":66,
+                            "missing_counter_steps":1,
+                            "estimated_cost_usd":0.012933,
+                            "cost_completeness":"partial",
+                            "unpriced_steps":1,
+                            "input_preview":"Какие планы на завтра?",
+                            "output_preview":"Пары с 9:00 и зал в 18:00.",
+                            "tools_invoked":["list_schedule"],
+                            "tool_details":[
+                                {
+                                    "name":"list_schedule",
+                                    "status":"ok",
+                                    "duration_ms":12,
+                                    "args_summary":"{\"days_ahead\": 2}",
+                                    "result_summary":"Найдено 4 события"
+                                }
+                            ],
+                            "steps":[
+                                {
+                                    "id":"ce1e",
+                                    "created_at_utc":"2026-11-29T05:57:05+00:00",
+                                    "created_at_local":"2026-11-29T14:57:05+09:00",
+                                    "purpose":"orchestrator",
+                                    "purpose_label":"Оркестратор (планирование и действия)",
+                                    "endpoint":"/api/v1/orchestrator/voice-turn",
+                                    "configured_model":"gemini-4-hydrogen",
+                                    "reported_model":"gemini-4-hydrogen",
+                                    "modality":"text",
+                                    "outcome":"completed",
+                                    "latency_ms":3477,
+                                    "tools_invoked":["list_schedule"],
+                                    "request_id":"req-1",
+                                    "session_id":"s1",
+                                    "round_index":1,
+                                    "input_tokens":8292,
+                                    "cached_tokens":0,
+                                    "output_tokens":66,
+                                    "estimated_cost_usd":0.012933,
+                                    "pricing_status":"priced",
+                                    "price_version":"2026-11-28-v1",
+                                    "input_preview":"Какие планы на завтра?",
+                                    "output_preview":null,
+                                    "tool_details":[
+                                        {
+                                            "name":"list_schedule",
+                                            "status":"ok",
+                                            "duration_ms":12,
+                                            "args_summary":"{\"days_ahead\": 2}",
+                                            "result_summary":"Найдено 4 события"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }"""
+            )
+        )
+        val turnsRes = client.getUsageAnalyticsTurns(
+            range = "24h",
+            model = "gemini-4-hydrogen",
+            purpose = "orchestrator",
+            limit = 20,
+            offset = 0
+        ) as BackendResult.Success
+        val turnItem = turnsRes.value.items.single()
+        assertEquals("req:req-1", turnItem.turnId)
+        assertEquals(2, turnItem.stepCount)
+        assertEquals("Какие планы на завтра?", turnItem.inputPreview)
+        assertEquals("list_schedule", turnItem.toolDetails.single().name)
+        assertEquals(12, turnItem.toolDetails.single().durationMs)
+        assertEquals(1, turnItem.steps.size)
+        val turnsReq = server.takeRequest()
+        assertEquals(
+            "/prefix/api/v1/analytics/usage/turns?range=24h&model=gemini-4-hydrogen&purpose=orchestrator&limit=20&offset=0",
+            turnsReq.path
+        )
+    }
+
+    @Test
+    fun appUsageSyncSummaryAndDeleteEncodeAndParseDtos() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"accepted_buckets":1,"upserted_rows":1}"""))
+        val syncRes = client.syncAppUsage(
+            AppUsageSyncRequest(
+                buckets = listOf(
+                    AppUsageBucketInput(
+                        bucketStartUtc = "2026-11-29T10:00:00Z",
+                        packageName = "org.telegram.messenger",
+                        appLabel = "Telegram",
+                        category = "social",
+                        foregroundMs = 900_000,
+                        launchCount = 4
+                    )
+                )
+            )
+        ) as BackendResult.Success
+        assertEquals(1, syncRes.value.acceptedBuckets)
+        assertEquals(1, syncRes.value.upsertedRows)
+        val syncReq = server.takeRequest()
+        assertEquals("POST", syncReq.method)
+        assertEquals("/prefix/api/v1/analytics/app-usage/sync", syncReq.path)
+        assertTrue(syncReq.body.readUtf8().contains("org.telegram.messenger"))
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                  "timezone":"Asia/Tokyo",
+                  "range":"today",
+                  "start_iso":"2026-11-29T00:00:00+09:00",
+                  "end_iso":"2026-11-29T23:59:59+09:00",
+                  "bucket_size":"hour",
+                  "privacy_notice":"Только время и длительность в приложениях",
+                  "summary":{"total_foreground_ms":900000,"daily_avg_ms":900000,"total_launches":4,"active_apps_count":1,"night_foreground_ms":0,"peak_hour_local":19,"top_app_label":"Telegram"},
+                  "today_total_ms":900000,
+                  "today_launches":4,
+                  "week_total_ms":900000,
+                  "week_daily_avg_ms":128571,
+                  "buckets":[{"bucket_start_iso":"2026-11-29T19:00:00+09:00","label":"19:00","foreground_ms":900000,"launch_count":4}],
+                  "hourly_profile":[{"hour":19,"label":"19:00","foreground_ms":900000,"launch_count":4}],
+                  "by_app":[{"package_name":"org.telegram.messenger","app_label":"Telegram","category":"social","category_label":"Общение","foreground_ms":900000,"launch_count":4,"share_pct":100.0,"last_active_local":"2026-11-29 19:00"}],
+                  "by_category":[{"category":"social","category_label":"Общение","foreground_ms":900000,"launch_count":4,"apps_count":1,"share_pct":100.0}]
+                }"""
+            )
+        )
+        val sumRes = client.getAppUsageSummary(
+            range = "today",
+            packageName = "org.telegram.messenger",
+            category = "social"
+        ) as BackendResult.Success
+        assertEquals(900_000L, sumRes.value.todayTotalMs)
+        assertEquals("Telegram", sumRes.value.byApp.single().appLabel)
+        assertEquals(1, sumRes.value.buckets.size)
+        val sumReq = server.takeRequest()
+        assertEquals("GET", sumReq.method)
+        assertEquals(
+            "/prefix/api/v1/analytics/app-usage/summary?range=today&package_name=org.telegram.messenger&category=social",
+            sumReq.path
+        )
+
+        server.enqueue(MockResponse().setBody("""{"deleted_rows":1}"""))
+        val delRes = client.deleteAllAppUsage() as BackendResult.Success
+        assertEquals(1, delRes.value.deletedRows)
+        val delReq = server.takeRequest()
+        assertEquals("DELETE", delReq.method)
+        assertEquals("/prefix/api/v1/analytics/app-usage", delReq.path)
     }
 }

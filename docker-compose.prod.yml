@@ -68,6 +68,12 @@ services:
     volumes:
       - artifacts:/app/artifacts
     mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 6
 
   caddy:
     image: caddy:2-alpine

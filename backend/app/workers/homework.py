@@ -176,6 +176,16 @@ async def _execute_claim(
                         summary_lang = str(claim.get("summary_language") or "ru")
                         interaction = await create_interaction(
                             state.genai_client,
+                            usage_context={
+                                "state": state,
+                                "user_id": user_id,
+                                "purpose": "homework_worker",
+                                "endpoint": "worker:homework",
+                                "modality": "text",
+                                "request_id": str(task_id),
+                                "round_index": max(1, int(attempt)),
+                                "input_preview": f"{args.subject}: {args.assignment_prompt}",
+                            },
                             model=state.settings.model_orchestrator,
                             system_instruction=HOMEWORK_WORKER_SYSTEM_PROMPT,
                             input=(

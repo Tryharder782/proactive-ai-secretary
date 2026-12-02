@@ -4,7 +4,7 @@ import logging
 from datetime import datetime
 from time import monotonic
 from typing import Any, Dict, List, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -33,6 +33,7 @@ from app.services.llm import create_interaction, extract_function_calls, functio
 from app.services.tools import ToolContext, dispatch
 from app.services.tts import synthesize_tts_kick
 from app.services.usage import UsageMeter
+from app.services.usage_ledger import build_tool_detail, update_usage_event_details
 
 router = APIRouter()
 logger = logging.getLogger("proactive_ai_backend")
@@ -75,12 +76,26 @@ async def handle_orchestrator_voice_turn(
     # Fixed "medium" thinking_level for gemini-4-hydrogen across routing and planning turns
     thinking_level = "medium"
     image = req.validated_image()
+    modality = "multimodal" if image else "text"
+    request_id = str(uuid4())
     started = monotonic()
+    input_preview = f"[фото] {req.voice_transcript}".strip() if image else req.voice_transcript
+    current_round_ctx: Dict[str, Any] = {
+        "state": state,
+        "user_id": user_id,
+        "purpose": "orchestrator",
+        "endpoint": "/api/v1/orchestrator/voice-turn",
+        "modality": modality,
+        "request_id": request_id,
+        "round_index": 1,
+        "input_preview": input_preview,
+    }
 
-    with UsageMeter() as usage_meter:
+    with UsageMeter(user_id=user_id, request_id=request_id, endpoint="/api/v1/orchestrator/voice-turn") as usage_meter:
         interaction = await create_interaction(
             state.genai_client,
             usage_meter=usage_meter,
+            usage_context=current_round_ctx,
             model=state.settings.model_orchestrator,
             system_instruction=system_prompt,
             input=build_multimodal_input(turn_input, image),
@@ -105,6 +120,7 @@ async def handle_orchestrator_voice_turn(
             recognized_text=req.voice_transcript if len(req.voice_transcript) <= 2048 else "",
             usage_meter=usage_meter,
             attached_image=image,
+            request_id=request_id,
         )
         rounds = 0
         limit_reached = False
@@ -113,10 +129,24 @@ async def handle_orchestrator_voice_turn(
         while calls := [call for call in extract_function_calls(interaction) if call.id not in handled_call_ids]:
             if rounds >= state.settings.max_tool_rounds:
                 limit_reached = True
+                limit_reply = (
+                    "Достигнут лимит команд за один запрос. Уже выполненные действия сохранены; "
+                    "остальные не выполнены. Уточните следующую команду."
+                )
                 # Reject pending commands and close this tool exchange without executing more actions.
                 interaction = await create_interaction(
                     state.genai_client,
                     usage_meter=usage_meter,
+                    usage_context={
+                        "state": state,
+                        "user_id": user_id,
+                        "purpose": "orchestrator",
+                        "endpoint": "/api/v1/orchestrator/voice-turn",
+                        "modality": modality,
+                        "request_id": request_id,
+                        "round_index": rounds + 2,
+                        "output_preview_override": limit_reply,
+                    },
                     model=state.settings.model_orchestrator,
                     previous_interaction_id=interaction.id,
                     input=[
@@ -131,11 +161,22 @@ async def handle_orchestrator_voice_turn(
                 break
             rounds += 1
             tool_outputs_for_model = []
+            round_tool_details: List[Dict[str, Any]] = []
 
             for call in calls:
                 if call.id in handled_call_ids:
                     continue
+                tool_started = monotonic()
                 outcome = await dispatch(call.name, call.arguments, ctx)
+                round_tool_details.append(
+                    build_tool_detail(
+                        call.name,
+                        call.arguments,
+                        payload=outcome.payload,
+                        is_error=outcome.is_error,
+                        duration_ms=round((monotonic() - tool_started) * 1000),
+                    )
+                )
                 tool_outputs_for_model.append(function_result(call, outcome.payload, is_error=outcome.is_error))
                 handled_call_ids.add(call.id)
                 if outcome.is_error:
@@ -156,16 +197,34 @@ async def handle_orchestrator_voice_turn(
                 for job in outcome.background_jobs:
                     background_tasks.add_task(job.function, *job.args, **job.kwargs)
 
+            await update_usage_event_details(
+                state,
+                user_id=user_id,
+                event_id=current_round_ctx.get("event_id"),
+                tool_details=round_tool_details,
+            )
+
+            next_round_ctx: Dict[str, Any] = {
+                "state": state,
+                "user_id": user_id,
+                "purpose": "orchestrator",
+                "endpoint": "/api/v1/orchestrator/voice-turn",
+                "modality": modality,
+                "request_id": request_id,
+                "round_index": rounds + 1,
+            }
             # Return tool outputs to the SAME server-side interaction via `previous_interaction_id`
             interaction = await create_interaction(
                 state.genai_client,
                 usage_meter=usage_meter,
+                usage_context=next_round_ctx,
                 model=state.settings.model_orchestrator,
                 previous_interaction_id=interaction.id,
                 input=tool_outputs_for_model,
                 tools=ORCHESTRATOR_TOOL_DECLARATIONS,
                 generation_config={"thinking_level": "medium", "temperature": 0.3},
             )
+            current_round_ctx = next_round_ctx
 
         spoken_reply = (
             "Достигнут лимит команд за один запрос. Уже выполненные действия сохранены; остальные не выполнены. Уточните следующую команду."
@@ -178,7 +237,13 @@ async def handle_orchestrator_voice_turn(
         # Asynchronously log episodic event + vector embedding to Layer 3 Cold Archive
         async def _log_to_cold_archive() -> None:
             try:
-                emb = await compute_embedding(f"{req.voice_transcript} -> {spoken_reply}", state=state)
+                emb = await compute_embedding(
+                    f"{req.voice_transcript} -> {spoken_reply}",
+                    state=state,
+                    user_id=user_id,
+                    request_id=request_id,
+                    endpoint="/api/v1/orchestrator/voice-turn",
+                )
                 await repo.append_episodic_log(
                     user_id=user_id,
                     event_type="task_snoozed"
@@ -204,6 +269,9 @@ async def handle_orchestrator_voice_turn(
                     text=spoken_reply,
                     state=state,
                     style_hint=persona.identity_summary.communication_style,
+                    user_id=user_id,
+                    request_id=request_id,
+                    endpoint="/api/v1/orchestrator/voice-turn",
                 )
             except BaseException:
                 archive_task.cancel()

@@ -47,6 +47,7 @@ async def spawn_isolated_study_subagent(
     repo: MemoryRepository,
     *,
     state: AppState,
+    request_id: str | None = None,
 ) -> ActiveSubagentSession:
     """
     Creates a BRAND NEW, zero-history Interactions API session on `gemini-4-argon`.
@@ -74,7 +75,7 @@ async def spawn_isolated_study_subagent(
         if version is None:
             raise ValueError("An owned pending or snoozed exam task is required")
         study_material_prefix = await repo.fetch_study_material_prefix(user_id, args.topic, connection=conn)
-        session = await _start_tutor(persona, args, study_material_prefix, state=state)
+        session = await _start_tutor(persona, args, study_material_prefix, state=state, user_id=user_id, request_id=request_id)
         deadline_epoch_ms = int(
             (datetime.now(timezone.utc) + timedelta(minutes=args.time_limit_min)).timestamp() * 1000
         )
@@ -112,6 +113,8 @@ async def _start_tutor(
     study_material_prefix: str,
     *,
     state: AppState,
+    user_id: UUID | None = None,
+    request_id: str | None = None,
 ) -> ActiveSubagentSession:
     user_tutor_slice = persona.extract_subagent_tutor_slice()
 
@@ -124,9 +127,22 @@ async def _start_tutor(
 
     subtopics_str = ", ".join(args.focus_subtopics) if args.focus_subtopics else "ключевые темы по правилу Парето 20/80"
 
-    # Zero-history call to `gemini-4-argon`
+    # Zero-history call on `model_subagent_tutor`
     subagent_interaction = await create_interaction(
         state.genai_client,
+        usage_context=(
+            {
+                "state": state,
+                "user_id": user_id,
+                "purpose": "study_start",
+                "endpoint": "tool:spawn_study_subagent",
+                "modality": "text",
+                "request_id": request_id or str(args.task_id),
+                "input_preview": f"Спринт: {args.topic}",
+            }
+            if user_id is not None
+            else None
+        ),
         model=state.settings.model_subagent_tutor,
         system_instruction=cached_system_prompt,
         input=(

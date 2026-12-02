@@ -619,3 +619,290 @@ class CommutePlanRequest(BaseModel):
         return normalize_date_only_iso(v) if isinstance(v, str) else v
 
 
+class UsageKpiSummary(BaseModel):
+    requests_total: int
+    requests_completed: int
+    requests_failed: int
+    error_rate_pct: Optional[float] = None
+    latency_p50_ms: Optional[int] = None
+    latency_p95_ms: Optional[int] = None
+    latency_avg_ms: Optional[int] = None
+    input_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    missing_counter_requests: int = 0
+    cache_hit_ratio_pct: Optional[float] = None
+    estimated_cost_usd: Optional[float] = None
+    cost_completeness: str = "empty"
+    unpriced_requests: int = 0
+
+
+class UsagePeriodTotal(BaseModel):
+    requests: int
+    errors: int
+    input_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    estimated_cost_usd: Optional[float] = None
+    cost_completeness: str = "empty"
+    unpriced_requests: int = 0
+
+
+class UsageTimeBucket(BaseModel):
+    bucket_start_iso: str
+    label: str
+    requests: int
+    errors: int
+    latency_p50_ms: Optional[int] = None
+    latency_p95_ms: Optional[int] = None
+    input_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    cache_hit_ratio_pct: Optional[float] = None
+    estimated_cost_usd: Optional[float] = None
+    cost_completeness: str = "empty"
+
+
+class UsageBreakdownItem(BaseModel):
+    key: str
+    label: str
+    requests: int
+    errors: int
+    latency_p50_ms: Optional[int] = None
+    input_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    estimated_cost_usd: Optional[float] = None
+    cost_completeness: str = "empty"
+    unpriced_requests: int = 0
+
+
+class UsageToolBreakdownItem(BaseModel):
+    tool: str
+    calls: int
+    errors: int
+    avg_turn_latency_ms: Optional[int] = None
+
+
+class UsageAnalyticsSummaryResponse(BaseModel):
+    timezone: str
+    range: str
+    start_iso: str
+    end_iso: str
+    bucket_size: str
+    price_version: str
+    price_source_url: str
+    billing_disclaimer: str
+    summary: UsageKpiSummary
+    today_total: UsagePeriodTotal
+    month_total: UsagePeriodTotal
+    buckets: List[UsageTimeBucket]
+    by_model: List[UsageBreakdownItem]
+    by_purpose: List[UsageBreakdownItem]
+    by_tool: List[UsageToolBreakdownItem]
+
+
+class UsageToolDetail(BaseModel):
+    name: str
+    status: str
+    duration_ms: Optional[int] = None
+    args_summary: Optional[str] = None
+    result_summary: Optional[str] = None
+
+
+class UsageEventItem(BaseModel):
+    id: str
+    created_at_utc: str
+    created_at_local: str
+    purpose: str
+    purpose_label: str
+    endpoint: str
+    configured_model: str
+    reported_model: Optional[str] = None
+    modality: str
+    outcome: str
+    latency_ms: Optional[int] = None
+    tools_invoked: List[str] = Field(default_factory=list)
+    request_id: Optional[str] = None
+    session_id: Optional[str] = None
+    round_index: int = 1
+    input_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    estimated_cost_usd: Optional[float] = None
+    pricing_status: str
+    price_version: str
+    input_preview: Optional[str] = None
+    output_preview: Optional[str] = None
+    tool_details: List[UsageToolDetail] = Field(default_factory=list)
+
+
+class UsageHistoryResponse(BaseModel):
+    timezone: str
+    start_iso: str
+    end_iso: str
+    total_count: int
+    limit: int
+    offset: int
+    has_more: bool
+    billing_disclaimer: str
+    items: List[UsageEventItem]
+
+
+class UsageTurnItem(BaseModel):
+    turn_id: str
+    started_at_utc: str
+    started_at_local: str
+    finished_at_utc: str
+    finished_at_local: str
+    primary_purpose: str
+    primary_purpose_label: str
+    endpoint: str
+    models: List[str] = Field(default_factory=list)
+    modality: str
+    outcome: str
+    step_count: int
+    total_latency_ms: Optional[int] = None
+    input_tokens: Optional[int] = None
+    cached_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
+    missing_counter_steps: int = 0
+    estimated_cost_usd: Optional[float] = None
+    cost_completeness: str = "empty"
+    unpriced_steps: int = 0
+    input_preview: Optional[str] = None
+    output_preview: Optional[str] = None
+    tools_invoked: List[str] = Field(default_factory=list)
+    tool_details: List[UsageToolDetail] = Field(default_factory=list)
+    steps: List[UsageEventItem] = Field(default_factory=list)
+
+
+class UsageTurnsResponse(BaseModel):
+    timezone: str
+    start_iso: str
+    end_iso: str
+    total_count: int
+    limit: int
+    offset: int
+    has_more: bool
+    billing_disclaimer: str
+    items: List[UsageTurnItem]
+
+
+AppUsageCategoryEnum = Literal[
+    "social",
+    "video",
+    "games",
+    "productivity",
+    "audio",
+    "news",
+    "maps",
+    "browser",
+    "other",
+]
+
+
+class AppUsageBucketInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bucket_start_utc: str = Field(..., min_length=10, max_length=40)
+    package_name: str = Field(..., min_length=1, max_length=160)
+    app_label: str = Field(..., min_length=1, max_length=160)
+    category: AppUsageCategoryEnum = "other"
+    foreground_ms: int = Field(..., ge=0, le=3_600_000)
+    launch_count: int = Field(default=0, ge=0, le=5_000)
+
+    @field_validator("bucket_start_utc")
+    @classmethod
+    def _validate_bucket_hour(cls, value: str) -> str:
+        from app.services.app_usage import truncate_utc_hour
+
+        return truncate_utc_hour(value).isoformat(timespec="seconds")
+
+    @field_validator("package_name", "app_label")
+    @classmethod
+    def _strip_clean(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("must not be empty")
+        return cleaned
+
+
+class AppUsageSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    buckets: List[AppUsageBucketInput] = Field(default_factory=list, max_length=2000)
+
+
+class AppUsageSyncResponse(BaseModel):
+    accepted_buckets: int
+    upserted_rows: int
+
+
+class AppUsageDeleteResponse(BaseModel):
+    deleted_rows: int
+
+
+class AppUsageKpiSummary(BaseModel):
+    total_foreground_ms: int = 0
+    daily_avg_ms: int = 0
+    total_launches: int = 0
+    active_apps_count: int = 0
+    night_foreground_ms: int = 0
+    peak_hour_local: Optional[int] = None
+    top_app_label: Optional[str] = None
+
+
+class AppUsageTimeBucket(BaseModel):
+    bucket_start_iso: str
+    label: str
+    foreground_ms: int = 0
+    launch_count: int = 0
+
+
+class AppUsageHourProfile(BaseModel):
+    hour: int
+    label: str
+    foreground_ms: int = 0
+    launch_count: int = 0
+
+
+class AppUsageAppBreakdown(BaseModel):
+    package_name: str
+    app_label: str
+    category: str
+    category_label: str
+    foreground_ms: int = 0
+    launch_count: int = 0
+    share_pct: float = 0.0
+    last_active_local: str
+
+
+class AppUsageCategoryBreakdown(BaseModel):
+    category: str
+    category_label: str
+    foreground_ms: int = 0
+    launch_count: int = 0
+    apps_count: int = 0
+    share_pct: float = 0.0
+
+
+class AppUsageSummaryResponse(BaseModel):
+    timezone: str
+    range: str
+    start_iso: str
+    end_iso: str
+    bucket_size: str
+    privacy_notice: str
+    summary: AppUsageKpiSummary
+    today_total_ms: int = 0
+    today_launches: int = 0
+    week_total_ms: int = 0
+    week_daily_avg_ms: int = 0
+    buckets: List[AppUsageTimeBucket]
+    hourly_profile: List[AppUsageHourProfile]
+    by_app: List[AppUsageAppBreakdown]
+    by_category: List[AppUsageCategoryBreakdown]
+
+
+

@@ -23,6 +23,13 @@ import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
 import ai.lifemanager.escalator.net.dto.SystemStatusResponse
 import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.dto.AppUsageDeleteResponse
+import ai.lifemanager.escalator.net.dto.AppUsageSummaryResponse
+import ai.lifemanager.escalator.net.dto.AppUsageSyncRequest
+import ai.lifemanager.escalator.net.dto.AppUsageSyncResponse
+import ai.lifemanager.escalator.net.dto.UsageAnalyticsSummaryResponse
+import ai.lifemanager.escalator.net.dto.UsageHistoryResponse
+import ai.lifemanager.escalator.net.dto.UsageTurnsResponse
 import ai.lifemanager.escalator.net.dto.VoiceTurnRequest
 import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
 import kotlinx.coroutines.CancellationException
@@ -46,6 +53,7 @@ import okhttp3.Response
 import okio.BufferedSink
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -275,6 +283,116 @@ class BackendOrchestratorRestClient(
         } else {
             executeRequest(path, null, method = "DELETE")
         }
+    }
+
+    suspend fun getUsageAnalyticsSummary(
+        range: String = "24h",
+        startIso: String? = null,
+        endIso: String? = null,
+        model: String? = null,
+        purpose: String? = null
+    ): BackendResult<UsageAnalyticsSummaryResponse> {
+        val path = buildQueryPath(
+            "/api/v1/analytics/usage/summary",
+            listOf(
+                "range" to range,
+                "start_iso" to startIso,
+                "end_iso" to endIso,
+                "model" to model,
+                "purpose" to purpose
+            )
+        )
+        return get(path)
+    }
+
+    suspend fun getUsageAnalyticsHistory(
+        range: String = "24h",
+        startIso: String? = null,
+        endIso: String? = null,
+        model: String? = null,
+        purpose: String? = null,
+        outcome: String? = null,
+        limit: Int = 30,
+        offset: Int = 0
+    ): BackendResult<UsageHistoryResponse> {
+        val path = buildQueryPath(
+            "/api/v1/analytics/usage/history",
+            listOf(
+                "range" to range,
+                "start_iso" to startIso,
+                "end_iso" to endIso,
+                "model" to model,
+                "purpose" to purpose,
+                "outcome" to outcome,
+                "limit" to limit.coerceIn(1, 100).toString(),
+                "offset" to offset.coerceAtLeast(0).toString()
+            )
+        )
+        return get(path)
+    }
+
+    suspend fun getUsageAnalyticsTurns(
+        range: String = "24h",
+        startIso: String? = null,
+        endIso: String? = null,
+        model: String? = null,
+        purpose: String? = null,
+        outcome: String? = null,
+        limit: Int = 20,
+        offset: Int = 0
+    ): BackendResult<UsageTurnsResponse> {
+        val path = buildQueryPath(
+            "/api/v1/analytics/usage/turns",
+            listOf(
+                "range" to range,
+                "start_iso" to startIso,
+                "end_iso" to endIso,
+                "model" to model,
+                "purpose" to purpose,
+                "outcome" to outcome,
+                "limit" to limit.coerceIn(1, 100).toString(),
+                "offset" to offset.coerceAtLeast(0).toString()
+            )
+        )
+        return get(path)
+    }
+
+    suspend fun syncAppUsage(
+        request: AppUsageSyncRequest
+    ): BackendResult<AppUsageSyncResponse> {
+        val payload = BackendJson.format.encodeToString(request)
+        return post("/api/v1/analytics/app-usage/sync", payload)
+    }
+
+    suspend fun getAppUsageSummary(
+        range: String = "today",
+        startIso: String? = null,
+        endIso: String? = null,
+        packageName: String? = null,
+        category: String? = null
+    ): BackendResult<AppUsageSummaryResponse> {
+        val path = buildQueryPath(
+            "/api/v1/analytics/app-usage/summary",
+            listOf(
+                "range" to range,
+                "start_iso" to startIso,
+                "end_iso" to endIso,
+                "package_name" to packageName,
+                "category" to category
+            )
+        )
+        return get(path)
+    }
+
+    suspend fun deleteAllAppUsage(): BackendResult<AppUsageDeleteResponse> =
+        delete("/api/v1/analytics/app-usage")
+
+    private fun buildQueryPath(basePath: String, params: List<Pair<String, String?>>): String {
+        val encoded = params.mapNotNull { (key, rawValue) ->
+            val trimmed = rawValue?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            "${URLEncoder.encode(key, Charsets.UTF_8.name())}=${URLEncoder.encode(trimmed, Charsets.UTF_8.name())}"
+        }
+        return if (encoded.isEmpty()) basePath else "$basePath?${encoded.joinToString("&")}"
     }
 
     private suspend inline fun <reified T> get(

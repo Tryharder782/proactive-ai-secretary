@@ -76,6 +76,7 @@ class ToolContext:
     recent_created_tasks: list[RecentTaskCandidate] = field(default_factory=list)
     create_task_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     attached_image: tuple[str, str] | None = None
+    request_id: str | None = None
 
 
 def _optional_repo_method(repo: Any, name: str) -> Any | None:
@@ -790,7 +791,12 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         if parsed.task_id in ctx.created_timers:
             return ToolOutcome({"error": "timer_already_scheduled", "message": "Таймер уже получил собственный сигнал; учебный будильник не нужен."}, is_error=True)
         tts_b64 = await synthesize_tts_kick(
-            text=parsed.tts_kick_script, state=ctx.state, style_hint=ctx.persona.identity_summary.communication_style
+            text=parsed.tts_kick_script,
+            state=ctx.state,
+            style_hint=ctx.persona.identity_summary.communication_style,
+            user_id=ctx.user_id,
+            request_id=ctx.request_id,
+            endpoint="tool:sync_android_alarm_state",
         )
         outcome.alarm_directive = AndroidAlarmDirective(
             task_id=parsed.task_id,
@@ -805,7 +811,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     elif name == "spawn_study_subagent":
         parsed = SpawnStudySubagentArgs.model_validate(args)
         outcome.subagent_session = await spawn_isolated_study_subagent(
-            ctx.user_id, ctx.persona, parsed, ctx.repo, state=ctx.state
+            ctx.user_id, ctx.persona, parsed, ctx.repo, state=ctx.state, request_id=ctx.request_id
         )
         outcome.payload = {
             "status": "subagent_spawned",
@@ -815,7 +821,13 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 
     elif name == "search_memory":
         parsed = SearchMemoryArgs.model_validate(args)
-        embedding = await compute_embedding(parsed.query, state=ctx.state)
+        embedding = await compute_embedding(
+            parsed.query,
+            state=ctx.state,
+            user_id=ctx.user_id,
+            request_id=ctx.request_id,
+            endpoint="tool:search_memory",
+        )
         if embedding is None or len(embedding) == 0:
             return ToolOutcome(
                 {"error": "embedding_unavailable", "message": "Поиск памяти временно недоступен."}, is_error=True
@@ -914,6 +926,8 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                     location_hint=hint,
                     now_local=datetime.now(ctx.persona.timezone_info),
                     parent_meter=ctx.usage_meter,
+                    user_id=ctx.user_id,
+                    request_id=ctx.request_id,
                 )
         except TimeoutError:
             return ToolOutcome(
@@ -931,6 +945,8 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                     ctx.persona.timezone_info,
                     now_local=datetime.now(ctx.persona.timezone_info),
                     parent_meter=ctx.usage_meter,
+                    user_id=ctx.user_id,
+                    request_id=ctx.request_id,
                 )
         except TimeoutError:
             return ToolOutcome(

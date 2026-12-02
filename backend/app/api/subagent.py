@@ -221,6 +221,16 @@ async def _run_study_turn(
 
     interaction = await create_interaction(
         state.genai_client,
+        usage_context={
+            "state": state,
+            "user_id": user_id,
+            "purpose": "study_turn",
+            "endpoint": "/api/v1/subagent/study-turn",
+            "modality": "text",
+            "request_id": str(req.task_id),
+            "session_id": req.subagent_interaction_id,
+            "input_preview": user_input,
+        },
         model=state.settings.model_subagent_tutor,
         previous_interaction_id=req.subagent_interaction_id,
         input=user_input,

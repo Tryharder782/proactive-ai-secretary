@@ -15,6 +15,7 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.runtime import AppState
@@ -323,6 +324,8 @@ async def lookup_place_info(
     location_hint: str = "Кофу, Яманаси",
     now_local: datetime | None = None,
     parent_meter: UsageMeter | None = None,
+    user_id: UUID | None = None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Lookup opening hours, status, and address via Interactions built-in `google_maps` grounding."""
     clean_query = " ".join(query.split())
@@ -336,6 +339,20 @@ async def lookup_place_info(
             interaction = await create_interaction(
                 state.genai_client,
                 usage_meter=meter,
+                usage_context=(
+                    {
+                        "state": state,
+                        "user_id": user_id,
+                        "purpose": "place_lookup",
+                        "endpoint": "tool:lookup_place_info",
+                        "modality": "text",
+                        "request_id": request_id,
+                        "tools_override": ["google_maps"],
+                        "input_preview": f"Maps: {clean_query}",
+                    }
+                    if user_id is not None
+                    else None
+                ),
                 model=state.settings.model_orchestrator,
                 system_instruction=_PLACE_INFO_SYSTEM_PROMPT,
                 input=json.dumps({"query": clean_query, "near": location_hint, **now_payload}, ensure_ascii=False),
@@ -376,6 +393,8 @@ async def search_web(
     *,
     now_local: datetime | None = None,
     parent_meter: UsageMeter | None = None,
+    user_id: UUID | None = None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Run live web search via Interactions built-in `google_search` (`web_search`) grounding."""
     clean_query = " ".join(query.split())
@@ -387,6 +406,20 @@ async def search_web(
             interaction = await create_interaction(
                 state.genai_client,
                 usage_meter=meter,
+                usage_context=(
+                    {
+                        "state": state,
+                        "user_id": user_id,
+                        "purpose": "web_search",
+                        "endpoint": "tool:search_web",
+                        "modality": "text",
+                        "request_id": request_id,
+                        "tools_override": ["google_search"],
+                        "input_preview": f"Поиск: {clean_query}",
+                    }
+                    if user_id is not None
+                    else None
+                ),
                 model=state.settings.model_orchestrator,
                 system_instruction=_WEB_SEARCH_SYSTEM_PROMPT,
                 input=json.dumps(

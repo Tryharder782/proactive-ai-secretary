@@ -138,6 +138,16 @@ async def _consolidate_day(
         # Invoke the configured lightweight model via Interactions API with structured JSON output
         interaction = await create_interaction(
             state.genai_client,
+            usage_context={
+                "state": state,
+                "user_id": user_id,
+                "purpose": "archivist",
+                "endpoint": "worker:archivist",
+                "modality": "text",
+                "request_id": effective_day.isoformat(),
+                "input_preview": f"Ночной разбор {effective_day.isoformat()} ({len(logs_rows)} событий, {len(task_stats)} задач)",
+                "output_preview_override": "Профиль обновлён",
+            },
             model=state.settings.model_archivist_lite,
             system_instruction=NIGHTLY_ARCHIVIST_SYSTEM_PROMPT,
             input=json.dumps(daily_digest, ensure_ascii=False, default=str),

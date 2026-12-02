@@ -5,15 +5,27 @@ import json
 import logging
 from types import TracebackType
 from typing import Any
+from uuid import UUID
 
 logger = logging.getLogger("proactive_ai_backend")
 COUNTERS = ("total_input_tokens", "total_cached_tokens", "total_output_tokens")
 
 
 class UsageMeter:
-    def __init__(self, scope: str = "orchestrator", parent: "UsageMeter | None" = None) -> None:
+    def __init__(
+        self,
+        scope: str = "orchestrator",
+        parent: "UsageMeter | None" = None,
+        *,
+        user_id: UUID | None = None,
+        request_id: str | None = None,
+        endpoint: str | None = None,
+    ) -> None:
         self.scope = scope
         self.parent = parent
+        self.user_id = user_id if user_id is not None else getattr(parent, "user_id", None)
+        self.request_id = request_id if request_id is not None else getattr(parent, "request_id", None)
+        self.endpoint = endpoint if endpoint is not None else getattr(parent, "endpoint", None)
         self.requests = 0
         self.totals = dict.fromkeys(COUNTERS, 0)
         self.unknown: set[str] = set()

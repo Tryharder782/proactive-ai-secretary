@@ -525,6 +525,52 @@ object AppIcons {
         }
     }
 
+    val Analytics: ImageVector by lazy {
+        strokeIcon("Analytics") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4f, 19.5f)
+                horizontalLineTo(20f)
+                moveTo(7f, 16f)
+                verticalLineTo(11f)
+                moveTo(12f, 16f)
+                verticalLineTo(6.5f)
+                moveTo(17f, 16f)
+                verticalLineTo(9.5f)
+            }
+        }
+    }
+
+    val ScreenTime: ImageVector by lazy {
+        strokeIcon("ScreenTime") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(7f, 2.5f)
+                horizontalLineTo(17f)
+                lineTo(18f, 3.5f)
+                verticalLineTo(20.5f)
+                lineTo(17f, 21.5f)
+                horizontalLineTo(7f)
+                lineTo(6f, 20.5f)
+                verticalLineTo(3.5f)
+                close()
+                moveTo(12f, 8f)
+                verticalLineTo(12f)
+                lineTo(14.5f, 13.5f)
+                moveTo(10.5f, 18.5f)
+                horizontalLineTo(13.5f)
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,
