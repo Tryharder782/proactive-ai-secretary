@@ -7,13 +7,18 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from google.genai import types
 from pydantic import ValidationError
 
 from app.runtime import AppState
 from app.prompts import QUESTION_SYSTEM_PROMPT
-from app.schemas.attachments import build_multimodal_input
 from app.schemas.tools import QUESTION_TOOL_DECLARATIONS as QUESTION_TOOLS, RouteRequest
-from app.services.llm import create_interaction, extract_function_calls, function_result
+from app.services.llm import (
+    build_genai_function_response_content,
+    build_genai_user_content,
+    create_generate_content_interaction,
+    extract_function_calls,
+)
 from app.services.usage import UsageMeter
 from app.services.usage_ledger import build_tool_detail, update_usage_event_details
 from app.services.weather import WeatherQuery, lookup_weather
@@ -52,27 +57,23 @@ async def answer_question(
     result: dict[str, Any] = {"route": "answer", "answer": "Не удалось получить ответ. Попробуйте ещё раз."}
     input_preview = f"[фото] {question}".strip() if image else question
     current_round_ctx = {**base_ctx, "round_index": 1, "input_preview": input_preview} if base_ctx is not None else None
+    question_payload = json.dumps(
+        {"now": now.isoformat(), "timezone": user_timezone.key, "question": question},
+        ensure_ascii=False,
+    )
+    contents: list[types.Content] = [build_genai_user_content(question_payload, image)]
     with UsageMeter(scope="assistant", parent=parent_meter) as meter:
-        interaction = await create_interaction(
+        interaction = await create_generate_content_interaction(
             state.genai_client,
             usage_meter=meter,
             usage_context=current_round_ctx,
             model=state.settings.model_orchestrator,
+            contents=contents,
             system_instruction=QUESTION_SYSTEM_PROMPT,
-            input=build_multimodal_input(
-                json.dumps(
-                    {"now": now.isoformat(), "timezone": user_timezone.key, "question": question},
-                    ensure_ascii=False,
-                ),
-                image,
-            ),
-            previous_interaction_id=None,
             tools=QUESTION_TOOLS,
-            generation_config={
-                "thinking_level": state.settings.question_thinking_level,
-                "temperature": 0.3,
-                "max_output_tokens": 512,
-            },
+            thinking_level=state.settings.question_thinking_level,
+            temperature=0.3,
+            max_output_tokens=512,
         )
         # At most two read-only tool calls and three provider requests, no task dispatcher recursion.
         for round_idx in range(3):
@@ -81,7 +82,7 @@ async def answer_question(
                 if interaction.status == "completed" and interaction.output_text:
                     result["answer"] = interaction.output_text.strip()[:4096] or result["answer"]
                 break
-            results = []
+            tool_response_tuples: list[tuple[Any, Any, bool]] = []
             round_tool_details: list[dict[str, Any]] = []
             for call in calls:
                 if call.id in seen or len(seen) >= 2:
@@ -176,7 +177,7 @@ async def answer_question(
                         duration_ms=round((monotonic() - tool_started) * 1000),
                     )
                 )
-                results.append(function_result(call, payload, is_error=payload.get("status") != "ok"))
+                tool_response_tuples.append((call, payload, payload.get("status") != "ok"))
             if round_tool_details and current_round_ctx is not None:
                 await update_usage_event_details(
                     state,
@@ -185,19 +186,19 @@ async def answer_question(
                     tool_details=round_tool_details,
                 )
             current_round_ctx = {**base_ctx, "round_index": round_idx + 2} if base_ctx is not None else None
-            interaction = await create_interaction(
+            if getattr(interaction, "raw_model_content", None) is not None:
+                contents.append(interaction.raw_model_content)
+            contents.append(build_genai_function_response_content(tool_response_tuples))
+            interaction = await create_generate_content_interaction(
                 state.genai_client,
                 usage_meter=meter,
                 usage_context=current_round_ctx,
                 model=state.settings.model_orchestrator,
+                contents=contents,
                 system_instruction=QUESTION_SYSTEM_PROMPT,
-                previous_interaction_id=interaction.id,
-                input=results,
                 tools=QUESTION_TOOLS,
-                generation_config={
-                    "thinking_level": state.settings.question_thinking_level,
-                    "temperature": 0.3,
-                    "max_output_tokens": 512,
-                },
+                thinking_level=state.settings.question_thinking_level,
+                temperature=0.3,
+                max_output_tokens=512,
             )
     return {**result, "model": state.settings.model_orchestrator, "weather": weather, "usage": meter.snapshot()}

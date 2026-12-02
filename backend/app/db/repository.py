@@ -14,6 +14,7 @@ from app.api.contracts import (
     canonicalize_study_material_content,
     normalize_material_header,
 )
+from app.runtime import normalize_session_history
 from app.schemas.persona import UserPersonaState, resolve_timezone
 from app.schemas.tools import (
     CancelTaskArgs,
@@ -33,6 +34,120 @@ from app.services.recurrence import (
     normalize_recurrence_rule,
 )
 from app.services.task_schedule import normalize_task_time
+
+_SHORT_WEEKDAY_RU = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+
+
+def _parse_dt(raw: Any) -> datetime:
+    dt = datetime.fromisoformat(raw) if isinstance(raw, str) else raw
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _project_recurring_schedules_from_anchors(
+    anchors: Sequence[Any],
+    *,
+    window_start: datetime,
+    window_end: datetime,
+    tz: ZoneInfo,
+) -> list[dict[str, Any]]:
+    if not anchors:
+        return []
+    start_local = window_start.astimezone(tz)
+    end_local = window_end.astimezone(tz)
+    projected: list[dict[str, Any]] = []
+    for anchor in anchors:
+        raw_time = anchor["local_start_time"]
+        local_start_time = time.fromisoformat(raw_time) if isinstance(raw_time, str) else raw_time
+        raw_anchor_date = anchor["anchor_date"]
+        anchor_date = date.fromisoformat(raw_anchor_date) if isinstance(raw_anchor_date, str) else raw_anchor_date
+        for occ in materialize_window_occurrences(
+            local_start_time,
+            anchor["recurrence_rule"],
+            start_local,
+            end_local,
+            anchor_date=anchor_date,
+        ):
+            projected.append(
+                {
+                    "id": f"{anchor['id']}@{occ.date().isoformat()}",
+                    "anchor_id": anchor["id"],
+                    "title": anchor["title"],
+                    "category": anchor["category"],
+                    "scheduled_at": occ,
+                    "duration_min": anchor["duration_min"],
+                    "escalation_level": anchor["escalation_level"],
+                    "recurrence_rule": anchor["recurrence_rule"],
+                    "location": anchor["location"],
+                }
+            )
+    return projected
+
+
+def _merge_projected_anchors(
+    rows: list[dict[str, Any]],
+    existing_all: Sequence[Any],
+    anchors: Sequence[Any],
+    *,
+    window_start: datetime,
+    window_end: datetime,
+    tz: ZoneInfo,
+    category: str | None = None,
+) -> list[dict[str, Any]]:
+    combined: list[dict[str, Any]] = [dict(row) for row in rows]
+    existing_keys = {
+        (r["title"], _parse_dt(r["scheduled_at"]).astimezone(timezone.utc).replace(second=0, microsecond=0))
+        for r in existing_all
+    }
+    projected = _project_recurring_schedules_from_anchors(
+        anchors,
+        window_start=window_start,
+        window_end=window_end,
+        tz=tz,
+    )
+    for proj in projected:
+        if category and proj["category"] != category:
+            continue
+        key = (proj["title"], _parse_dt(proj["scheduled_at"]).astimezone(timezone.utc).replace(second=0, microsecond=0))
+        if key not in existing_keys:
+            combined.append(
+                {
+                    **proj,
+                    "status": "pending",
+                    "deadline": None,
+                    "recurring_anchor_id": proj.get("anchor_id"),
+                }
+            )
+    return combined
+
+
+def _format_upcoming_week_compact(
+    items: list[dict[str, Any]],
+    *,
+    tz: ZoneInfo,
+    max_items: int = 45,
+) -> str:
+    if not items:
+        return ""
+    sortable = [(_parse_dt(item["scheduled_at"]).astimezone(tz), str(item["id"]), item) for item in items]
+    sortable.sort(key=lambda entry: (entry[0], entry[1]))
+    lines: list[str] = []
+    for local_start, _, item in sortable[:max_items]:
+        dur = int(item.get("duration_min") or 45)
+        local_end = local_start + timedelta(minutes=dur)
+        wd = _SHORT_WEEKDAY_RU[local_start.weekday()]
+        line = f"{wd} {local_start.strftime('%d.%m %H:%M')}-{local_end.strftime('%H:%M')} {item['title']} [{item['category']}]"
+        loc = item.get("location")
+        clean_loc = str(loc).strip() if isinstance(loc, str) and str(loc).strip() else ""
+        if clean_loc:
+            line += f" @{clean_loc}"
+        raw_dl = item.get("deadline")
+        if raw_dl is not None:
+            dl_local = _parse_dt(raw_dl).astimezone(tz)
+            line += f" dl:{dl_local.strftime('%d.%m %H:%M')}"
+        lines.append(line)
+    return "\n".join(lines)
 
 
 # =============================================================================
@@ -541,6 +656,23 @@ class MemoryRepository:
                 interaction_id,
             )
 
+    async def get_interaction_history(self, user_id: UUID, interaction_id: str) -> tuple[bool, list[dict[str, str]]]:
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT turn_history
+                FROM orchestrator_sessions
+                WHERE user_id = $1 AND interaction_id = $2 AND expires_at > NOW()
+                """,
+                user_id,
+                interaction_id,
+            )
+        if row is None:
+            return False, []
+        raw_hist = row["turn_history"]
+        parsed = json.loads(raw_hist) if isinstance(raw_hist, str) else raw_hist
+        return True, normalize_session_history(parsed if isinstance(parsed, list) else [])
+
     async def purge_expired_interactions(self, batch_size: int = 500) -> int:
         if batch_size < 1:
             raise ValueError("Cleanup batch size must be positive")
@@ -564,6 +696,28 @@ class MemoryRepository:
                 "INSERT INTO orchestrator_sessions(interaction_id,user_id) VALUES($1,$2) ON CONFLICT (interaction_id) DO NOTHING",
                 interaction_id,
                 user_id,
+            )
+
+    async def record_interaction_with_history(
+        self,
+        user_id: UUID,
+        interaction_id: str,
+        turn_history: list[dict[str, str]],
+    ) -> None:
+        normalized = normalize_session_history(turn_history)
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO orchestrator_sessions (interaction_id, user_id, turn_history, expires_at)
+                VALUES ($1, $2, $3::jsonb, NOW() + INTERVAL '1 hour')
+                ON CONFLICT (interaction_id) DO UPDATE
+                SET turn_history = EXCLUDED.turn_history,
+                    expires_at = EXCLUDED.expires_at
+                WHERE orchestrator_sessions.user_id = EXCLUDED.user_id
+                """,
+                interaction_id,
+                user_id,
+                json.dumps(normalized, ensure_ascii=False),
             )
 
     async def get_question_timezone(self, user_id: UUID) -> ZoneInfo:
@@ -635,6 +789,28 @@ class MemoryRepository:
             )
         return updated
 
+    @staticmethod
+    def _parse_persona_state(raw_payload: Any) -> UserPersonaState:
+        persona_dict = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
+        if isinstance(persona_dict, dict) and isinstance(persona_dict.get("identity_summary"), dict):
+            raw_tz = persona_dict["identity_summary"].get("timezone")
+            if raw_tz is not None:
+                persona_dict = {
+                    **persona_dict,
+                    "identity_summary": {
+                        **persona_dict["identity_summary"],
+                        "timezone": resolve_timezone(str(raw_tz)).key,
+                    },
+                }
+        return UserPersonaState.model_validate(persona_dict)
+
+    @staticmethod
+    def _decode_json_list(raw_value: Any) -> list[dict[str, Any]]:
+        parsed = json.loads(raw_value) if isinstance(raw_value, str) else raw_value
+        if not isinstance(parsed, list):
+            return []
+        return [dict(item) for item in parsed if isinstance(item, dict)]
+
     async def get_persona_and_active_slice(self, user_id: UUID) -> tuple[UserPersonaState, str]:
         """Fetches Layer 1 (Persona) and Layer 2 (36-hour compact task slice) in a single round-trip."""
         async with self.pool.acquire() as conn:
@@ -667,27 +843,132 @@ class MemoryRepository:
                 )
                 return default_persona, "[]"
 
-            persona_dict = (
-                json.loads(row["persona_payload"])
-                if isinstance(row["persona_payload"], str)
-                else row["persona_payload"]
-            )
-            if isinstance(persona_dict, dict) and isinstance(persona_dict.get("identity_summary"), dict):
-                raw_tz = persona_dict["identity_summary"].get("timezone")
-                if raw_tz is not None:
-                    persona_dict = {
-                        **persona_dict,
-                        "identity_summary": {
-                            **persona_dict["identity_summary"],
-                            "timezone": resolve_timezone(str(raw_tz)).key,
-                        },
-                    }
+            persona = self._parse_persona_state(row["persona_payload"])
             active_slice_str = (
                 row["active_slice"]
                 if isinstance(row["active_slice"], str)
                 else json.dumps(row["active_slice"], ensure_ascii=False)
             )
-            return UserPersonaState.model_validate(persona_dict), active_slice_str
+            return persona, active_slice_str
+
+    async def get_orchestrator_turn_context(
+        self,
+        user_id: UUID,
+        *,
+        now_utc: datetime | None = None,
+    ) -> tuple[UserPersonaState, str, str]:
+        """Fetch persona, 36h active slice, and compact (36h..7d] preview in one SQL round-trip."""
+        anchor_utc = now_utc or datetime.now(timezone.utc)
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                WITH owner AS (
+                    SELECT
+                        p.user_id,
+                        p.persona_payload,
+                        COALESCE(NULLIF(BTRIM(p.persona_payload#>>'{identity_summary,timezone}'), ''), 'Asia/Tokyo') AS tz_name
+                    FROM user_persona_state p
+                    WHERE p.user_id = $1
+                )
+                SELECT
+                    o.persona_payload,
+                    get_active_tasks_slice(o.user_id, $2::timestamptz, o.tz_name) AS active_slice,
+                    COALESCE((
+                        SELECT jsonb_agg(
+                            jsonb_build_object(
+                                'id', t.id::text,
+                                'title', t.title,
+                                'category', t.category::text,
+                                'status', t.status::text,
+                                'scheduled_at', t.scheduled_at,
+                                'deadline', t.deadline,
+                                'duration_min', t.duration_min,
+                                'recurrence_rule', t.recurrence_rule,
+                                'recurring_anchor_id', t.recurring_anchor_id,
+                                'location', COALESCE(t.location, rs.location)
+                            )
+                            ORDER BY t.scheduled_at ASC, t.id ASC
+                        )
+                        FROM tasks_state_machine t
+                        LEFT JOIN recurring_schedules rs ON rs.id = t.recurring_anchor_id
+                        WHERE t.user_id = o.user_id
+                          AND t.timer_seconds IS NULL
+                          AND t.status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+                          AND t.scheduled_at > ($2::timestamptz + INTERVAL '36 hours')
+                          AND t.scheduled_at <= ($2::timestamptz + INTERVAL '7 days')
+                    ), '[]'::jsonb) AS week_tasks,
+                    COALESCE((
+                        SELECT jsonb_agg(
+                            jsonb_build_object(
+                                'title', t.title,
+                                'scheduled_at', t.scheduled_at
+                            )
+                        )
+                        FROM tasks_state_machine t
+                        WHERE t.user_id = o.user_id
+                          AND t.timer_seconds IS NULL
+                          AND t.scheduled_at > ($2::timestamptz + INTERVAL '36 hours')
+                          AND t.scheduled_at <= ($2::timestamptz + INTERVAL '7 days')
+                    ), '[]'::jsonb) AS week_existing_keys,
+                    COALESCE((
+                        SELECT jsonb_agg(
+                            jsonb_build_object(
+                                'id', rs.id::text,
+                                'title', rs.title,
+                                'category', rs.category::text,
+                                'local_start_time', rs.local_start_time,
+                                'duration_min', rs.duration_min,
+                                'recurrence_rule', rs.recurrence_rule,
+                                'escalation_level', rs.escalation_level::text,
+                                'anchor_date', rs.anchor_date,
+                                'location', rs.location
+                            )
+                            ORDER BY rs.local_start_time ASC, rs.id ASC
+                        )
+                        FROM recurring_schedules rs
+                        WHERE rs.user_id = o.user_id AND rs.is_active = TRUE
+                    ), '[]'::jsonb) AS recurring_anchors
+                FROM owner o
+                """,
+                user_id,
+                anchor_utc,
+            )
+            if not row:
+                default_persona = UserPersonaState(
+                    identity_summary={},
+                    priority_matrix={},
+                    energy_and_procrastination_patterns={},
+                    current_resistance_level=3,
+                )
+                await conn.execute(
+                    "INSERT INTO user_persona_state (user_id, persona_payload) VALUES ($1, $2::jsonb)",
+                    user_id,
+                    default_persona.model_dump_json(),
+                )
+                return default_persona, "[]", ""
+
+        persona = self._parse_persona_state(row["persona_payload"])
+        active_slice_str = (
+            row["active_slice"]
+            if isinstance(row["active_slice"], str)
+            else json.dumps(row["active_slice"], ensure_ascii=False)
+        )
+        tz = persona.timezone_info
+        week_tasks = self._decode_json_list(row["week_tasks"])
+        week_existing = self._decode_json_list(row["week_existing_keys"])
+        anchors = self._decode_json_list(row["recurring_anchors"])
+        window_start = anchor_utc + timedelta(hours=36, seconds=1)
+        window_end = anchor_utc + timedelta(days=7)
+        combined = _merge_projected_anchors(
+            week_tasks,
+            week_existing,
+            anchors,
+            window_start=window_start,
+            window_end=window_end,
+            tz=tz,
+        )
+        upcoming_compact = _format_upcoming_week_compact(combined, tz=tz)
+        return persona, active_slice_str, upcoming_compact
 
     async def expire_missed_tasks(
         self,
@@ -2253,6 +2534,8 @@ class MemoryRepository:
         user_id: UUID,
         window_start: datetime,
         window_end: datetime,
+        *,
+        owner_timezone: ZoneInfo | None = None,
     ) -> list[dict[str, Any]]:
         anchors = await conn.fetch(
             """
@@ -2267,36 +2550,20 @@ class MemoryRepository:
         )
         if not anchors:
             return []
-        raw_tz = await conn.fetchval(
-            "SELECT persona_payload#>>'{identity_summary,timezone}' FROM user_persona_state WHERE user_id = $1",
-            user_id,
+        if owner_timezone is None:
+            raw_tz = await conn.fetchval(
+                "SELECT persona_payload#>>'{identity_summary,timezone}' FROM user_persona_state WHERE user_id = $1",
+                user_id,
+            )
+            tz = resolve_timezone(raw_tz)
+        else:
+            tz = owner_timezone
+        return _project_recurring_schedules_from_anchors(
+            anchors,
+            window_start=window_start,
+            window_end=window_end,
+            tz=tz,
         )
-        tz = resolve_timezone(raw_tz)
-        start_local = window_start.astimezone(tz)
-        end_local = window_end.astimezone(tz)
-        projected: list[dict[str, Any]] = []
-        for anchor in anchors:
-            for occ in materialize_window_occurrences(
-                anchor["local_start_time"],
-                anchor["recurrence_rule"],
-                start_local,
-                end_local,
-                anchor_date=anchor["anchor_date"],
-            ):
-                projected.append(
-                    {
-                        "id": f"{anchor['id']}@{occ.date().isoformat()}",
-                        "anchor_id": anchor["id"],
-                        "title": anchor["title"],
-                        "category": anchor["category"],
-                        "scheduled_at": occ,
-                        "duration_min": anchor["duration_min"],
-                        "escalation_level": anchor["escalation_level"],
-                        "recurrence_rule": anchor["recurrence_rule"],
-                        "location": anchor["location"],
-                    }
-                )
-        return projected
 
     async def ensure_recurring_tasks(
         self,
@@ -2739,67 +3006,93 @@ class MemoryRepository:
             else ("pending", "in_progress", "snoozed", "delegated")
         )
         async with self.pool.acquire() as conn:
-            routine_filter = "" if include_routines else "AND t.recurrence_rule IS NULL AND t.recurring_anchor_id IS NULL"
-            cat_filter = "AND t.category::text = $5" if category else ""
-            params: list[Any] = [user_id, window_start, window_end, list(statuses)]
-            if category:
-                params.append(category)
-            rows = await conn.fetch(
-                f"""
-                SELECT t.id::text AS id, t.title, t.category::text AS category, t.status::text AS status,
-                       t.scheduled_at, t.deadline, t.duration_min, t.recurrence_rule,
-                       t.recurring_anchor_id, COALESCE(t.location, rs.location) AS location
-                FROM tasks_state_machine t
-                LEFT JOIN recurring_schedules rs ON rs.id = t.recurring_anchor_id
-                WHERE t.user_id = $1
-                  AND t.timer_seconds IS NULL
-                  AND t.scheduled_at >= $2
-                  AND t.scheduled_at < $3
-                  AND t.status::text = ANY($4::text[])
-                  {routine_filter}
-                  {cat_filter}
-                ORDER BY t.scheduled_at ASC, t.id ASC
-                """,
-                *params,
-            )
-            combined: list[dict[str, Any]] = [dict(row) for row in rows]
-            if include_routines:
-                existing_all = await conn.fetch(
-                    """
-                    SELECT title, scheduled_at
-                    FROM tasks_state_machine
-                    WHERE user_id = $1
-                      AND timer_seconds IS NULL
-                      AND scheduled_at >= $2
-                      AND scheduled_at < $3
-                    """,
-                    user_id,
-                    window_start,
-                    window_end,
-                )
-                existing_keys = {
-                    (r["title"], r["scheduled_at"].astimezone(timezone.utc).replace(second=0, microsecond=0))
-                    for r in existing_all
-                }
-                projected = await self._project_recurring_schedules(conn, user_id, window_start, window_end)
-                for proj in projected:
-                    if category and proj["category"] != category:
-                        continue
-                    key = (proj["title"], proj["scheduled_at"].astimezone(timezone.utc).replace(second=0, microsecond=0))
-                    if key not in existing_keys:
-                        combined.append(
-                            {
-                                **proj,
-                                "status": "pending",
-                                "deadline": None,
-                                "recurring_anchor_id": proj.get("anchor_id"),
-                            }
+            row = await conn.fetchrow(
+                """
+                SELECT
+                    COALESCE((
+                        SELECT jsonb_agg(
+                            jsonb_build_object(
+                                'id', t.id::text,
+                                'title', t.title,
+                                'category', t.category::text,
+                                'status', t.status::text,
+                                'scheduled_at', t.scheduled_at,
+                                'deadline', t.deadline,
+                                'duration_min', t.duration_min,
+                                'recurrence_rule', t.recurrence_rule,
+                                'recurring_anchor_id', t.recurring_anchor_id,
+                                'location', COALESCE(t.location, rs.location)
+                            )
+                            ORDER BY t.scheduled_at ASC, t.id ASC
                         )
+                        FROM tasks_state_machine t
+                        LEFT JOIN recurring_schedules rs ON rs.id = t.recurring_anchor_id
+                        WHERE t.user_id = $1
+                          AND t.timer_seconds IS NULL
+                          AND t.scheduled_at >= $2
+                          AND t.scheduled_at < $3
+                          AND t.status::text = ANY($4::text[])
+                          AND ($6::boolean OR (t.recurrence_rule IS NULL AND t.recurring_anchor_id IS NULL))
+                          AND ($5::text IS NULL OR t.category::text = $5::text)
+                    ), '[]'::jsonb) AS tasks,
+                    CASE WHEN $6::boolean THEN COALESCE((
+                        SELECT jsonb_agg(
+                            jsonb_build_object(
+                                'title', t.title,
+                                'scheduled_at', t.scheduled_at
+                            )
+                        )
+                        FROM tasks_state_machine t
+                        WHERE t.user_id = $1
+                          AND t.timer_seconds IS NULL
+                          AND t.scheduled_at >= $2
+                          AND t.scheduled_at < $3
+                    ), '[]'::jsonb) ELSE '[]'::jsonb END AS existing_all,
+                    CASE WHEN $6::boolean THEN COALESCE((
+                        SELECT jsonb_agg(
+                            jsonb_build_object(
+                                'id', rs.id::text,
+                                'title', rs.title,
+                                'category', rs.category::text,
+                                'local_start_time', rs.local_start_time,
+                                'duration_min', rs.duration_min,
+                                'recurrence_rule', rs.recurrence_rule,
+                                'escalation_level', rs.escalation_level::text,
+                                'anchor_date', rs.anchor_date,
+                                'location', rs.location
+                            )
+                            ORDER BY rs.local_start_time ASC, rs.id ASC
+                        )
+                        FROM recurring_schedules rs
+                        WHERE rs.user_id = $1 AND rs.is_active = TRUE
+                    ), '[]'::jsonb) ELSE '[]'::jsonb END AS anchors
+                """,
+                user_id,
+                window_start,
+                window_end,
+                list(statuses),
+                category,
+                bool(include_routines),
+            )
+        rows = self._decode_json_list(row["tasks"]) if row is not None else []
+        if include_routines and row is not None:
+            existing_all = self._decode_json_list(row["existing_all"])
+            anchors = self._decode_json_list(row["anchors"])
+            combined = _merge_projected_anchors(
+                rows,
+                existing_all,
+                anchors,
+                window_start=window_start,
+                window_end=window_end,
+                tz=owner_timezone,
+                category=category,
+            )
+        else:
+            combined = rows
 
         formatted: list[dict[str, Any]] = []
         for item in combined:
-            raw_sched = item["scheduled_at"]
-            sched_dt = datetime.fromisoformat(raw_sched) if isinstance(raw_sched, str) else raw_sched
+            sched_dt = _parse_dt(item["scheduled_at"])
             local_start = sched_dt.astimezone(owner_timezone)
             if not (start_date <= local_start.date() <= clamped_end):
                 continue
@@ -2807,9 +3100,7 @@ class MemoryRepository:
             local_end = local_start + timedelta(minutes=dur)
             raw_dl = item.get("deadline")
             dl_iso = (
-                (datetime.fromisoformat(raw_dl) if isinstance(raw_dl, str) else raw_dl)
-                .astimezone(owner_timezone)
-                .isoformat(timespec="minutes")
+                _parse_dt(raw_dl).astimezone(owner_timezone).isoformat(timespec="minutes")
                 if raw_dl is not None
                 else None
             )

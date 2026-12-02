@@ -228,6 +228,7 @@ async def test_interrupting_readonly_question_cancels_stale_work_and_runs_follow
     client = FakeLiveClient(session)
     llm = BlockingLLMClient([completed("q-1", "Старый ответ"), completed("q-2", "Новый ответ")], block_on_call=1)
     client.aio.interactions = llm
+    client.aio.models = llm.aio.models
     runtime.genai_client = client
     task = asyncio.create_task(live.live_voice_negotiation_ws(phone, USER_ID, runtime))
     try:
@@ -262,6 +263,7 @@ async def test_cancelling_readonly_question_preserves_mutation_commit_fence(setu
     client = FakeLiveClient(session)
     llm = BlockingLLMClient([completed("q-1", "Старый ответ")], block_on_call=1)
     client.aio.interactions = llm
+    client.aio.models = llm.aio.models
     runtime.genai_client = client
     mutation_started, release_mutation = asyncio.Event(), asyncio.Event()
 
@@ -303,6 +305,7 @@ async def test_disconnect_cancels_running_readonly_question_without_false_confir
     client = FakeLiveClient(session)
     llm = BlockingLLMClient([completed("q-1", "Старый ответ")], block_on_call=1)
     client.aio.interactions = llm
+    client.aio.models = llm.aio.models
     runtime.genai_client = client
     task = asyncio.create_task(live.live_voice_negotiation_ws(phone, USER_ID, runtime))
     try:

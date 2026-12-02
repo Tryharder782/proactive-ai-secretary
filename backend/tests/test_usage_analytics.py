@@ -138,11 +138,9 @@ async def test_nested_calls_and_turn_record_once_per_provider_request(
         "usage": {"total_input_tokens": 2500, "total_cached_tokens": 1500, "total_output_tokens": 120},
     }
     state.genai_client = FakeLLMClient([first, second])
-    state.genai_client.aio.models = SimpleNamespace(
-        embed_content=AsyncMock(
-            return_value=SimpleNamespace(
-                embeddings=[SimpleNamespace(values=[0.1] * 768, statistics=SimpleNamespace(token_count=12))]
-            )
+    state.genai_client.aio.models.embed_content = AsyncMock(
+        return_value=SimpleNamespace(
+            embeddings=[SimpleNamespace(values=[0.1] * 768, statistics=SimpleNamespace(token_count=12))]
         )
     )
     state.settings.enable_reply_tts = False
@@ -627,11 +625,9 @@ async def test_orchestrator_turn_captures_previews_and_groups_into_turn(
         "usage": {"total_input_tokens": 2400, "total_cached_tokens": 1200, "total_output_tokens": 60},
     }
     state.genai_client = FakeLLMClient([first, second])
-    state.genai_client.aio.models = SimpleNamespace(
-        embed_content=AsyncMock(
-            return_value=SimpleNamespace(
-                embeddings=[SimpleNamespace(values=[0.1] * 768, statistics=SimpleNamespace(token_count=15))]
-            )
+    state.genai_client.aio.models.embed_content = AsyncMock(
+        return_value=SimpleNamespace(
+            embeddings=[SimpleNamespace(values=[0.1] * 768, statistics=SimpleNamespace(token_count=15))]
         )
     )
     state.settings.enable_reply_tts = False

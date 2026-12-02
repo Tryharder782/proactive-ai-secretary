@@ -89,7 +89,7 @@ async def test_orchestrator_formats_runtime_state_now_in_user_timezone(
             json={"voice_transcript": "Что по плану?"},
         )
     assert res.status_code == 200
-    prompt_input = client.requests[0]["input"]
+    prompt_input = client.requests[0]["contents"][-1].parts[0].text
     match = re.search(r'<RUNTIME_STATE now="([^"]+)"', prompt_input)
     assert match is not None
     assert match.group(1).endswith("+03:00")

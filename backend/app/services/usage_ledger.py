@@ -339,6 +339,25 @@ def extract_live_usage(usage_metadata: Any) -> tuple[int | None, int | None, int
     return input_tok, cached_tok, output_tok
 
 
+def extract_generate_content_usage(usage_metadata: Any) -> tuple[int | None, int | None, int | None]:
+    if usage_metadata is None:
+        return None, None, None
+    prompt_tok = _non_neg_int(getattr(usage_metadata, "prompt_token_count", None))
+    tool_prompt_tok = _non_neg_int(getattr(usage_metadata, "tool_use_prompt_token_count", None))
+    cached_tok = _non_neg_int(getattr(usage_metadata, "cached_content_token_count", None))
+    candidates_tok = _non_neg_int(getattr(usage_metadata, "candidates_token_count", None))
+    thoughts_tok = _non_neg_int(getattr(usage_metadata, "thoughts_token_count", None))
+
+    input_tok = (prompt_tok + (tool_prompt_tok or 0)) if prompt_tok is not None else None
+    if candidates_tok is not None:
+        output_tok = candidates_tok + (thoughts_tok or 0)
+    else:
+        output_tok = thoughts_tok
+    if cached_tok is None and input_tok is not None and output_tok is not None:
+        cached_tok = 0
+    return input_tok, cached_tok, output_tok
+
+
 def extract_embedding_usage(response: Any) -> tuple[int | None, int | None, int | None]:
     if response is None:
         return None, None, None

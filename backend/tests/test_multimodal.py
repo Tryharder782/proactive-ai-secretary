@@ -97,10 +97,12 @@ async def test_question_route_accepts_multimodal_and_rejects_bad_images(
     assert response.status_code == expected_status
     if expected_status == 200:
         req = state.genai_client.requests[0]
-        assert req["previous_interaction_id"] is None
-        assert isinstance(req["input"], list) and len(req["input"]) == 2
-        assert req["input"][0]["type"] == "text"
-        assert req["input"][1] == {"type": "image", "data": body["image_base64"], "mime_type": body["image_mime_type"]}
+        assert req["transport"] == "generate_content"
+        parts = req["contents"][-1].parts
+        assert len(parts) == 2
+        assert parts[0].text
+        assert parts[1].inline_data.mime_type == body["image_mime_type"]
+        assert parts[1].inline_data.data == base64.b64decode(body["image_base64"])
         assert PNG_B64 not in caplog.text and JPEG_B64 not in caplog.text and WEBP_B64 not in caplog.text
         assert "assistant_question_completed" in caplog.text
     else:
@@ -134,9 +136,11 @@ async def test_orchestrator_turn_accepts_screenshot_and_server_session_without_t
     assert payload["tts_audio_base64"] is None
     repo.owns_interaction.assert_awaited_once()
     req = state.genai_client.requests[0]
-    assert req["previous_interaction_id"] == "prev-server-id"
-    assert isinstance(req["input"], list) and len(req["input"]) == 2
-    assert req["input"][1] == {"type": "image", "data": PNG_B64, "mime_type": "image/png"}
+    assert req["transport"] == "generate_content"
+    parts = req["contents"][-1].parts
+    assert len(parts) == 2
+    assert parts[1].inline_data.mime_type == "image/png"
+    assert parts[1].inline_data.data == PNG_BYTES
     assert "Поставь это в план" not in caplog.text and PNG_B64 not in caplog.text
     entries = [
         json.loads(r.message.removeprefix("orchestrator_turn_completed "))

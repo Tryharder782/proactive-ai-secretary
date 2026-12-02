@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from google.genai import types
 
 from app.api import questions as api
 from app.main import create_app
@@ -194,10 +195,11 @@ async def test_ordinary_answer_is_one_flash_request_without_tasks_or_history(sta
     assert result["answer"] == "Четыре." and result["usage"]["requests"] == 1
     assert result["usage"]["total_input_tokens"] == 120
     request = state.genai_client.requests[0]
-    assert request["model"] == state.settings.model_orchestrator and request["previous_interaction_id"] is None
-    assert request["generation_config"]["thinking_level"] == state.settings.question_thinking_level
-    assert set(json.loads(request["input"])) == {"now", "timezone", "question"}
-    assert {tool["name"] for tool in request["tools"]} == {"lookup_weather", "route_request"}
+    assert request["transport"] == "generate_content"
+    assert request["model"] == state.settings.model_orchestrator
+    assert request["config"].thinking_config.thinking_level.value.lower() == state.settings.question_thinking_level
+    assert set(json.loads(request["contents"][0].parts[0].text)) == {"now", "timezone", "question"}
+    assert {fd.name for fd in request["config"].tools[0].function_declarations} == {"lookup_weather", "route_request"}
 
 
 async def test_nested_question_usage_is_included_in_the_outer_turn(state):
@@ -221,11 +223,16 @@ async def test_weather_round_uses_verified_function_result_and_chaining(state, m
     state.genai_client = FakeLLMClient([call(), completed("i-2", "Прогноз Open-Meteo.")])
     result = await questions.answer_question("Какая завтра погода в Токио?", state, TOKYO)
     second = state.genai_client.requests[1]
-    assert second["previous_interaction_id"] == "i-1"
-    assert second["input"][0]["type"] == "function_result" and second["input"][0]["call_id"] == "call-1"
-    assert json.loads(second["input"][0]["result"]) == payload
+    assert second["transport"] == "generate_content"
+    assert len(second["contents"]) == 3
+    fn_resp = second["contents"][-1].parts[0].function_response
+    assert fn_resp.name == "lookup_weather" and fn_resp.id == "call-1"
+    assert fn_resp.response == payload
     assert result["weather"] == [payload] and result["usage"]["total_input_tokens"] is None
-    assert lookup.call_args.kwargs["now"].isoformat() == json.loads(state.genai_client.requests[0]["input"])["now"]
+    assert (
+        lookup.call_args.kwargs["now"].isoformat()
+        == json.loads(state.genai_client.requests[0]["contents"][0].parts[0].text)["now"]
+    )
 
 
 @pytest.mark.parametrize("kind", ["action", "study_exam", "study_routine"])
@@ -328,8 +335,7 @@ class BlockingLLMClient(FakeLLMClient):
         self.started = asyncio.Event()
         self.cancelled = asyncio.Event()
 
-    async def create(self, **kwargs):
-        result = await super().create(**kwargs)
+    async def _maybe_block(self) -> None:
         if self.block_on_call == len(self.requests):
             self.started.set()
             try:
@@ -337,6 +343,15 @@ class BlockingLLMClient(FakeLLMClient):
             except asyncio.CancelledError:
                 self.cancelled.set()
                 raise
+
+    async def create(self, **kwargs):
+        result = await super().create(**kwargs)
+        await self._maybe_block()
+        return result
+
+    async def generate_content(self, **kwargs) -> types.GenerateContentResponse:
+        result = await super().generate_content(**kwargs)
+        await self._maybe_block()
         return result
 
 

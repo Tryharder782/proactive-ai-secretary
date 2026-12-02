@@ -9,6 +9,7 @@ from uuid import UUID
 import httpx
 import pytest
 from fastapi import FastAPI
+from google.genai import types
 from google.genai._gaos.types import interactions as sdk
 
 from app.api import orchestrator, subagent
@@ -130,23 +131,25 @@ async def test_orchestrator_tool_rounds_and_chaining(
     assert repo.create_task_record.await_count == rounds
     repo.append_episodic_log.assert_awaited_once()
     assert len(client.requests) == rounds + 1
-    expected_thinking = "medium" if deep else "low"
+    expected_level = types.ThinkingLevel.MEDIUM if deep else types.ThinkingLevel.LOW
     initial = client.requests[0]
-    assert initial["previous_interaction_id"] == "resume-0"
-    assert initial["generation_config"] == {"thinking_level": expected_thinking, "temperature": 0.3}
-    assert "ACTIVE_TASKS_36H" not in initial["system_instruction"]
-    assert "ACTIVE_TASKS_36H" in initial["input"]
+    assert initial["transport"] == "generate_content"
+    assert initial["config"].thinking_config.thinking_level == expected_level
+    assert initial["config"].temperature == 0.3
+    assert "ACTIVE_TASKS_36H" not in initial["config"].system_instruction
+    assert "ACTIVE_TASKS_36H" in initial["contents"][-1].parts[0].text
     assert all("messages" not in request for request in client.requests)
     for index, request in enumerate(client.requests[1:]):
-        assert request["previous_interaction_id"] == f"turn-{index}"
-        assert request["generation_config"]["thinking_level"] == expected_thinking
-        assert len(request["input"]) == 1
-        result = request["input"][0]
-        assert result["type"] == "function_result"
-        assert result["call_id"] == f"call-{index}"
-        assert result["name"] == "create_task"
-        assert result["is_error"] is False
-        assert json.loads(result["result"])["task_id"] == TASK_ID
+        assert request["transport"] == "generate_content"
+        assert request["config"].thinking_config.thinking_level == expected_level
+        assert len(request["contents"]) == 1 + 2 * (index + 1)
+        fn_parts = request["contents"][-1].parts
+        assert len(fn_parts) == 1
+        fn_resp = fn_parts[0].function_response
+        assert fn_resp.id == f"call-{index}"
+        assert fn_resp.name == "create_task"
+        assert not fn_resp.response.get("is_error")
+        assert fn_resp.response["task_id"] == TASK_ID
     assert not client.responses
 
 
@@ -363,11 +366,11 @@ async def test_tool_round_cap_rejects_pending_calls_without_extra_side_effects(
     assert body["interaction_id"] == "limit-closed"
     assert repo.create_task_record.await_count == limit
     assert len(client.requests) == limit + 2  # initial, allowed rounds, final rejection
-    assert client.requests[-1]["tools"] == []
-    rejected = client.requests[-1]["input"][0]
-    assert rejected["is_error"] is True
-    assert rejected["call_id"] == f"call-{limit}"
-    assert json.loads(rejected["result"])["error"] == "tool_round_limit"
+    assert client.requests[-1]["config"].tools is None
+    rejected = client.requests[-1]["contents"][-1].parts[0].function_response
+    assert rejected.response["is_error"] is True
+    assert rejected.id == f"call-{limit}"
+    assert rejected.response["error"] == "tool_round_limit"
 
 
 @pytest.mark.parametrize("failure", ["validation", "not_found", "database", "unknown"])
@@ -401,10 +404,10 @@ async def test_tool_errors_are_returned_to_model_and_batch_continues(
     assert len(response.json()["executed_actions"]) == 1
     assert response.json()["alarm_directive"]["task_id"] == TASK_ID
     repo.create_task_record.assert_awaited_once()
-    results = client.requests[1]["input"]
-    assert [result["call_id"] for result in results] == ["bad-call", "good-call"]
-    assert results[0]["is_error"] is True
-    assert results[1]["is_error"] is False
+    results = [part.function_response for part in client.requests[1]["contents"][-1].parts]
+    assert [result.id for result in results] == ["bad-call", "good-call"]
+    assert results[0].response["is_error"] is True
+    assert not results[1].response.get("is_error")
 
 
 async def test_dispatcher_background_job_is_scheduled_by_rest(

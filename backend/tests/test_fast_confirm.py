@@ -6,6 +6,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from google.genai import types
 from pydantic import ValidationError
 
 from app.api import orchestrator
@@ -296,7 +297,7 @@ async def test_orchestrator_fast_confirm_skips_second_llm_round_and_chains_safel
         assert body1["interaction_id"] == f"{FAST_INTERACTION_PREFIX}raw-int-1"
         assert "Поставил задачу «Купить воду»" in body1["spoken_reply"]
         assert len(client.requests) == 1
-        assert client.requests[0]["generation_config"]["thinking_level"] == "low"
+        assert client.requests[0]["config"].thinking_config.thinking_level == types.ThinkingLevel.LOW
         assert upd_mock.await_args_list[-1].kwargs.get("output_preview") == body1["spoken_reply"]
 
         # Invalid fast ID must still be rejected with 403
@@ -306,7 +307,7 @@ async def test_orchestrator_fast_confirm_skips_second_llm_round_and_chains_safel
         )
         assert r_bad.status_code == 403
 
-        # Valid fast:<id> continuation starts clean provider session with <PREVIOUS_TURN> in input only
+        # Valid fast:<id> continuation passes compact session history via contents only
         r2 = await http.post(
             "/api/v1/orchestrator/voice-turn",
             json={"voice_transcript": "И как она называется?", "previous_interaction_id": body1["interaction_id"]},
@@ -314,10 +315,12 @@ async def test_orchestrator_fast_confirm_skips_second_llm_round_and_chains_safel
         assert r2.status_code == 200
         assert len(client.requests) == 2
         req2 = client.requests[1]
-        assert req2["previous_interaction_id"] is None
-        assert "<PREVIOUS_TURN>" in req2["input"]
-        assert "Купить воду" in req2["input"]
-        assert "<PREVIOUS_TURN>" not in req2["system_instruction"]
+        assert req2["transport"] == "generate_content"
+        assert len(req2["contents"]) == 3
+        assert req2["contents"][0].role == "user" and "Поставь купить воду" in req2["contents"][0].parts[0].text
+        assert req2["contents"][1].role == "model" and "Купить воду" in req2["contents"][1].parts[0].text
+        assert "И как она называется?" in req2["contents"][2].parts[0].text
+        assert "Купить воду" not in req2["config"].system_instruction
 
 
 async def test_orchestrator_executes_round_tools_concurrently_and_preserves_order(

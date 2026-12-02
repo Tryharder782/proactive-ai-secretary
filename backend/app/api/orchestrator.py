@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from google.genai import types
 
 from app.api.auth import get_user_id
 
@@ -19,12 +20,12 @@ from app.api.contracts import (
     TimerCancellation,
 )
 from app.db.repository import MemoryRepository
+_RealMemoryRepository = MemoryRepository
 from app.prompts import (
     build_orchestrator_system_prompt,
     build_orchestrator_turn_input,
 )
-from app.runtime import AppState, get_db, get_runtime
-from app.schemas.attachments import build_multimodal_input
+from app.runtime import AppState, get_db, get_runtime, normalize_session_history
 from app.schemas.tools import (
     ORCHESTRATOR_TOOL_DECLARATIONS,
 )
@@ -34,7 +35,13 @@ from app.services.fast_confirm import (
     build_fast_confirmation_reply,
     is_fast_interaction_id,
 )
-from app.services.llm import create_interaction, extract_function_calls, function_result
+from app.services.llm import (
+    build_genai_function_response_content,
+    build_genai_history_contents,
+    build_genai_user_content,
+    create_generate_content_interaction,
+    extract_function_calls,
+)
 from app.services.tools import ToolContext, dispatch
 from app.services.tts import synthesize_tts_kick
 from app.services.usage import UsageMeter
@@ -65,14 +72,29 @@ async def handle_orchestrator_voice_turn(
       3. Server-side `previous_interaction_id` when continuing a short voice negotiation.
     """
     repo = MemoryRepository(pool)
+    prior_history: list[dict[str, str]] = []
     has_cached_fast_prev = (
         is_fast_interaction_id(req.previous_interaction_id)
         and req.previous_interaction_id is not None
         and state.has_fast_turn(user_id, req.previous_interaction_id)
     )
-    if req.previous_interaction_id and not has_cached_fast_prev and not await repo.owns_interaction(user_id, req.previous_interaction_id):
-        raise HTTPException(403, "Сессия недоступна или истекла. Начните новый запрос.")
-    persona, active_slice_json = await repo.get_persona_and_active_slice(user_id)
+    if req.previous_interaction_id:
+        cached_history = state.get_orchestrator_session_history(user_id, req.previous_interaction_id)
+        if cached_history is not None:
+            prior_history = cached_history
+        elif not has_cached_fast_prev:
+            if isinstance(repo, _RealMemoryRepository):
+                owned, prior_history = await repo.get_interaction_history(user_id, req.previous_interaction_id)
+                if not owned:
+                    raise HTTPException(403, "Сессия недоступна или истекла. Начните новый запрос.")
+            elif not await repo.owns_interaction(user_id, req.previous_interaction_id):
+                raise HTTPException(403, "Сессия недоступна или истекла. Начните новый запрос.")
+
+    upcoming_week_compact: str | None = None
+    if isinstance(repo, _RealMemoryRepository):
+        persona, active_slice_json, upcoming_week_compact = await repo.get_orchestrator_turn_context(user_id)
+    else:
+        persona, active_slice_json = await repo.get_persona_and_active_slice(user_id)
 
     now_iso = datetime.now(persona.timezone_info).isoformat()
     system_prompt = build_orchestrator_system_prompt(persona.to_compact_prompt_block())
@@ -81,15 +103,13 @@ async def handle_orchestrator_voice_turn(
         active_tasks_slice_json=active_slice_json,
         user_voice_transcript=req.voice_transcript,
         trigger_source=req.trigger_source,
+        upcoming_week_compact=upcoming_week_compact,
     )
 
-    provider_previous_interaction_id: Optional[str] = req.previous_interaction_id
-    if is_fast_interaction_id(req.previous_interaction_id):
-        provider_previous_interaction_id = None
-        if req.previous_interaction_id is not None:
-            fast_summary = state.get_fast_turn_summary(user_id, req.previous_interaction_id)
-            if fast_summary:
-                turn_input = f"{turn_input}\n<PREVIOUS_TURN>{fast_summary}</PREVIOUS_TURN>"
+    if is_fast_interaction_id(req.previous_interaction_id) and req.previous_interaction_id is not None and not prior_history:
+        fast_summary = state.get_fast_turn_summary(user_id, req.previous_interaction_id)
+        if fast_summary:
+            turn_input = f"{turn_input}\n<PREVIOUS_TURN>{fast_summary}</PREVIOUS_TURN>"
 
     thinking_level = "medium" if req.force_deep_planning else state.settings.orchestrator_thinking_level
     image = req.validated_image()
@@ -108,18 +128,22 @@ async def handle_orchestrator_voice_turn(
         "input_preview": input_preview,
         "background_tasks": background_tasks,
     }
+    contents: list[types.Content] = [
+        *build_genai_history_contents(prior_history),
+        build_genai_user_content(turn_input, image),
+    ]
 
     with UsageMeter(user_id=user_id, request_id=request_id, endpoint="/api/v1/orchestrator/voice-turn") as usage_meter:
-        interaction = await create_interaction(
+        interaction = await create_generate_content_interaction(
             state.genai_client,
             usage_meter=usage_meter,
             usage_context=current_round_ctx,
             model=state.settings.model_orchestrator,
+            contents=contents,
             system_instruction=system_prompt,
-            input=build_multimodal_input(turn_input, image),
-            previous_interaction_id=provider_previous_interaction_id,
             tools=ORCHESTRATOR_TOOL_DECLARATIONS,
-            generation_config={"thinking_level": thinking_level, "temperature": 0.3},
+            thinking_level=thinking_level,
+            temperature=0.3,
         )
 
         executed_actions: List[Dict[str, Any]] = []
@@ -127,7 +151,6 @@ async def handle_orchestrator_voice_turn(
         alarm_directives: dict[str, AndroidAlarmDirective] = {}
         timer_cancellations: dict[str, TimerCancellation] = {}
         subagent_session: Optional[ActiveSubagentSession] = None
-        tool_outputs_for_model: List[Dict[str, Any]] = []
         handled_call_ids: set[str] = set()
 
         ctx = ToolContext(
@@ -153,8 +176,18 @@ async def handle_orchestrator_voice_turn(
                     "Достигнут лимит команд за один запрос. Уже выполненные действия сохранены; "
                     "остальные не выполнены. Уточните следующую команду."
                 )
+                if getattr(interaction, "raw_model_content", None) is not None:
+                    contents.append(interaction.raw_model_content)
+                contents.append(
+                    build_genai_function_response_content(
+                        [
+                            (call, {"error": "tool_round_limit", "message": "Лимит команд исчерпан."}, True)
+                            for call in calls
+                        ]
+                    )
+                )
                 # Reject pending commands and close this tool exchange without executing more actions.
-                interaction = await create_interaction(
+                interaction = await create_generate_content_interaction(
                     state.genai_client,
                     usage_meter=usage_meter,
                     usage_context={
@@ -168,15 +201,11 @@ async def handle_orchestrator_voice_turn(
                         "output_preview_override": limit_reply,
                     },
                     model=state.settings.model_orchestrator,
-                    previous_interaction_id=interaction.id,
-                    input=[
-                        function_result(
-                            call, {"error": "tool_round_limit", "message": "Лимит команд исчерпан."}, is_error=True
-                        )
-                        for call in calls
-                    ],
+                    contents=contents,
+                    system_instruction=system_prompt,
                     tools=[],
-                    generation_config={"thinking_level": thinking_level, "temperature": 0.3},
+                    thinking_level=thinking_level,
+                    temperature=0.3,
                 )
                 break
             rounds += 1
@@ -197,8 +226,8 @@ async def handle_orchestrator_voice_turn(
             else:
                 batch_results = list(await asyncio.gather(*(_execute_call(c) for c in batch)))
 
-            tool_outputs_for_model = []
             round_tool_details: List[Dict[str, Any]] = []
+            tool_response_tuples: list[tuple[Any, Any, bool]] = []
 
             for call, outcome, duration_ms in batch_results:
                 round_tool_details.append(
@@ -210,7 +239,7 @@ async def handle_orchestrator_voice_turn(
                         duration_ms=duration_ms,
                     )
                 )
-                tool_outputs_for_model.append(function_result(call, outcome.payload, is_error=outcome.is_error))
+                tool_response_tuples.append((call, outcome.payload, outcome.is_error))
                 if outcome.is_error:
                     continue
                 if outcome.action is not None:
@@ -265,16 +294,19 @@ async def handle_orchestrator_voice_turn(
                 "round_index": rounds + 1,
                 "background_tasks": background_tasks,
             }
-            # Return tool outputs to the SAME server-side interaction via `previous_interaction_id`
-            interaction = await create_interaction(
+            if getattr(interaction, "raw_model_content", None) is not None:
+                contents.append(interaction.raw_model_content)
+            contents.append(build_genai_function_response_content(tool_response_tuples))
+            interaction = await create_generate_content_interaction(
                 state.genai_client,
                 usage_meter=usage_meter,
                 usage_context=next_round_ctx,
                 model=state.settings.model_orchestrator,
-                previous_interaction_id=interaction.id,
-                input=tool_outputs_for_model,
+                contents=contents,
+                system_instruction=system_prompt,
                 tools=ORCHESTRATOR_TOOL_DECLARATIONS,
-                generation_config={"thinking_level": thinking_level, "temperature": 0.3},
+                thinking_level=thinking_level,
+                temperature=0.3,
             )
             current_round_ctx = next_round_ctx
 
@@ -286,15 +318,22 @@ async def handle_orchestrator_voice_turn(
             else interaction.output_text or "Принято."
         )
         effective_interaction_id = public_interaction_id or interaction.id
+        updated_history = normalize_session_history(
+            [*prior_history, {"u": req.voice_transcript[:240], "a": spoken_reply[:360]}]
+        )
+        state.record_orchestrator_session(user_id, effective_interaction_id, updated_history)
         if fast_confirmed_reply is not None:
             state.record_fast_turn(
                 user_id,
                 effective_interaction_id,
                 f"Запрос: {req.voice_transcript[:160]} -> Ответ: {spoken_reply[:240]}",
             )
-            background_tasks.add_task(repo.record_interaction, user_id, effective_interaction_id)
+        if isinstance(repo, _RealMemoryRepository):
+            background_tasks.add_task(
+                repo.record_interaction_with_history, user_id, effective_interaction_id, updated_history
+            )
         else:
-            await repo.record_interaction(user_id, effective_interaction_id)
+            background_tasks.add_task(repo.record_interaction, user_id, effective_interaction_id)
 
         # Asynchronously log episodic event + vector embedding to Layer 3 Cold Archive
         async def _log_to_cold_archive() -> None:

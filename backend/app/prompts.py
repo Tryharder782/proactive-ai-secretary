@@ -38,7 +38,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
 
 4. ФОРМАТ ОТВЕТА, ВОПРОСЫ И ПАМЯТЬ:
    - Голосовой ответ: 2–3 тёплых ясных предложения, без сарказма и упрёков.
-   - Свежие факты/цены/ссылки — `search_web`/`lookup_place_info`/`read_webpage`; план >36ч — `list_schedule`; идеи — `manage_ideas`; на общие вопросы и по фото отвечай сам сразу; погода — `answer_question`; архив — `search_memory`.
+   - Свежие факты/цены/ссылки — `search_web`/`lookup_place_info`/`read_webpage`; план 7д уже в контексте; >7д или фильтр — `list_schedule`; идеи — `manage_ideas`; на общие вопросы и по фото отвечай сам сразу; погода — `answer_question`; архив — `search_memory`.
    - Финансы/траты/доходы/чеки (в т.ч. фото чека) — `manage_finance` (сам определяй `debit`/`credit` и категорию; при оговорке правь/удаляй последнюю запись).
 </CORE_RULES>"""
 
@@ -61,10 +61,16 @@ def build_orchestrator_turn_input(
     user_voice_transcript: str,
     trigger_source: str = "power_button",
     locked_task_id: str | None = None,
+    upcoming_week_compact: str | None = None,
 ) -> str:
     """
-    Constructs the ultra-compact dynamic user turn (~150-300 tokens).
+    Constructs the compact dynamic user turn (`<ACTIVE_TASKS_36H>` + optional `<UPCOMING_WEEK>`).
     """
+    week_block = (
+        f"\n<UPCOMING_WEEK>{upcoming_week_compact}</UPCOMING_WEEK>"
+        if upcoming_week_compact
+        else ""
+    )
     lock_block = (
         f'\n<ACTIVE_LOCK_INTERVENTION task_id="{locked_task_id}">'
         "Пользователь на экране блокировки договаривается об этой задаче. "
@@ -78,7 +84,7 @@ def build_orchestrator_turn_input(
     )
     return (
         f"<RUNTIME_STATE now=\"{current_time_iso}\" trigger=\"{trigger_source}\">\n"
-        f"<ACTIVE_TASKS_36H>{active_tasks_slice_json}</ACTIVE_TASKS_36H>{lock_block}\n"
+        f"<ACTIVE_TASKS_36H>{active_tasks_slice_json}</ACTIVE_TASKS_36H>{week_block}{lock_block}\n"
         f"</RUNTIME_STATE>\n"
         f"<USER_VOICE>{user_voice_transcript}</USER_VOICE>"
     )
