@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.7.0] — 2026-12-01
+
+### Added
+- **Ideas Inbox (`P-57`):** Migration `017_ideas_inbox.sql` + `/api/v1/ideas/*` REST endpoints + `save_idea` / `manage_ideas` tools + dedicated Ideas tab on Android with search, tag filters, pin/archive, and `IdeaEditorSheet`.
+- **Focus UI Overhaul & Task Details (`P-58`, `P-65`):** Focus-only OLED dark palette (`Focus` UI), `018_task_agent_notes.sql` separating agent notes (`agent_notes`) from user instructions, clickable `TaskDetailSheet` with manual rescheduling, and local on-device task note attachments (`TaskAttachmentStore` photos/documents/files with fullscreen preview).
+- **Commute Planner, Saved Places & Web/Maps Grounding (`P-60`–`P-61`):** Migration `019_saved_places_and_transit.sql`, `/api/v1/places/*` and `/api/v1/commute/plan`, JR East / ODPT / OSRM / Open-Meteo + MET Norway fallback weather & transit planning (`plan_commute`, `manage_saved_place`), Google Search (`search_web`), Google Maps (`lookup_place_info`), webpage reader (`read_webpage`), and multi-day `list_schedule` range inspection with proactive trip checks.
+- **GCP-Style LLM Usage & Cost Analytics (`P-18`, `P-62`):** Migrations `020_llm_usage_ledger.sql` & `021_llm_usage_turn_details.sql`, per-model pricing & turn-grouped `/api/v1/analytics/usage` API with input/cached/output/USD breakdowns, prompt/reply previews, and tool call traces on Android.
+- **Opt-In Android Screen Time & Durable Client Telemetry (`P-63`–`P-64`):** Migrations `022_app_usage_activity.sql` & `023_client_diagnostic_events.sql`, strictly opt-in and revocable `UsageStatsManager` screen-time collection with full erase, crash-safe `ClientDiagnosticsReporter` queue, and `/internal/tester/report` (`deploy/gcp/read_tester_report.py`).
+- **Pauseable Hybrid Voice/Text Composer (`P-59`):** `VoiceDraftComposer` letting users pause dictation, edit transcripts manually via keyboard, and resume appending voice segments seamlessly.
+- **Expected-Revision Production Deploy & Live Smoke Verification (`deploy/gcp/deploy_api.ps1`, `verify_live.py`):** Tarball-staged zero-bloat GCP release script with pre-deploy DB dump rollback snapshots, extended cold-start readiness (`P-26`), and zero-LLM auth/health/commute verification.
+
+### Fixed
+- **Clean Task Rescheduling (`P-56`):** Safely reschedules `in_progress`, overdue, and recently missed tasks without duplicate alarms or orphaned escalation timers.
+- **Voice Overlay IME Fix (`P-59`):** Enforced `SOFT_INPUT_ADJUST_NOTHING` on `VoiceInteractionSession` windows with manual IME inset padding to eliminate double-keyboard shifting on Android 17.
+- **Lock-Screen Bargain Enforcement (`P-66`):** Enforces explicit `mode=bargain` on lock-screen voice reschedules and fixes opt-in backfill handling for screen time sync.
+
+---
+
 ## [0.6.0] — 2026-11-27
 
 ### Added
