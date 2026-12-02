@@ -29,6 +29,11 @@ from app.schemas.tools import (
     ORCHESTRATOR_TOOL_DECLARATIONS,
 )
 from app.services.embeddings import compute_embedding
+from app.services.fast_confirm import (
+    FAST_INTERACTION_PREFIX,
+    build_fast_confirmation_reply,
+    is_fast_interaction_id,
+)
 from app.services.llm import create_interaction, extract_function_calls, function_result
 from app.services.tools import ToolContext, dispatch
 from app.services.tts import synthesize_tts_kick
@@ -60,7 +65,12 @@ async def handle_orchestrator_voice_turn(
       3. Server-side `previous_interaction_id` when continuing a short voice negotiation.
     """
     repo = MemoryRepository(pool)
-    if req.previous_interaction_id and not await repo.owns_interaction(user_id, req.previous_interaction_id):
+    has_cached_fast_prev = (
+        is_fast_interaction_id(req.previous_interaction_id)
+        and req.previous_interaction_id is not None
+        and state.has_fast_turn(user_id, req.previous_interaction_id)
+    )
+    if req.previous_interaction_id and not has_cached_fast_prev and not await repo.owns_interaction(user_id, req.previous_interaction_id):
         raise HTTPException(403, "Сессия недоступна или истекла. Начните новый запрос.")
     persona, active_slice_json = await repo.get_persona_and_active_slice(user_id)
 
@@ -73,8 +83,15 @@ async def handle_orchestrator_voice_turn(
         trigger_source=req.trigger_source,
     )
 
-    # Fixed "medium" thinking_level for gemini-4-hydrogen across routing and planning turns
-    thinking_level = "medium"
+    provider_previous_interaction_id: Optional[str] = req.previous_interaction_id
+    if is_fast_interaction_id(req.previous_interaction_id):
+        provider_previous_interaction_id = None
+        if req.previous_interaction_id is not None:
+            fast_summary = state.get_fast_turn_summary(user_id, req.previous_interaction_id)
+            if fast_summary:
+                turn_input = f"{turn_input}\n<PREVIOUS_TURN>{fast_summary}</PREVIOUS_TURN>"
+
+    thinking_level = "medium" if req.force_deep_planning else state.settings.orchestrator_thinking_level
     image = req.validated_image()
     modality = "multimodal" if image else "text"
     request_id = str(uuid4())
@@ -89,6 +106,7 @@ async def handle_orchestrator_voice_turn(
         "request_id": request_id,
         "round_index": 1,
         "input_preview": input_preview,
+        "background_tasks": background_tasks,
     }
 
     with UsageMeter(user_id=user_id, request_id=request_id, endpoint="/api/v1/orchestrator/voice-turn") as usage_meter:
@@ -99,7 +117,7 @@ async def handle_orchestrator_voice_turn(
             model=state.settings.model_orchestrator,
             system_instruction=system_prompt,
             input=build_multimodal_input(turn_input, image),
-            previous_interaction_id=req.previous_interaction_id,
+            previous_interaction_id=provider_previous_interaction_id,
             tools=ORCHESTRATOR_TOOL_DECLARATIONS,
             generation_config={"thinking_level": thinking_level, "temperature": 0.3},
         )
@@ -124,6 +142,8 @@ async def handle_orchestrator_voice_turn(
         )
         rounds = 0
         limit_reached = False
+        fast_confirmed_reply: Optional[str] = None
+        public_interaction_id: Optional[str] = None
 
         # Process function calls emitted by `gemini-4-hydrogen`
         while calls := [call for call in extract_function_calls(interaction) if call.id not in handled_call_ids]:
@@ -156,29 +176,41 @@ async def handle_orchestrator_voice_turn(
                         for call in calls
                     ],
                     tools=[],
-                    generation_config={"thinking_level": "medium", "temperature": 0.3},
+                    generation_config={"thinking_level": thinking_level, "temperature": 0.3},
                 )
                 break
             rounds += 1
-            tool_outputs_for_model = []
-            round_tool_details: List[Dict[str, Any]] = []
-
+            batch = []
             for call in calls:
                 if call.id in handled_call_ids:
                     continue
+                handled_call_ids.add(call.id)
+                batch.append(call)
+
+            async def _execute_call(call_obj: Any) -> tuple[Any, Any, int]:
                 tool_started = monotonic()
-                outcome = await dispatch(call.name, call.arguments, ctx)
+                res = await dispatch(call_obj.name, call_obj.arguments, ctx)
+                return call_obj, res, round((monotonic() - tool_started) * 1000)
+
+            if len(batch) == 1:
+                batch_results = [await _execute_call(batch[0])]
+            else:
+                batch_results = list(await asyncio.gather(*(_execute_call(c) for c in batch)))
+
+            tool_outputs_for_model = []
+            round_tool_details: List[Dict[str, Any]] = []
+
+            for call, outcome, duration_ms in batch_results:
                 round_tool_details.append(
                     build_tool_detail(
                         call.name,
                         call.arguments,
                         payload=outcome.payload,
                         is_error=outcome.is_error,
-                        duration_ms=round((monotonic() - tool_started) * 1000),
+                        duration_ms=duration_ms,
                     )
                 )
                 tool_outputs_for_model.append(function_result(call, outcome.payload, is_error=outcome.is_error))
-                handled_call_ids.add(call.id)
                 if outcome.is_error:
                     continue
                 if outcome.action is not None:
@@ -197,7 +229,26 @@ async def handle_orchestrator_voice_turn(
                 for job in outcome.background_jobs:
                     background_tasks.add_task(job.function, *job.args, **job.kwargs)
 
-            await update_usage_event_details(
+            if state.settings.orchestrator_fast_confirm_enabled and rounds == 1:
+                fast_reply = build_fast_confirmation_reply(
+                    [(call.name, outcome) for call, outcome, _ in batch_results],
+                    persona=persona,
+                )
+                if fast_reply is not None:
+                    fast_confirmed_reply = fast_reply
+                    public_interaction_id = f"{FAST_INTERACTION_PREFIX}{interaction.id}"
+                    background_tasks.add_task(
+                        update_usage_event_details,
+                        state,
+                        user_id=user_id,
+                        event_id=current_round_ctx.get("event_id"),
+                        tool_details=round_tool_details,
+                        output_preview=fast_reply,
+                    )
+                    break
+
+            background_tasks.add_task(
+                update_usage_event_details,
                 state,
                 user_id=user_id,
                 event_id=current_round_ctx.get("event_id"),
@@ -212,6 +263,7 @@ async def handle_orchestrator_voice_turn(
                 "modality": modality,
                 "request_id": request_id,
                 "round_index": rounds + 1,
+                "background_tasks": background_tasks,
             }
             # Return tool outputs to the SAME server-side interaction via `previous_interaction_id`
             interaction = await create_interaction(
@@ -222,17 +274,27 @@ async def handle_orchestrator_voice_turn(
                 previous_interaction_id=interaction.id,
                 input=tool_outputs_for_model,
                 tools=ORCHESTRATOR_TOOL_DECLARATIONS,
-                generation_config={"thinking_level": "medium", "temperature": 0.3},
+                generation_config={"thinking_level": thinking_level, "temperature": 0.3},
             )
             current_round_ctx = next_round_ctx
 
         spoken_reply = (
             "Достигнут лимит команд за один запрос. Уже выполненные действия сохранены; остальные не выполнены. Уточните следующую команду."
             if limit_reached
+            else fast_confirmed_reply
+            if fast_confirmed_reply is not None
             else interaction.output_text or "Принято."
         )
-
-        await repo.record_interaction(user_id, interaction.id)
+        effective_interaction_id = public_interaction_id or interaction.id
+        if fast_confirmed_reply is not None:
+            state.record_fast_turn(
+                user_id,
+                effective_interaction_id,
+                f"Запрос: {req.voice_transcript[:160]} -> Ответ: {spoken_reply[:240]}",
+            )
+            background_tasks.add_task(repo.record_interaction, user_id, effective_interaction_id)
+        else:
+            await repo.record_interaction(user_id, effective_interaction_id)
 
         # Asynchronously log episodic event + vector embedding to Layer 3 Cold Archive
         async def _log_to_cold_archive() -> None:
@@ -303,7 +365,7 @@ async def handle_orchestrator_voice_turn(
             ),
         )
         return VoiceTurnResponse(
-            interaction_id=interaction.id,
+            interaction_id=effective_interaction_id,
             spoken_reply=spoken_reply,
             tts_audio_base64=reply_tts_b64,
             executed_actions=executed_actions,

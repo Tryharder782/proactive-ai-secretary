@@ -1,6 +1,9 @@
 package ai.lifemanager.escalator.onboarding
 
 import ai.lifemanager.escalator.R
+import ai.lifemanager.escalator.net.BackendNode
+import ai.lifemanager.escalator.net.BackendRouterSnapshot
+import ai.lifemanager.escalator.net.RoutingMode
 import ai.lifemanager.escalator.net.dto.AppUpdateInfoResponse
 import ai.lifemanager.escalator.updates.AppUpdatePolicy
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
@@ -36,12 +39,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -50,7 +56,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +71,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -90,7 +101,12 @@ fun SetupScreen(
     appUpdateBusy: Boolean = false,
     appUpdateProgress: Float? = null,
     onCheckAppUpdate: (() -> Unit)? = null,
-    onDownloadAndInstallUpdate: (() -> Unit)? = null
+    onDownloadAndInstallUpdate: (() -> Unit)? = null,
+    routerSnapshot: BackendRouterSnapshot? = null,
+    pcProbeBusy: Boolean = false,
+    onSelectRoutingMode: ((RoutingMode) -> Unit)? = null,
+    onSavePcUrl: ((String) -> Unit)? = null,
+    onProbePcServer: (() -> Unit)? = null
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
@@ -511,6 +527,181 @@ fun SetupScreen(
                                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                             )
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (routerSnapshot != null) {
+                        item {
+                            val currentPcUrl = routerSnapshot.pcBaseUrl.orEmpty()
+                            var pcUrlDraft by remember(currentPcUrl) { mutableStateOf(currentPcUrl) }
+                            val pcActive = routerSnapshot.lastActiveNode == BackendNode.PC
+                            val badgeText = when {
+                                pcActive && routerSnapshot.lastPcLatencyMs != null ->
+                                    "ПК · ${routerSnapshot.lastPcLatencyMs} мс"
+                                pcActive -> "ПК · активен"
+                                routerSnapshot.mode == RoutingMode.GCP_ONLY -> "GCP · вручную"
+                                routerSnapshot.pcReachable == true -> "ПК готов"
+                                else -> "GCP (резерв)"
+                            }
+                            val badgeColor = if (pcActive || routerSnapshot.pcReachable == true) {
+                                tokens.success
+                            } else {
+                                tokens.accentPrimary
+                            }
+                            val urlDirty = pcUrlDraft.trim() != currentPcUrl
+
+                            ObsidianCard {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(15.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Сервер и маршрутизация",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = tokens.textPrimary,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = badgeColor.copy(alpha = 0.14f),
+                                            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.40f))
+                                        ) {
+                                            Text(
+                                                text = badgeText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = badgeColor,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "Приоритет — ПК через Tailscale Funnel (быстрый отклик). Когда ПК выключен, запросы автоматически идут на GCP.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = tokens.textSecondary
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        RoutingMode.entries.forEach { mode ->
+                                            val selected = routerSnapshot.mode == mode
+                                            Surface(
+                                                shape = RoundedCornerShape(tokens.chipCorner),
+                                                color = if (selected) {
+                                                    tokens.accentPrimary.copy(alpha = 0.16f)
+                                                } else {
+                                                    tokens.surfaceElevated
+                                                },
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (selected) tokens.accentPrimary else tokens.borderSubtle
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 44.dp)
+                                                    .clip(RoundedCornerShape(tokens.chipCorner))
+                                                    .clickable(
+                                                        enabled = onSelectRoutingMode != null,
+                                                        role = Role.RadioButton
+                                                    ) {
+                                                        onSelectRoutingMode?.invoke(mode)
+                                                    }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = mode.labelRu,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = if (selected) tokens.accentPrimary else tokens.textSecondary,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = pcUrlDraft,
+                                        onValueChange = { pcUrlDraft = it },
+                                        label = { Text("HTTPS-адрес ПК (Tailscale Funnel)") },
+                                        placeholder = { Text("https://your-pc.ts.net") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Uri,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = tokens.textPrimary,
+                                            unfocusedTextColor = tokens.textPrimary,
+                                            focusedBorderColor = tokens.accentPrimary,
+                                            unfocusedBorderColor = tokens.borderSubtle
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (onSavePcUrl != null) {
+                                            Button(
+                                                onClick = { onSavePcUrl(pcUrlDraft) },
+                                                enabled = urlDirty && !busy && !pcProbeBusy,
+                                                shape = RoundedCornerShape(tokens.controlCorner),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = tokens.surfaceInteractive,
+                                                    contentColor = tokens.textPrimary
+                                                ),
+                                                modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                                            ) {
+                                                Text("Сохранить", maxLines = 1, softWrap = false)
+                                            }
+                                        }
+                                        if (onProbePcServer != null) {
+                                            Button(
+                                                onClick = onProbePcServer,
+                                                enabled = !busy && !pcProbeBusy,
+                                                shape = RoundedCornerShape(tokens.controlCorner),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = tokens.accentPrimary.copy(alpha = 0.16f),
+                                                    contentColor = tokens.accentPrimary
+                                                ),
+                                                modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (pcProbeBusy) "Проверяю…" else "Проверить ПК",
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    val pcErr = routerSnapshot.lastPcError
+                                    if (routerSnapshot.pcReachable == false && !pcErr.isNullOrBlank()) {
+                                        Text(
+                                            text = "ПК: $pcErr",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = tokens.textMuted,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }

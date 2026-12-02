@@ -6,6 +6,6 @@ import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 /** Injectable job transport; device tests never send stop mutations to the configured cloud. */
 object TimerSyncClientProvider {
     @Volatile var create: () -> BackendOrchestratorRestClient = {
-        BackendOrchestratorRestClient(AppConfig.backendBaseUrl, AppConfig.deviceApiToken)
+        BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
     }
 }

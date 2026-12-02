@@ -146,6 +146,7 @@ async def test_nested_calls_and_turn_record_once_per_provider_request(
         )
     )
     state.settings.enable_reply_tts = False
+    state.settings.orchestrator_fast_confirm_enabled = False
 
     resp = await post_tool_turn(app)
     assert resp.status_code == 200
@@ -634,6 +635,7 @@ async def test_orchestrator_turn_captures_previews_and_groups_into_turn(
         )
     )
     state.settings.enable_reply_tts = False
+    state.settings.orchestrator_fast_confirm_enabled = False
 
     resp = await post_tool_turn(app)
     assert resp.status_code == 200

@@ -1,6 +1,8 @@
 """Typed backend settings, loaded at startup from the environment and repository .env."""
 
+import re
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -34,6 +36,12 @@ class Settings(BaseSettings):
     model_voice_live: str = MODEL_VOICE_LIVE
     model_voice_tts: str = MODEL_VOICE_TTS
     model_embedding: str = MODEL_EMBEDDING
+    server_node_id: str = Field(default="gcp", min_length=1, max_length=32)
+    orchestrator_thinking_level: Literal["low", "medium", "high"] = "low"
+    question_thinking_level: Literal["low", "medium", "high"] = "low"
+    orchestrator_fast_confirm_enabled: bool = True
+    db_pool_min_size: int = Field(default=2, ge=1, le=20)
+    db_pool_max_size: int = Field(default=10, ge=1, le=20)
     max_tool_rounds: int = Field(default=8, ge=1)
     enable_reply_tts: bool = True
     device_tokens: dict[UUID, list[SecretStr]] = Field(default_factory=dict)
@@ -90,6 +98,20 @@ class Settings(BaseSettings):
             if len(phrases) > 32 or any(not phrase.strip() or len(phrase) > 80 for phrase in phrases):
                 raise ValueError("Voice vocabulary allows up to 32 nonblank phrases of at most 80 characters per user")
         return {user: list(dict.fromkeys(phrase.strip() for phrase in phrases)) for user, phrases in values.items()}
+
+    @field_validator("server_node_id")
+    @classmethod
+    def validate_server_node_id(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if not re.fullmatch(r"[a-z0-9_-]{1,32}", cleaned):
+            raise ValueError("SERVER_NODE_ID must match ^[a-z0-9_-]{1,32}$")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_db_pool_bounds(self) -> "Settings":
+        if self.db_pool_min_size > self.db_pool_max_size:
+            raise ValueError("DB_POOL_MIN_SIZE must be less than or equal to DB_POOL_MAX_SIZE")
+        return self
 
     @model_validator(mode="after")
     def validate_auth_credentials(self) -> "Settings":

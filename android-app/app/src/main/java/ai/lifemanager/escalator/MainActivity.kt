@@ -22,9 +22,12 @@ import ai.lifemanager.escalator.finance.FinanceWalletScreen
 import ai.lifemanager.escalator.ideas.IdeasScreen
 import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
 import ai.lifemanager.escalator.materials.StudyMaterialsScreen
+import ai.lifemanager.escalator.net.AdaptiveBackendRouter
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.BackendResult
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
+import ai.lifemanager.escalator.net.PcProbeResult
+import ai.lifemanager.escalator.net.RoutingMode
 import ai.lifemanager.escalator.net.dto.AppUpdateInfoResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSummaryResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSyncRequest
@@ -71,6 +74,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
@@ -93,6 +97,7 @@ class MainActivity : ComponentActivity() {
     private val message = mutableStateOf<String?>(null)
     private val rationale = mutableStateOf<SetupCapability?>(null)
     private val serverStatus = mutableStateOf("Сервер ещё не проверен")
+    private val pcProbeBusy = mutableStateOf(false)
     private val appUpdateStatus = mutableStateOf<String?>(null)
     private val appUpdateAvailable = mutableStateOf<AppUpdateInfoResponse?>(null)
     private val appUpdateBusy = mutableStateOf(false)
@@ -217,6 +222,9 @@ class MainActivity : ComponentActivity() {
             consumeShareIntent(intent)
         }
         refreshAppUsagePrivacyState()
+        lifecycleScope.launch {
+            AdaptiveBackendRouter.probePcHealth(force = false)
+        }
         ClientDiagnosticsReporter.report(
             source = "main_home",
             code = "main_opened",
@@ -395,6 +403,7 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             } else if (showSetup.value) {
+                val routerSnap = AdaptiveBackendRouter.state.collectAsState().value
                 SetupScreen(
                     items = items.value,
                     busy = busy.value,
@@ -425,7 +434,17 @@ class MainActivity : ComponentActivity() {
                     appUpdateBusy = appUpdateBusy.value,
                     appUpdateProgress = appUpdateProgress.value,
                     onCheckAppUpdate = ::checkAppUpdate,
-                    onDownloadAndInstallUpdate = ::downloadAndInstallAppUpdate
+                    onDownloadAndInstallUpdate = ::downloadAndInstallAppUpdate,
+                    routerSnapshot = routerSnap,
+                    pcProbeBusy = pcProbeBusy.value,
+                    onSelectRoutingMode = { mode ->
+                        AdaptiveBackendRouter.setMode(mode)
+                        if (mode != RoutingMode.GCP_ONLY) {
+                            probePcServer(showSnackbar = false)
+                        }
+                    },
+                    onSavePcUrl = ::savePcBaseUrl,
+                    onProbePcServer = { probePcServer(showSnackbar = true) }
                 )
             } else {
                 val homeDraft = draftState.value
@@ -895,10 +914,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun restClient(): BackendOrchestratorRestClient =
-        restClientFactory?.invoke() ?: BackendOrchestratorRestClient(
-            baseUrl = AppConfig.backendBaseUrl,
-            deviceToken = AppConfig.deviceApiToken
-        )
+        restClientFactory?.invoke() ?: BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
 
     private fun refreshMaterials() {
         if (busy.value) return
@@ -924,12 +940,41 @@ class MainActivity : ComponentActivity() {
                     is BackendResult.Failure -> result.message
                     is BackendResult.Success -> {
                         val build = result.value.build
-                        "Сервер ${build.apiVersion}\n${build.revision}\n" +
+                        val nodeLabel = result.value.node ?: "gcp"
+                        "Узел: $nodeLabel · Сервер ${build.apiVersion}\n${build.revision}\n" +
                             "SDK ${build.googleGenaiVersion}\nGemini этим запросом не проверялся"
                     }
                 }
             } finally {
                 busy.value = false
+            }
+        }
+    }
+
+    private fun savePcBaseUrl(rawUrl: String) {
+        if (AdaptiveBackendRouter.setPcBaseUrlOverride(rawUrl)) {
+            message.value = "Адрес ПК сохранён"
+            probePcServer(showSnackbar = true)
+        } else {
+            message.value = "Укажите корректный http(s):// адрес ПК"
+        }
+    }
+
+    private fun probePcServer(showSnackbar: Boolean = true) {
+        if (pcProbeBusy.value) return
+        pcProbeBusy.value = true
+        lifecycleScope.launch {
+            try {
+                val res = AdaptiveBackendRouter.probePcHealth(force = true)
+                if (showSnackbar) {
+                    message.value = when (res) {
+                        is PcProbeResult.Healthy -> "ПК доступен (${res.latencyMs} мс)"
+                        is PcProbeResult.Unreachable -> "ПК недоступен (${res.reason}). Резерв: GCP."
+                        is PcProbeResult.NotConfigured -> "Адрес ПК не настроен"
+                    }
+                }
+            } finally {
+                pcProbeBusy.value = false
             }
         }
     }

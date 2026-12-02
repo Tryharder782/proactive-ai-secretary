@@ -21,8 +21,20 @@ async def test_health_is_public_and_hides_failures(state: AppState, failure: str
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/healthz")
     assert response.status_code == (503 if failure else 200)
-    assert response.json() == {"status": "unavailable" if failure else "ok"}
+    assert response.json() == {"status": "unavailable" if failure else "ok", "node": "gcp"}
     assert "private" not in response.text
+
+
+async def test_health_reports_configured_server_node_id(state: AppState) -> None:
+    conn = state.db_pool.acquire.return_value.__aenter__.return_value
+    conn.fetchval.return_value = 1
+    state.settings.server_node_id = "pc"
+    app = create_app()
+    app.state.runtime = state
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "node": "pc"}
 
 
 async def test_health_propagates_server_shutdown(state: AppState) -> None:

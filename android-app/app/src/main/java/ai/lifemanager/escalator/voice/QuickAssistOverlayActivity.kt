@@ -310,10 +310,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         textBusy.value = true
         toolBadge.value = null
         toolError.value = false
-        val restClient = MainActivity.restClientFactory?.invoke() ?: BackendOrchestratorRestClient(
-            baseUrl = AppConfig.backendBaseUrl,
-            deviceToken = AppConfig.deviceApiToken
-        )
+        val restClient = MainActivity.restClientFactory?.invoke()
+            ?: BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
         val requestGen = sessionGeneration
         val job = lifecycleScope.launch {
             try {

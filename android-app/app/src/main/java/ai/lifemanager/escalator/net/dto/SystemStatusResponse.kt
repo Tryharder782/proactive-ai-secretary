@@ -6,5 +6,6 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class SystemStatusResponse(
     val build: ServerBuildInfo,
+    val node: String? = null,
     @SerialName("provider_status") val providerStatus: String
 )

@@ -5,7 +5,7 @@ import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 
 object AppFunctionClientProvider {
     private val defaultClient by lazy {
-        BackendOrchestratorRestClient(AppConfig.backendBaseUrl, AppConfig.deviceApiToken)
+        BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
     }
     internal var createClient: () -> BackendOrchestratorRestClient = {
         defaultClient

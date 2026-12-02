@@ -124,6 +124,7 @@ async def create_interaction(
             input_preview=usage_context.get("input_preview"),
             output_preview=output_preview,
             tool_details=initial_tool_details,
+            background_tasks=usage_context.get("background_tasks"),
         )
         if recorded is not None and isinstance(usage_context, dict):
             usage_context["event_id"] = recorded.id

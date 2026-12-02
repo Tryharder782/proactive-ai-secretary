@@ -45,6 +45,7 @@ async def test_orchestrator_aggregates_rounds_and_does_not_log_private_text(
         "usage": {"total_input_tokens": 150, "total_cached_tokens": 90, "total_output_tokens": 6},
     }
     state.genai_client = FakeLLMClient([first] if failed else [first, final])
+    state.settings.orchestrator_fast_confirm_enabled = False
     caplog.set_level("INFO", logger="proactive_ai_backend")
     if failed:
         with pytest.raises(AssertionError):

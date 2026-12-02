@@ -285,6 +285,42 @@ class LiveSocketClientTest {
         withTimeout(5000) { live.awaitClosed() }
     }
 
+    @Test
+    fun switchesImmediatelyToFallbackWebSocketWhenPrimaryFailsBeforeReady() = runBlocking {
+        val fallbackServer = MockWebServer()
+        fallbackServer.start()
+        try {
+            server.enqueue(MockResponse().setResponseCode(502))
+            fallbackServer.enqueue(MockResponse().withWebSocketUpgrade(ReplyingListener()))
+            val switchedUrls = CopyOnWriteArrayList<String>()
+            val primaryFailures = CopyOnWriteArrayList<String>()
+            val live = GeminiLiveAudioClient(
+                backendWsUrl = server.url("/").toString(),
+                deviceToken = "test-token",
+                callbacks = LiveCallbacks(onEvent = { received.add(it) }),
+                audioFactory = { FakeAudio().also(devices::add) },
+                socketFactory = WebSocket.Factory { request, listener ->
+                    http.newWebSocket(request, listener).also(sockets::add)
+                },
+                retryDelaysMs = listOf(1000, 2000),
+                fallbackWsUrl = fallbackServer.url("/").toString(),
+                onActiveWsUrlChanged = { switchedUrls.add(it) },
+                onPrimaryConnectionFailed = { primaryFailures.add(it) }
+            ).also { client = it; it.start() }
+
+            withTimeout(5000) { live.isConnected.first { it } }
+            assertEquals(1, server.requestCount)
+            assertEquals(1, fallbackServer.requestCount)
+            assertEquals(listOf("http_502"), primaryFailures)
+            assertEquals(2, switchedUrls.size)
+            assertTrue(switchedUrls.last().contains(fallbackServer.port.toString()))
+            live.close()
+            withTimeout(5000) { live.awaitClosed() }
+        } finally {
+            runCatching { fallbackServer.shutdown() }
+        }
+    }
+
     private open class ReplyingListener : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (text.contains("client_capabilities")) webSocket.send("""{"type":"session_ready","protocol":1,"setup_ms":10}""")

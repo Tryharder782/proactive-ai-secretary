@@ -16,6 +16,7 @@ router = APIRouter(dependencies=[Depends(get_user_id)])
 
 class SystemStatusResponse(BaseModel):
     build: BuildInfo
+    node: str = "gcp"
     provider_status: Literal["not_checked"] = "not_checked"
 
 
@@ -32,9 +33,9 @@ class AppUpdateInfoResponse(BaseModel):
 
 
 @router.get("/api/v1/system/status", response_model=SystemStatusResponse)
-async def system_status() -> SystemStatusResponse:
+async def system_status(state: AppState = Depends(get_runtime)) -> SystemStatusResponse:
     """Inspect the deployed image without starting a billable model request."""
-    return SystemStatusResponse(build=get_build_info())
+    return SystemStatusResponse(build=get_build_info(), node=state.settings.server_node_id)
 
 
 @router.get("/api/v1/system/app-update", response_model=AppUpdateInfoResponse)

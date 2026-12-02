@@ -70,6 +70,9 @@ val releaseBaseUrl = deviceProperties.getProperty("RELEASE_BACKEND_BASE_URL", ""
 val releaseWsUrl = deviceProperties.getProperty(
     "RELEASE_BACKEND_WS_URL", if (releaseBaseUrl.isEmpty()) "" else websocketBase(releaseBaseUrl)
 ).trim().let { if (it.isEmpty()) "" else endpoint("RELEASE_BACKEND_WS_URL", it, setOf("wss")) }
+val pcBaseUrl = deviceProperties.getProperty("PC_BACKEND_BASE_URL", "").trim().let {
+    if (it.isEmpty()) "" else endpoint("PC_BACKEND_BASE_URL", it, setOf("http", "https"))
+}
 
 abstract class GenerateDebugNetworkConfig : DefaultTask() {
     @get:Input abstract val cleartextHosts: ListProperty<String>
@@ -93,7 +96,7 @@ abstract class GenerateDebugNetworkConfig : DefaultTask() {
 }
 
 val debugNetworkConfig = tasks.register<GenerateDebugNetworkConfig>("generateDebugNetworkSecurityConfig") {
-    cleartextHosts.set(listOf(debugBaseUrl, debugWsUrl).map(::URI)
+    cleartextHosts.set(listOfNotNull(debugBaseUrl, debugWsUrl, pcBaseUrl.takeIf { it.isNotEmpty() }).map(::URI)
         .filter { it.scheme.lowercase() in setOf("http", "ws") }
         .map { it.host.removeSurrounding("[", "]").lowercase() }.distinct().sorted())
     outputDirectory.set(layout.buildDirectory.dir("generated/debugNetworkSecurity/res"))
@@ -120,10 +123,11 @@ android {
         applicationId = "ai.lifemanager.escalator"
         minSdk = 34
         targetSdk = 37
-        versionCode = 5
-        versionName = "2026.11.5"
+        versionCode = 6
+        versionName = "2026.11.6"
         testInstrumentationRunner = "ai.lifemanager.escalator.IsolatedAndroidTestRunner"
         buildConfigField("String", "DEVICE_API_TOKEN", "\"$deviceApiToken\"")
+        buildConfigField("String", "PC_BACKEND_BASE_URL", javaString(pcBaseUrl))
         buildConfigField("String", "SOURCE_REVISION", javaString(sourceRevision))
         buildConfigField("boolean", "SOURCE_DIRTY", sourceDirty.toString())
     }

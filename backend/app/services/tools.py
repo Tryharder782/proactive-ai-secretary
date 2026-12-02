@@ -1137,11 +1137,18 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
     elif name == "manage_finance":
         parsed = ManageFinanceArgs.model_validate(args)
         tz = ctx.persona.timezone_info
-        settings_row = await ctx.repo.get_finance_settings(ctx.user_id)
-        base_currency = str(settings_row["base_currency"])
-
         if parsed.action == "log":
             assert parsed.amount is not None and parsed.title is not None
+            window = finance_service.resolve_finance_window("month", tz)
+            settings_row, month_rows = await asyncio.gather(
+                ctx.repo.get_finance_settings(ctx.user_id),
+                ctx.repo.list_finance_transactions(
+                    ctx.user_id,
+                    start_utc=window["start_utc"],
+                    end_utc=window["end_utc"],
+                ),
+            )
+            base_currency = str(settings_row["base_currency"])
             raw_cat = parsed.category.value if parsed.category is not None else None
             kind = finance_service.infer_kind_from_category(raw_cat, parsed.kind)
             category = finance_service.normalize_category(kind, raw_cat)
@@ -1169,12 +1176,11 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 source=source,
                 occurred_at=occurred_at,
             )
-            window = finance_service.resolve_finance_window("month", tz)
-            month_rows = await ctx.repo.list_finance_transactions(
-                ctx.user_id,
-                start_utc=window["start_utc"],
-                end_utc=window["end_utc"],
-            )
+            if (
+                window["start_utc"] <= occurred_at < window["end_utc"]
+                and created.get("id") not in {row.get("id") for row in month_rows}
+            ):
+                month_rows = [created, *month_rows]
             overview = finance_service.build_finance_overview(
                 settings=settings_row,
                 transactions=month_rows,
@@ -1197,8 +1203,11 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 "hero_amount_base": overview["hero_amount_base"],
                 "daily_safe_pace_base": overview["daily_safe_pace_base"],
             }
+        else:
+            settings_row = await ctx.repo.get_finance_settings(ctx.user_id)
+            base_currency = str(settings_row["base_currency"])
 
-        elif parsed.action == "summary":
+        if parsed.action == "summary":
             window = finance_service.resolve_finance_window(parsed.period, tz)
             rows = await ctx.repo.list_finance_transactions(
                 ctx.user_id,

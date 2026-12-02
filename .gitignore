@@ -43,3 +43,8 @@ android-app/.cxx/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---------- PC primary server runtime ----------
+deploy/pc/pc.env
+deploy/pc/logs/
+deploy/pc/status.json

@@ -93,6 +93,7 @@ def test_ambiguous_or_nonexistent_task_time_requires_offset(local: str) -> None:
 
 async def test_rest_returns_timer_directive_without_sync_and_deduplicates_calls(state, tool_app) -> None:
     app, repo = tool_app
+    state.settings.orchestrator_fast_confirm_enabled = False
     call = {"type": "function_call", "id": "countdown", "name": "create_task",
             "arguments": {"title": "Чай", "category": "life", "kind": "timer", "timer_seconds": 30}}
     state.genai_client = FakeLLMClient([
@@ -108,6 +109,7 @@ async def test_rest_returns_timer_directive_without_sync_and_deduplicates_calls(
 
 async def test_rest_keeps_every_distinct_timer_effect_in_a_batch(state, tool_app) -> None:
     app, repo = tool_app
+    state.settings.orchestrator_fast_confirm_enabled = False
     ids = ["00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"]
     repo.create_task_record.side_effect = ids
     calls = [{"type": "function_call", "id": f"timer-{i}", "name": "create_task",

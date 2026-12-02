@@ -76,7 +76,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ) from None
     logger.info("Initializing PostgreSQL pool and Google GenAI Client (Interactions API)...")
     state.db_pool = await asyncpg.create_pool(
-        dsn=state.settings.database_url, min_size=5, max_size=20, init=init_connection
+        dsn=state.settings.database_url,
+        min_size=state.settings.db_pool_min_size,
+        max_size=state.settings.db_pool_max_size,
+        init=init_connection,
     )
     scheduler = None
     homework_recovery = None

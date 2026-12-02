@@ -273,10 +273,7 @@ class FullScreenLockActivity : ComponentActivity() {
             }
             activeForVerify?.let { active ->
                 activityScope.launch {
-                    val client = BackendOrchestratorRestClient(
-                        baseUrl = AppConfig.backendBaseUrl,
-                        deviceToken = AppConfig.deviceApiToken
-                    )
+                    val client = BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
                     releaseIfClosedOnServer(
                         client = client,
                         taskId = active.taskId,
@@ -740,10 +737,7 @@ class FullScreenLockActivity : ComponentActivity() {
         voiceToolFailed.value = false
         activityScope.launch {
             try {
-                val client = BackendOrchestratorRestClient(
-                    baseUrl = AppConfig.backendBaseUrl,
-                    deviceToken = AppConfig.deviceApiToken
-                )
+                val client = BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
                 when (val res = client.startTask(active.taskId, checkInAfterMin)) {
                     is BackendResult.Success -> {
                         val directive = res.value.alarmDirective
@@ -776,10 +770,7 @@ class FullScreenLockActivity : ComponentActivity() {
         voiceToolFailed.value = false
         activityScope.launch {
             try {
-                val client = BackendOrchestratorRestClient(
-                    baseUrl = AppConfig.backendBaseUrl,
-                    deviceToken = AppConfig.deviceApiToken
-                )
+                val client = BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
                 when (val res = client.snoozeTask(active.taskId, minutes = minutes)) {
                     is BackendResult.Success -> {
                         val directive = res.value.alarmDirective
@@ -811,10 +802,7 @@ class FullScreenLockActivity : ComponentActivity() {
         voiceToolFailed.value = false
         activityScope.launch {
             try {
-                val client = BackendOrchestratorRestClient(
-                    baseUrl = AppConfig.backendBaseUrl,
-                    deviceToken = AppConfig.deviceApiToken
-                )
+                val client = BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
                 when (val res = client.completeTask(active.taskId, completionNote = completionNote)) {
                     is BackendResult.Success -> {
                         voiceNotice.value = "Выполнено"

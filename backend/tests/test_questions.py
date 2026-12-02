@@ -195,7 +195,7 @@ async def test_ordinary_answer_is_one_flash_request_without_tasks_or_history(sta
     assert result["usage"]["total_input_tokens"] == 120
     request = state.genai_client.requests[0]
     assert request["model"] == state.settings.model_orchestrator and request["previous_interaction_id"] is None
-    assert request["generation_config"]["thinking_level"] == "medium"
+    assert request["generation_config"]["thinking_level"] == state.settings.question_thinking_level
     assert set(json.loads(request["input"])) == {"now", "timezone", "question"}
     assert {tool["name"] for tool in request["tools"]} == {"lookup_weather", "route_request"}
 

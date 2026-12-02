@@ -201,10 +201,7 @@ class TimerExpiryActivity : ComponentActivity() {
                 if (current.completedStage == 0) {
                     EscalationAlarmScheduler.stopTimerSignal(this@TimerExpiryActivity, current.taskId, current.generation)
                 }
-                val client = BackendOrchestratorRestClient(
-                    baseUrl = AppConfig.backendBaseUrl,
-                    deviceToken = AppConfig.deviceApiToken
-                )
+                val client = BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
                 when (val res = client.startTask(current.taskId)) {
                     is BackendResult.Success -> {
                         res.value.alarmDirective?.let { EscalationAlarmScheduler.scheduleFromDirective(applicationContext, it) }
@@ -234,10 +231,7 @@ class TimerExpiryActivity : ComponentActivity() {
                 if (current.completedStage == 0) {
                     EscalationAlarmScheduler.stopTimerSignal(this@TimerExpiryActivity, current.taskId, current.generation)
                 }
-                val client = BackendOrchestratorRestClient(
-                    baseUrl = AppConfig.backendBaseUrl,
-                    deviceToken = AppConfig.deviceApiToken
-                )
+                val client = BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
                 when (val res = client.snoozeTask(current.taskId, minutes = 15)) {
                     is BackendResult.Success -> {
                         res.value.alarmDirective?.let { EscalationAlarmScheduler.scheduleFromDirective(applicationContext, it) }
@@ -267,10 +261,7 @@ class TimerExpiryActivity : ComponentActivity() {
                 if (current.completedStage == 0) {
                     EscalationAlarmScheduler.stopTimerSignal(this@TimerExpiryActivity, current.taskId, current.generation)
                 }
-                val client = BackendOrchestratorRestClient(
-                    baseUrl = AppConfig.backendBaseUrl,
-                    deviceToken = AppConfig.deviceApiToken
-                )
+                val client = BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
                 when (val res = client.snoozeTask(current.taskId, minutes = 15, reason = "Голосовой перенос будильника")) {
                     is BackendResult.Success -> {
                         val directive = res.value.alarmDirective

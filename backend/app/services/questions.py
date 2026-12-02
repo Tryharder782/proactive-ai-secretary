@@ -68,7 +68,11 @@ async def answer_question(
             ),
             previous_interaction_id=None,
             tools=QUESTION_TOOLS,
-            generation_config={"thinking_level": "medium", "temperature": 0.3, "max_output_tokens": 512},
+            generation_config={
+                "thinking_level": state.settings.question_thinking_level,
+                "temperature": 0.3,
+                "max_output_tokens": 512,
+            },
         )
         # At most two read-only tool calls and three provider requests, no task dispatcher recursion.
         for round_idx in range(3):
@@ -190,6 +194,10 @@ async def answer_question(
                 previous_interaction_id=interaction.id,
                 input=results,
                 tools=QUESTION_TOOLS,
-                generation_config={"thinking_level": "medium", "temperature": 0.3, "max_output_tokens": 512},
+                generation_config={
+                    "thinking_level": state.settings.question_thinking_level,
+                    "temperature": 0.3,
+                    "max_output_tokens": 512,
+                },
             )
     return {**result, "model": state.settings.model_orchestrator, "weather": weather, "usage": meter.snapshot()}

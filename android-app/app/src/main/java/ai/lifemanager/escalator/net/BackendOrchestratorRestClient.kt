@@ -3,6 +3,7 @@
 package ai.lifemanager.escalator.net
 
 import ai.lifemanager.escalator.assist.AttachedImagePayload
+import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import ai.lifemanager.escalator.net.dto.TimerCancellation
 import ai.lifemanager.escalator.net.dto.HomeworkReviewResponse
@@ -80,8 +81,18 @@ class BackendOrchestratorRestClient(
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
-        .build()
+        .build(),
+    private val routeProvider: RouterEndpointProvider? = null,
+    private val pcConnectTimeoutMs: Long = 2000L
 ) {
+    companion object {
+        fun adaptive(deviceToken: String): BackendOrchestratorRestClient =
+            BackendOrchestratorRestClient(
+                baseUrl = AppConfig.backendBaseUrl,
+                deviceToken = deviceToken,
+                routeProvider = AdaptiveBackendRouter
+            )
+    }
     suspend fun answerQuestion(
         question: String,
         imageBase64: String? = null,
@@ -293,7 +304,7 @@ class BackendOrchestratorRestClient(
             }.toString()
             post(path, payload)
         } else {
-            executeRequest(path, null, method = "DELETE")
+            executeRequest(path, bodyFactory = null, method = "DELETE")
         }
     }
 
@@ -440,7 +451,7 @@ class BackendOrchestratorRestClient(
     private suspend inline fun <reified T> get(
         path: String,
         crossinline validate: (String) -> Unit = {}
-    ): BackendResult<T> = executeRequest(path, null, method = "GET", validate = validate)
+    ): BackendResult<T> = executeRequest(path, bodyFactory = null, method = "GET", validate = validate)
 
     private suspend inline fun <reified T> post(
         path: String,
@@ -448,7 +459,7 @@ class BackendOrchestratorRestClient(
         crossinline validate: (String) -> Unit = {}
     ): BackendResult<T> = executeRequest(
         path,
-        MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())),
+        bodyFactory = { MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())) },
         method = "POST",
         validate = validate
     )
@@ -459,7 +470,7 @@ class BackendOrchestratorRestClient(
         crossinline validate: (String) -> Unit = {}
     ): BackendResult<T> = executeRequest(
         path,
-        MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())),
+        bodyFactory = { MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())) },
         method = "PUT",
         validate = validate
     )
@@ -470,7 +481,7 @@ class BackendOrchestratorRestClient(
         crossinline validate: (String) -> Unit = {}
     ): BackendResult<T> = executeRequest(
         path,
-        MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())),
+        bodyFactory = { MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())) },
         method = "PATCH",
         validate = validate
     )
@@ -480,25 +491,98 @@ class BackendOrchestratorRestClient(
         crossinline validate: (String) -> Unit = {}
     ): BackendResult<T> = executeRequest(
         path,
-        body = null,
+        bodyFactory = null,
         method = "DELETE",
         validate = validate
     )
 
     private suspend inline fun <reified T> executeRequest(
         path: String,
-        body: RequestBody?,
-        method: String = if (body != null) "POST" else "GET",
+        noinline bodyFactory: (() -> RequestBody)? = null,
+        method: String = if (bodyFactory != null) "POST" else "GET",
         crossinline validate: (String) -> Unit = {}
+    ): BackendResult<T> = executeRoutedRequest(path, method, bodyFactory) { responseBody ->
+        validate(responseBody)
+        BackendJson.format.decodeFromString<T>(responseBody)
+    }
+
+    private suspend fun executeRawTextRequest(path: String): BackendResult<String> =
+        executeRoutedRequest(path, "GET", bodyFactory = null) { text ->
+            require(text.isNotBlank())
+            text
+        }
+
+    private sealed interface AttemptOutcome<out T> {
+        data class Success<T>(val value: T) : AttemptOutcome<T>
+        data class Failure(
+            val failure: BackendResult.Failure,
+            val stage: RequestFailureStage,
+            val reason: String
+        ) : AttemptOutcome<Nothing>
+    }
+
+    private suspend fun <T> executeRoutedRequest(
+        path: String,
+        method: String,
+        bodyFactory: (() -> RequestBody)?,
+        decode: (String) -> T
     ): BackendResult<T> {
+        val candidates = routeProvider?.candidatesFor(path)?.takeIf { it.isNotEmpty() }
+            ?: listOf(RouteCandidate(BackendNode.GCP, baseUrl))
+
+        for ((index, candidate) in candidates.withIndex()) {
+            val hasFallback = index + 1 < candidates.size && candidate.node == BackendNode.PC
+            val attemptFactory = if (hasFallback && callFactory is OkHttpClient && pcConnectTimeoutMs > 0L) {
+                callFactory.newBuilder()
+                    .connectTimeout(pcConnectTimeoutMs, TimeUnit.MILLISECONDS)
+                    .build()
+            } else {
+                callFactory
+            }
+            val startedNs = System.nanoTime()
+            when (val outcome = executeSingleAttempt(candidate.baseUrl, path, method, bodyFactory?.invoke(), attemptFactory, decode)) {
+                is AttemptOutcome.Success -> {
+                    val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(1L)
+                    routeProvider?.recordSuccess(candidate.node, elapsedMs)
+                    return BackendResult.Success(outcome.value)
+                }
+                is AttemptOutcome.Failure -> {
+                    if (hasFallback && BackendRoutePolicy.shouldFailoverToFallback(method, path, outcome.stage, outcome.failure.httpStatus)) {
+                        routeProvider?.recordPcFailure(outcome.reason)
+                        continue
+                    }
+                    if (candidate.node == BackendNode.PC &&
+                        (outcome.stage != RequestFailureStage.HTTP_STATUS || outcome.failure.httpStatus !in 400..499)
+                    ) {
+                        routeProvider?.recordPcFailure(outcome.reason)
+                    }
+                    return outcome.failure
+                }
+            }
+        }
+        return BackendResult.Failure(BackendResult.Kind.CONFIGURATION, "Не найден рабочий адрес сервера.")
+    }
+
+    private suspend fun <T> executeSingleAttempt(
+        targetBaseUrl: String,
+        path: String,
+        method: String,
+        body: RequestBody?,
+        factory: Call.Factory,
+        decode: (String) -> T
+    ): AttemptOutcome<T> {
         val call = try {
             val builder = Request.Builder()
-                .url("${baseUrl.trimEnd('/')}$path")
+                .url("${targetBaseUrl.trimEnd('/')}$path")
                 .header("Authorization", "Bearer $deviceToken")
             builder.method(method, body)
-            callFactory.newCall(builder.build())
+            factory.newCall(builder.build())
         } catch (error: IllegalArgumentException) {
-            return BackendResult.Failure(BackendResult.Kind.CONFIGURATION, "Некорректный адрес сервера в настройках приложения.")
+            return AttemptOutcome.Failure(
+                BackendResult.Failure(BackendResult.Kind.CONFIGURATION, "Некорректный адрес сервера в настройках приложения."),
+                RequestFailureStage.HTTP_STATUS,
+                "invalid_url"
+            )
         }
 
         return suspendCancellableCoroutine { continuation ->
@@ -506,68 +590,43 @@ class BackendOrchestratorRestClient(
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (call.isCanceled() || !continuation.isActive) return
-                    continuation.resume(networkFailure(e))
+                    val stage = BackendRoutePolicy.classifyNetworkException(e)
+                    continuation.resume(
+                        AttemptOutcome.Failure(
+                            networkFailure(e),
+                            stage,
+                            e.message ?: e.javaClass.simpleName
+                        )
+                    )
                 }
 
                 override fun onResponse(call: Call, response: Response) {
                     // Keep cancellation linked to the Call until the entire body is read and closed.
-                    val result = response.use {
+                    val result: AttemptOutcome<T> = response.use {
                         if (!it.isSuccessful) {
-                            httpFailure(it.code)
+                            AttemptOutcome.Failure(
+                                httpFailure(it.code),
+                                RequestFailureStage.HTTP_STATUS,
+                                "HTTP ${it.code}"
+                            )
                         } else {
                             try {
                                 val responseBody = it.body?.string().orEmpty()
-                                validate(responseBody)
-                                BackendResult.Success(BackendJson.format.decodeFromString<T>(responseBody))
+                                AttemptOutcome.Success(decode(responseBody))
                             } catch (error: IOException) {
-                                networkFailure(error)
+                                AttemptOutcome.Failure(
+                                    networkFailure(error),
+                                    RequestFailureStage.RESPONSE_READ_OR_TIMEOUT,
+                                    error.message ?: error.javaClass.simpleName
+                                )
                             } catch (error: SerializationException) {
-                                invalidResponse()
+                                AttemptOutcome.Failure(invalidResponse(), RequestFailureStage.HTTP_STATUS, "invalid_response")
                             } catch (error: IllegalArgumentException) {
-                                invalidResponse()
+                                AttemptOutcome.Failure(invalidResponse(), RequestFailureStage.HTTP_STATUS, "invalid_response")
                             } catch (error: IllegalStateException) {
-                                invalidResponse()
+                                AttemptOutcome.Failure(invalidResponse(), RequestFailureStage.HTTP_STATUS, "invalid_response")
                             } catch (error: ClassCastException) {
-                                invalidResponse()
-                            }
-                        }
-                    }
-                    continuation.resume(result)
-                }
-            })
-        }
-    }
-
-    private suspend fun executeRawTextRequest(path: String): BackendResult<String> {
-        val call = try {
-            val request = Request.Builder()
-                .url("${baseUrl.trimEnd('/')}$path")
-                .header("Authorization", "Bearer $deviceToken")
-                .get()
-                .build()
-            callFactory.newCall(request)
-        } catch (error: IllegalArgumentException) {
-            return BackendResult.Failure(BackendResult.Kind.CONFIGURATION, "Некорректный адрес сервера в настройках приложения.")
-        }
-
-        return suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (call.isCanceled() || !continuation.isActive) return
-                    continuation.resume(networkFailure(e))
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    val result = response.use {
-                        if (!it.isSuccessful) {
-                            httpFailure(it.code)
-                        } else {
-                            try {
-                                val text = it.body?.string().orEmpty()
-                                if (text.isBlank()) invalidResponse() else BackendResult.Success(text)
-                            } catch (error: IOException) {
-                                networkFailure(error)
+                                AttemptOutcome.Failure(invalidResponse(), RequestFailureStage.HTTP_STATUS, "invalid_response")
                             }
                         }
                     }

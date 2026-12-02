@@ -35,6 +35,7 @@ async def test_authenticated_status_reports_identity_without_a_model_call(state:
     assert response.status_code == 200
     assert response.json() == {
         "build": build_info.get_build_info().model_dump(),
+        "node": "gcp",
         "provider_status": "not_checked",
     }
     state.genai_client.aio.interactions.create.assert_not_called()

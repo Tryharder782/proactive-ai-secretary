@@ -564,6 +564,7 @@ async def record_usage_event(
     input_preview: str | None = None,
     output_preview: str | None = None,
     tool_details: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    background_tasks: Any | None = None,
 ) -> UsageEventRecord | None:
     if user_id is None:
         return None
@@ -613,7 +614,11 @@ async def record_usage_event(
         output_preview=clean_output_preview,
         tool_details=norm_tool_details,
     )
-    await write_usage_event(_resolve_pool(state_or_pool), record)
+    pool = _resolve_pool(state_or_pool)
+    if background_tasks is not None and callable(getattr(background_tasks, "add_task", None)):
+        background_tasks.add_task(write_usage_event, pool, record)
+    else:
+        await write_usage_event(pool, record)
     return record
 
 

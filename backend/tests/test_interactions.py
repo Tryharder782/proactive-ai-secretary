@@ -96,6 +96,7 @@ async def test_orchestrator_tool_rounds_and_chaining(
     script.append(final)
     client = FakeLLMClient(script)
     state.genai_client = client
+    state.settings.orchestrator_fast_confirm_enabled = False
     repo = Mock(
         get_persona_and_active_slice=AsyncMock(return_value=(persona, "[]")),
         create_task_record=AsyncMock(return_value=TASK_ID),
@@ -129,15 +130,16 @@ async def test_orchestrator_tool_rounds_and_chaining(
     assert repo.create_task_record.await_count == rounds
     repo.append_episodic_log.assert_awaited_once()
     assert len(client.requests) == rounds + 1
+    expected_thinking = "medium" if deep else "low"
     initial = client.requests[0]
     assert initial["previous_interaction_id"] == "resume-0"
-    assert initial["generation_config"] == {"thinking_level": "medium", "temperature": 0.3}
+    assert initial["generation_config"] == {"thinking_level": expected_thinking, "temperature": 0.3}
     assert "ACTIVE_TASKS_36H" not in initial["system_instruction"]
     assert "ACTIVE_TASKS_36H" in initial["input"]
     assert all("messages" not in request for request in client.requests)
     for index, request in enumerate(client.requests[1:]):
         assert request["previous_interaction_id"] == f"turn-{index}"
-        assert request["generation_config"]["thinking_level"] == "medium"
+        assert request["generation_config"]["thinking_level"] == expected_thinking
         assert len(request["input"]) == 1
         result = request["input"][0]
         assert result["type"] == "function_result"
@@ -346,11 +348,13 @@ async def test_tool_round_cap_rejects_pending_calls_without_extra_side_effects(
 ) -> None:
     app, repo = tool_app
     state.settings.max_tool_rounds = limit
+    state.settings.orchestrator_fast_confirm_enabled = False
     script = [
         {"id": f"turn-{i}", "status": "requires_action", "steps": [task_call(f"call-{i}", f"Сети {i}")]} for i in range(limit + 1)
     ] + [completed("limit-closed", "Не следует использовать этот ответ как подтверждение.")]
     client = FakeLLMClient(script)
     state.genai_client = client
+    state.settings.orchestrator_fast_confirm_enabled = False
     response = await post_tool_turn(app)
     assert response.status_code == 200
     body = response.json()
@@ -391,6 +395,7 @@ async def test_tool_errors_are_returned_to_model_and_batch_continues(
         ]
     )
     state.genai_client = client
+    state.settings.orchestrator_fast_confirm_enabled = False
     response = await post_tool_turn(app)
     assert response.status_code == 200
     assert len(response.json()["executed_actions"]) == 1
@@ -429,6 +434,7 @@ async def test_dispatcher_background_job_is_scheduled_by_rest(
         ]
     )
     state.genai_client = client
+    state.settings.orchestrator_fast_confirm_enabled = False
     response = await post_tool_turn(app)
     assert response.status_code == 200
     worker.assert_awaited_once()

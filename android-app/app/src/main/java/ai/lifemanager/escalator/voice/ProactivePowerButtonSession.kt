@@ -409,10 +409,8 @@ class ProactivePowerButtonSession(
         textBusyState.value = true
         textToolBadgeState.value = null
         textToolFailedState.value = false
-        val restClient = MainActivity.restClientFactory?.invoke() ?: BackendOrchestratorRestClient(
-            baseUrl = AppConfig.backendBaseUrl,
-            deviceToken = AppConfig.deviceApiToken
-        )
+        val restClient = MainActivity.restClientFactory?.invoke()
+            ?: BackendOrchestratorRestClient.adaptive(AppConfig.deviceApiToken)
         val requestGen = openGeneration
         textJob = viewLifecycleOwner.lifecycleScope.launch {
             try {

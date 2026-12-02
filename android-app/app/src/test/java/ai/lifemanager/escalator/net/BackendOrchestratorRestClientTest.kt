@@ -1243,4 +1243,88 @@ class BackendOrchestratorRestClientTest {
         assertEquals("DELETE", delReq.method)
         assertEquals("/prefix/api/v1/finance/transactions/$txId", delReq.path)
     }
+
+    @Test
+    fun adaptiveClientFailsOverCleanlyOn502AndConnectFailureWithoutReplayingTimedOutPost() = runBlocking {
+        val pcServer = MockWebServer()
+        val gcpServer = MockWebServer()
+        pcServer.start()
+        gcpServer.start()
+        try {
+            val events = mutableListOf<String>()
+            val fastHttp = OkHttpClient.Builder()
+                .connectTimeout(1, TimeUnit.SECONDS)
+                .readTimeout(250, TimeUnit.MILLISECONDS)
+                .retryOnConnectionFailure(false)
+                .followRedirects(false)
+                .build()
+            val provider = object : RouterEndpointProvider {
+                override fun candidatesFor(path: String, forceFallbackOnly: Boolean): List<RouteCandidate> = listOf(
+                    RouteCandidate(BackendNode.PC, pcServer.url("/").toString().trimEnd('/')),
+                    RouteCandidate(BackendNode.GCP, gcpServer.url("/").toString().trimEnd('/'))
+                )
+
+                override fun recordSuccess(node: BackendNode, latencyMs: Long?) {
+                    events.add("ok:${node.id}")
+                }
+
+                override fun recordPcFailure(reason: String) {
+                    events.add("pc_fail:$reason")
+                }
+            }
+            val adaptive = BackendOrchestratorRestClient(
+                baseUrl = gcpServer.url("/").toString().trimEnd('/'),
+                deviceToken = token,
+                callFactory = fastHttp,
+                routeProvider = provider
+            )
+
+            // 1. POST receives 502 from PC -> safely fails over to GCP with a fresh MutationBody
+            pcServer.enqueue(MockResponse().setResponseCode(502))
+            gcpServer.enqueue(MockResponse().setBody(valid))
+            val r1 = adaptive.sendVoiceTurn("Создай задачу", TriggerSource.TEXT_INPUT) {} as BackendResult.Success
+            assertEquals("Готово", r1.value.spokenReply)
+            assertEquals(1, pcServer.requestCount)
+            assertEquals(1, gcpServer.requestCount)
+            assertEquals(listOf("pc_fail:HTTP 502", "ok:gcp"), events)
+            val fallbackBody = gcpServer.takeRequest().body.readUtf8()
+            assertTrue(fallbackBody.contains("Создай задачу"))
+
+            // 2. POST stalls reading response after PC accepted request -> must NOT double-submit to GCP!
+            events.clear()
+            pcServer.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val r2 = adaptive.sendVoiceTurn("Оплатил кофе", TriggerSource.TEXT_INPUT) {}
+            assertTrue(r2 is BackendResult.Failure)
+            assertEquals(1, gcpServer.requestCount)
+            assertTrue(events.single().startsWith("pc_fail:"))
+
+            // 3. Shutdown PC port -> ConnectException fails over to GCP even for POST
+            events.clear()
+            val deadPortUrl = pcServer.url("/").toString().trimEnd('/')
+            pcServer.shutdown()
+            gcpServer.enqueue(MockResponse().setBody(valid))
+            val providerWithDeadPc = object : RouterEndpointProvider {
+                override fun candidatesFor(path: String, forceFallbackOnly: Boolean) = listOf(
+                    RouteCandidate(BackendNode.PC, deadPortUrl),
+                    RouteCandidate(BackendNode.GCP, gcpServer.url("/").toString().trimEnd('/'))
+                )
+                override fun recordSuccess(node: BackendNode, latencyMs: Long?) { events.add("ok:${node.id}") }
+                override fun recordPcFailure(reason: String) { events.add("pc_fail:$reason") }
+            }
+            val adaptiveDead = BackendOrchestratorRestClient(
+                baseUrl = gcpServer.url("/").toString().trimEnd('/'),
+                deviceToken = token,
+                callFactory = fastHttp,
+                routeProvider = providerWithDeadPc
+            )
+            val r3 = adaptiveDead.sendVoiceTurn("Отбой", TriggerSource.TEXT_INPUT) {} as BackendResult.Success
+            assertEquals("Готово", r3.value.spokenReply)
+            assertEquals(2, gcpServer.requestCount)
+            assertTrue(events.first().startsWith("pc_fail:"))
+            assertEquals("ok:gcp", events.last())
+        } finally {
+            runCatching { pcServer.shutdown() }
+            runCatching { gcpServer.shutdown() }
+        }
+    }
 }

@@ -37,7 +37,10 @@ class GeminiLiveAudioClient(
     private val nanoTime: () -> Long = System::nanoTime,
     private val lockedTaskId: String? = null,
     private val speechGate: SpeechStreamGate? = null,
-    private val syncAttachedImage: (suspend (sessionId: String, image: AttachedImagePayload?) -> Boolean)? = null
+    private val syncAttachedImage: (suspend (sessionId: String, image: AttachedImagePayload?) -> Boolean)? = null,
+    private val fallbackWsUrl: String? = null,
+    private val onActiveWsUrlChanged: ((String) -> Unit)? = null,
+    private val onPrimaryConnectionFailed: ((String) -> Unit)? = null
 ) : LiveConnection {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -56,6 +59,8 @@ class GeminiLiveAudioClient(
     private var retryJob: Job? = null
     private var retries = 0
     private var pendingAttachedImage: AttachedImagePayload? = null
+    @Volatile
+    private var activeWsUrl: String = backendWsUrl
 
     override fun start() {
         val job = synchronized(lock) {
@@ -353,8 +358,10 @@ class GeminiLiveAudioClient(
             if (retry) "Повторное подключение ($retries/${retryDelaysMs.size})…" else "Подключаю голосовую связь…")
         currentCoroutineContext().ensureActive()
         if (!current(next)) return
+        val targetBaseWs = activeWsUrl
+        onActiveWsUrlChanged?.invoke(targetBaseWs)
         val wsUrl = buildString {
-            append(backendWsUrl.trimEnd('/'))
+            append(targetBaseWs.trimEnd('/'))
             append("/ws/v1/live-voice")
             val taskId = lockedTaskId?.takeIf { it.isNotBlank() }
             if (taskId != null) {
@@ -401,11 +408,19 @@ class GeminiLiveAudioClient(
     private suspend fun lost(old: Attempt, status: Int?) {
         synchronized(lock) { if (!isCurrent(old)) return; connected.value = false }
         old.close(false)
-        if (status in setOf(401, 403)) end(LiveConnectionState.Phase.ERROR, "Сервер отклонил доступ. Проверьте токен устройства.")
-        else if (status != null && status in 400..499 && status !in setOf(408, 429))
+        val fb = fallbackWsUrl?.takeIf { it.isNotBlank() && !it.equals(activeWsUrl, ignoreCase = true) }
+        if (!old.ready.get() && fb != null && status !in setOf(401, 403)) {
+            activeWsUrl = fb
+            onPrimaryConnectionFailed?.invoke("http_${status ?: "network"}")
+            publish(old, LiveConnectionState.Phase.RECONNECTING, "Подключаю резервный сервер…", allowClosedAttempt = true)
+            retryJob = scope.launch { delay(50); offer(Signal.Retry(old), allowClosedAttempt = true) }
+        } else if (status in setOf(401, 403)) {
+            end(LiveConnectionState.Phase.ERROR, "Сервер отклонил доступ. Проверьте токен устройства.")
+        } else if (status != null && status in 400..499 && status !in setOf(408, 429)) {
             end(LiveConnectionState.Phase.ERROR, "Голосовой сервер отклонил подключение (HTTP $status).")
-        else if (retries >= retryDelaysMs.size) end(LiveConnectionState.Phase.ERROR, "Связь потеряна. Автоматические попытки закончились; проверьте интернет и подключитесь снова.")
-        else {
+        } else if (retries >= retryDelaysMs.size) {
+            end(LiveConnectionState.Phase.ERROR, "Связь потеряна. Автоматические попытки закончились; проверьте интернет и подключитесь снова.")
+        } else {
             val delayMs = retryDelaysMs[retries++]
             publish(old, LiveConnectionState.Phase.RECONNECTING, "Связь потеряна. Повторное подключение ($retries/${retryDelaysMs.size})…", allowClosedAttempt = true)
             retryJob = scope.launch { delay(delayMs); offer(Signal.Retry(old), allowClosedAttempt = true) }
