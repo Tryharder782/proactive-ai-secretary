@@ -403,3 +403,78 @@ async def lookup_weather(
             "error_type": error_type,
             "message": "Свежий прогноз сейчас недоступен. Попробуйте позже.",
         }
+
+
+async def lookup_daily_weather_by_coords(
+    latitude: float,
+    longitude: float,
+    date_iso: str,
+    user_timezone: ZoneInfo,
+    *,
+    timeout_s: float = 3.0,
+) -> dict[str, Any] | None:
+    """Compact daily weather summary for commute planning; falls back to MET Norway on Open-Meteo error."""
+    params = {
+        "latitude": f"{latitude:.5f}",
+        "longitude": f"{longitude:.5f}",
+        "timezone": user_timezone.key,
+        "start_date": date_iso,
+        "end_date": date_iso,
+        "daily": "temperature_2m_min,temperature_2m_max,precipitation_probability_max,weather_code",
+    }
+    url = "https://api.open-meteo.com/v1/forecast?" + urlencode(params)
+    try:
+        async with asyncio.timeout(min(1.5, timeout_s)):
+            payload = await read_json(url)
+        daily = DailyForecast.model_validate(payload["daily"])
+        if daily.time != [date_iso]:
+            raise ValueError("Missing forecast day")
+        low = float(daily.temperature_2m_min[0])
+        high = float(daily.temperature_2m_max[0])
+        rain = daily.precipitation_probability_max[0]
+        code = int(daily.weather_code[0])
+        rain_warning = bool((rain is not None and rain >= 50) or code >= 51)
+        return {
+            "date": date_iso,
+            "temperature_min_c": low,
+            "temperature_max_c": high,
+            "precipitation_probability_percent": rain,
+            "wmo_weather_code": code,
+            "rain_warning": rain_warning,
+            "source": "Open-Meteo",
+        }
+    except (OSError, TimeoutError, ValueError, KeyError, TypeError, ValidationError):
+        pass
+
+    met_url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?" + urlencode(
+        {"lat": f"{latitude:.4f}", "lon": f"{longitude:.4f}"}
+    )
+    try:
+        async with asyncio.timeout(max(2.0, timeout_s)):
+            met_payload = await read_json(met_url)
+        parsed = _parse_met_norway_forecast(
+            met_payload,
+            Location(id=0, name="", latitude=latitude, longitude=longitude),
+            date_iso,
+            user_timezone,
+            date_iso,
+            met_url,
+        )
+        precip_mm = parsed.get("precipitation_mm")
+        symbol = str(parsed.get("weather_symbol") or "").lower()
+        rain_warning = bool(
+            (isinstance(precip_mm, (int, float)) and precip_mm >= 1.0)
+            or any(tok in symbol for tok in ("rain", "sleet", "snow", "thunder", "shower"))
+        )
+        return {
+            "date": date_iso,
+            "temperature_min_c": parsed["temperature_min_c"],
+            "temperature_max_c": parsed["temperature_max_c"],
+            "precipitation_probability_percent": None,
+            "precipitation_mm": precip_mm,
+            "weather_symbol": parsed.get("weather_symbol"),
+            "rain_warning": rain_warning,
+            "source": "MET Norway (api.met.no)",
+        }
+    except (OSError, TimeoutError, ValueError, KeyError, TypeError, ValidationError):
+        return None

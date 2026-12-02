@@ -26,10 +26,17 @@ from app.schemas.tools import (
     CreateTaskArgs,
     DelegateHomeworkWorkerArgs,
     EscalationLevelEnum,
+    ListScheduleArgs,
+    LookupPlaceInfoArgs,
+    ManageIdeasArgs,
+    ManageSavedPlaceArgs,
+    PlanCommuteArgs,
     PlanScheduleArgs,
+    ReadWebpageArgs,
     RescheduleTaskArgs,
     SaveIdeaArgs,
     SearchMemoryArgs,
+    SearchWebArgs,
     SpawnStudySubagentArgs,
     SyncAndroidAlarmStateArgs,
     UpdatePersonaProfileArgs,
@@ -47,6 +54,8 @@ from app.services.task_dedupe import (
 )
 from app.services.task_schedule import normalize_task_time
 from app.services.timer_labels import creation_labels, cancellation_label
+from app.services import transit, web_tools
+from app.services.transit import plan_commute_trip, resolve_place_for_save
 from app.services.questions import answer_question
 from app.services.usage import UsageMeter
 from app.workers.homework import run_background_homework_worker
@@ -191,6 +200,7 @@ async def _try_merge_or_deduplicate_task(
         or effective_parsed.category.value != cand.category
         or schedule_changed
         or parsed.deadline_iso is not None
+        or parsed.location is not None
         or effective_parsed.duration_min != cand.duration_min
         or effective_parsed.escalation_level.value != cand.escalation_level
         or (effective_parsed.fallback_action is not None and effective_parsed.fallback_action != cand.fallback_action)
@@ -203,6 +213,7 @@ async def _try_merge_or_deduplicate_task(
             category=effective_parsed.category if effective_parsed.category.value != cand.category else None,
             scheduled_at_iso=effective_iso if schedule_changed else None,
             deadline_iso=parsed.deadline_iso,
+            location=parsed.location,
             duration_min=effective_parsed.duration_min if effective_parsed.duration_min != cand.duration_min else None,
             escalation_level=effective_parsed.escalation_level
             if effective_parsed.escalation_level.value != cand.escalation_level
@@ -425,6 +436,13 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         "spawn_study_subagent",
         "search_memory",
         "save_idea",
+        "manage_ideas",
+        "list_schedule",
+        "lookup_place_info",
+        "search_web",
+        "read_webpage",
+        "plan_commute",
+        "manage_saved_place",
     }
     if name not in known:
         return ToolOutcome({"error": "unknown_tool", "message": "Неизвестная команда.", "name": name}, is_error=True)
@@ -820,6 +838,205 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             "title": saved["title"],
             **({"tag": saved["tag"]} if saved.get("tag") else {}),
         }
+
+    elif name == "manage_ideas":
+        parsed = ManageIdeasArgs.model_validate(args)
+        if parsed.action == "save":
+            assert parsed.title is not None
+            saved = await ctx.repo.create_idea_record(
+                ctx.user_id,
+                title=parsed.title,
+                body=parsed.body,
+                tag=parsed.tag,
+            )
+            outcome.payload = {
+                "status": "idea_saved",
+                "idea_id": saved["id"],
+                "title": saved["title"],
+                **({"tag": saved["tag"]} if saved.get("tag") else {}),
+            }
+        else:
+            ideas = await ctx.repo.list_ideas(
+                ctx.user_id,
+                include_archived=parsed.include_archived,
+                query=parsed.query,
+                tag=parsed.tag,
+                limit=25,
+            )
+            outcome.payload = {"status": "ok", "count": len(ideas), "ideas": ideas}
+
+    elif name == "list_schedule":
+        from datetime import date as _date
+
+        parsed = ListScheduleArgs.model_validate(args)
+        tz = ctx.persona.timezone_info
+        start_d = _date.fromisoformat(parsed.start_date_iso) if parsed.start_date_iso else datetime.now(tz).date()
+        end_d = _date.fromisoformat(parsed.end_date_iso) if parsed.end_date_iso else (start_d + timedelta(days=6))
+        if end_d < start_d:
+            raise ValueError("end_date_iso must not precede start_date_iso")
+        items = await ctx.repo.list_schedule_range(
+            ctx.user_id,
+            start_date=start_d,
+            end_date=end_d,
+            owner_timezone=tz,
+            include_routines=parsed.include_routines,
+            include_completed=parsed.include_completed,
+            category=parsed.category.value if parsed.category else None,
+        )
+        outcome.payload = {
+            "status": "ok",
+            "timezone": tz.key,
+            "start_date": start_d.isoformat(),
+            "end_date": end_d.isoformat(),
+            "count": len(items),
+            "items": items,
+        }
+
+    elif name == "lookup_place_info":
+        parsed = LookupPlaceInfoArgs.model_validate(args)
+        lat, lon, hint = 35.664, 138.575, "Кофу, Яманаси"
+        if parsed.near:
+            places_fn = _optional_repo_method(ctx.repo, "list_saved_places")
+            saved_places = await places_fn(ctx.user_id) if places_fn is not None else []
+            geo = await transit.geocode_place(parsed.near, saved_places=saved_places, timeout_s=3.0)
+            if geo.get("status") == "ok":
+                place = geo["place"]
+                lat, lon, hint = place.latitude, place.longitude, place.label
+            else:
+                hint = parsed.near
+        try:
+            async with asyncio.timeout(20):
+                outcome.payload = await web_tools.lookup_place_info(
+                    parsed.query,
+                    ctx.state,
+                    latitude=lat,
+                    longitude=lon,
+                    location_hint=hint,
+                    now_local=datetime.now(ctx.persona.timezone_info),
+                    parent_meter=ctx.usage_meter,
+                )
+        except TimeoutError:
+            return ToolOutcome(
+                {"error": "place_lookup_timeout", "message": "Google Maps не ответил вовремя."},
+                is_error=True,
+            )
+
+    elif name == "search_web":
+        parsed = SearchWebArgs.model_validate(args)
+        try:
+            async with asyncio.timeout(25):
+                outcome.payload = await web_tools.search_web(
+                    parsed.query,
+                    ctx.state,
+                    ctx.persona.timezone_info,
+                    now_local=datetime.now(ctx.persona.timezone_info),
+                    parent_meter=ctx.usage_meter,
+                )
+        except TimeoutError:
+            return ToolOutcome(
+                {"error": "search_timeout", "message": "Поиск не ответил вовремя."},
+                is_error=True,
+            )
+
+    elif name == "read_webpage":
+        parsed = ReadWebpageArgs.model_validate(args)
+        try:
+            async with asyncio.timeout(10):
+                outcome.payload = await web_tools.read_webpage(
+                    parsed.url,
+                    focus=parsed.focus,
+                    timeout_s=ctx.state.settings.transit_http_timeout_seconds,
+                )
+        except TimeoutError:
+            return ToolOutcome(
+                {"error": "webpage_timeout", "message": "Страница не загрузилась вовремя."},
+                is_error=True,
+            )
+
+    elif name == "plan_commute":
+        parsed = PlanCommuteArgs.model_validate(args)
+        tz = ctx.persona.timezone_info
+        now_local = datetime.now(tz)
+        if parsed.date_iso is not None:
+            from datetime import date as _date, time as _time
+
+            target_day = _date.fromisoformat(parsed.date_iso)
+            anchor_local = datetime.combine(target_day, _time(0, 0), tzinfo=tz)
+        elif parsed.window_start_iso is not None:
+            anchor_local = datetime.fromisoformat(normalize_task_time(parsed.window_start_iso, tz))
+        else:
+            anchor_local = now_local
+        w_start_iso = (
+            normalize_task_time(parsed.window_start_iso, tz) if parsed.window_start_iso is not None else None
+        )
+        w_end_iso = normalize_task_time(parsed.window_end_iso, tz) if parsed.window_end_iso is not None else None
+        snapshot = await _fetch_planning_snapshot(ctx, anchor_local.astimezone(timezone.utc))
+        places_fn = _optional_repo_method(ctx.repo, "list_saved_places")
+        saved_places = await places_fn(ctx.user_id) if places_fn is not None else []
+        settings = ctx.state.settings
+        outcome.payload = await plan_commute_trip(
+            ctx.persona,
+            snapshot,
+            destination=parsed.destination,
+            destination_query_ja=parsed.destination_query_ja,
+            origin=parsed.origin,
+            origin_query_ja=parsed.origin_query_ja,
+            date_iso=parsed.date_iso,
+            errand_duration_min=parsed.errand_duration_min,
+            round_trip=parsed.round_trip,
+            window_start_iso=w_start_iso,
+            window_end_iso=w_end_iso,
+            include_trains_only=parsed.include_trains_only,
+            saved_places=saved_places,
+            odpt_api_key=settings.odpt_api_key.get_secret_value(),
+            odpt_base_url=settings.odpt_api_base_url,
+            repo=ctx.repo,
+            now_local=now_local,
+            timeout_s=settings.transit_http_timeout_seconds,
+        )
+
+    elif name == "manage_saved_place":
+        parsed = ManageSavedPlaceArgs.model_validate(args)
+        if parsed.action == "list":
+            places = await ctx.repo.list_saved_places(ctx.user_id)
+            outcome.payload = {"status": "ok", "places": places}
+        elif parsed.action == "delete":
+            assert parsed.alias is not None
+            deleted = await ctx.repo.delete_saved_place(ctx.user_id, alias=parsed.alias)
+            outcome.payload = (
+                {"status": "deleted", "alias": parsed.alias}
+                if deleted
+                else {"status": "not_found", "alias": parsed.alias, "message": "Место с таким именем не найдено."}
+            )
+        else:
+            assert parsed.alias is not None
+            resolved = await resolve_place_for_save(
+                alias=parsed.alias,
+                label=parsed.label,
+                query=parsed.query,
+                query_ja=parsed.query_ja,
+                latitude=parsed.latitude,
+                longitude=parsed.longitude,
+                nearest_station=parsed.nearest_station,
+                timeout_s=ctx.state.settings.transit_http_timeout_seconds,
+            )
+            if resolved["status"] != "ok":
+                outcome.payload = resolved
+                if outcome.action is None:
+                    outcome.action = {"tool": name, "result": outcome.payload}
+                return outcome
+            saved_place = await ctx.repo.upsert_saved_place(
+                ctx.user_id,
+                alias=parsed.alias,
+                label=resolved["label"],
+                latitude=resolved["latitude"],
+                longitude=resolved["longitude"],
+                query_ja=resolved["query_ja"],
+                nearest_station=resolved["nearest_station"],
+                walk_to_station_min=parsed.walk_to_station_min,
+                is_default_origin=parsed.is_default_origin,
+            )
+            outcome.payload = {"status": "saved", "place": saved_place}
 
     if outcome.action is None:
         outcome.action = {"tool": name, "result": outcome.payload}

@@ -173,13 +173,18 @@ sealed interface LiveToolAction {
                             Other(event.name)
                         }
                     }
-                    "save_idea" -> {
-                        strings(event.result, "status", "idea_id", "title")
-                        require(event.result["status"]?.jsonPrimitive?.content == "idea_saved")
-                        val ideaId = event.result.getValue("idea_id").jsonPrimitive.content
-                        val title = event.result.getValue("title").jsonPrimitive.content
-                        require(ideaId.isNotBlank() && title.isNotBlank())
-                        IdeaSaved(ideaId = ideaId, title = title)
+                    "save_idea", "manage_ideas" -> {
+                        val status = (event.result["status"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                        if (event.name == "manage_ideas" && status != "idea_saved") {
+                            Other(event.name)
+                        } else {
+                            strings(event.result, "status", "idea_id", "title")
+                            require(status == "idea_saved")
+                            val ideaId = event.result.getValue("idea_id").jsonPrimitive.content
+                            val title = event.result.getValue("title").jsonPrimitive.content
+                            require(ideaId.isNotBlank() && title.isNotBlank())
+                            IdeaSaved(ideaId = ideaId, title = title)
+                        }
                     }
                     else -> Other(event.name)
                 }

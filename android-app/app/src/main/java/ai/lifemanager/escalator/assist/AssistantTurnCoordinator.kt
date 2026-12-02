@@ -8,6 +8,7 @@ import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -127,7 +128,13 @@ object AssistantTurnCoordinator {
         val toolNames = response.executedActions.mapNotNull { entry ->
             (entry["tool"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         }.toSet()
-        if ("save_idea" in toolNames && toolNames.size == 1) {
+        val ideaSaved = response.executedActions.any { entry ->
+            val toolName = (entry["tool"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            val status = ((entry["result"] as? JsonObject)?.get("status") as? JsonPrimitive)
+                ?.takeIf { it.isString }?.content
+            toolName == "save_idea" || (toolName == "manage_ideas" && status == "idea_saved")
+        }
+        if (ideaSaved && toolNames.size == 1) {
             return "Идея сохранена"
         }
         if ("reschedule_task" in toolNames && (response.alarmDirective != null || response.alarmDirectives.isNotEmpty())) {

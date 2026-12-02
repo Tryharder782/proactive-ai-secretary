@@ -234,4 +234,20 @@ class LiveProtocolTest {
                 is LiveToolAction.Other
         )
     }
+
+    @Test
+    fun manageIdeasParsesSaveAsIdeaSavedAndListAsOther() {
+        val saved = LiveToolAction.parse(
+            event("""{"status":"idea_saved","idea_id":"$task","title":"Аналитика затрат"}""", "manage_ideas"),
+            null
+        ) as LiveToolAction.IdeaSaved
+        assertEquals(task, saved.ideaId)
+        assertEquals("Аналитика затрат", saved.title)
+
+        val listed = LiveToolAction.parse(
+            event("""{"status":"ok","count":2,"ideas":[]}""", "manage_ideas"),
+            null
+        )
+        assertTrue(listed is LiveToolAction.Other)
+    }
 }

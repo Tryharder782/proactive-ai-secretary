@@ -1,10 +1,26 @@
+from datetime import date, datetime
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional, Self
 
-from pydantic import BaseModel, Field, StrictInt, model_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 
 from app.schemas.function_parameters import to_function_parameters
 from app.services.recurrence import normalize_recurrence_rule
+
+
+def normalize_date_only_iso(value: str | None) -> str | None:
+    """Normalize YYYY-MM-DD or full ISO datetime strings into YYYY-MM-DD."""
+    if value is None:
+        return None
+    s = value.strip()
+    if not s:
+        return None
+    if len(s) == 10:
+        return date.fromisoformat(s).isoformat()
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).date().isoformat()
+    except ValueError as exc:
+        raise ValueError("Expected ISO date YYYY-MM-DD") from exc
 
 # =============================================================================
 # 2. TOOL PARAMETER SCHEMAS FOR ORCHESTRATOR (`gemini-3.8-flash`)
@@ -72,6 +88,7 @@ class CreateTaskArgs(BaseModel):
         max_length=1500,
         description="Optional concise agent note for task details."
     )
+    location: Optional[str] = Field(default=None, max_length=120)
 
     @model_validator(mode="after")
     def validate_intent(self) -> Self:
@@ -80,6 +97,8 @@ class CreateTaskArgs(BaseModel):
         self.recurrence_rule = normalize_recurrence_rule(self.recurrence_rule)
         if isinstance(self.notes, str):
             self.notes = self.notes.strip() or None
+        if isinstance(self.location, str):
+            self.location = self.location.strip()[:120] or None
         if self.kind == "timer":
             if self.timer_seconds is None:
                 raise ValueError("timer_seconds is required for a timer")
@@ -311,6 +330,7 @@ class UpdateTaskArgs(BaseModel):
     fallback_action: Optional[str] = Field(default=None, max_length=300)
     recurrence_rule: Optional[str] = Field(default=None, max_length=64, description="Recurrence: daily, weekdays, mon,wed,fri, or every:Nd.")
     notes: Optional[str] = Field(default=None, max_length=1500, description="Optional concise agent note.")
+    location: Optional[str] = Field(default=None, max_length=120)
     allow_sleep_window: bool = Field(default=False, description="Allow sleep_window only on explicit emergency.")
 
     @model_validator(mode="after")
@@ -324,6 +344,8 @@ class UpdateTaskArgs(BaseModel):
                 raise ValueError("title must not be blank")
         if isinstance(self.notes, str):
             self.notes = self.notes.strip() or None
+        if isinstance(self.location, str):
+            self.location = self.location.strip()[:120] or None
         if isinstance(self.recurrence_rule, str):
             self.recurrence_rule = normalize_recurrence_rule(self.recurrence_rule)
         if not any(
@@ -338,6 +360,7 @@ class UpdateTaskArgs(BaseModel):
                 "fallback_action",
                 "recurrence_rule",
                 "notes",
+                "location",
             )
         ):
             raise ValueError("At least one field to update is required")
@@ -391,6 +414,101 @@ class SaveIdeaArgs(BaseModel):
         return self
 
 
+class ManageIdeasArgs(BaseModel):
+    action: Literal["save", "list"] = Field(default="save")
+    title: Optional[str] = Field(default=None, max_length=200)
+    body: str = Field(default="", max_length=4000)
+    tag: Optional[str] = Field(default=None, max_length=64)
+    query: Optional[str] = Field(default=None, max_length=120)
+    include_archived: bool = Field(default=False)
+
+    @model_validator(mode="after")
+    def normalize_fields(self) -> Self:
+        if isinstance(self.title, str):
+            self.title = " ".join(self.title.split()) or None
+        self.body = (self.body or "").strip()
+        if isinstance(self.tag, str):
+            self.tag = " ".join(self.tag.split())[:64] or None
+        if isinstance(self.query, str):
+            self.query = " ".join(self.query.split())[:120] or None
+        if self.action == "save" and not self.title:
+            raise ValueError("title is required for action='save'")
+        return self
+
+
+class ListScheduleArgs(BaseModel):
+    start_date_iso: Optional[str] = Field(default=None, max_length=40, description="YYYY-MM-DD")
+    end_date_iso: Optional[str] = Field(default=None, max_length=40, description="YYYY-MM-DD")
+    include_routines: bool = Field(default=True)
+    include_completed: bool = Field(default=False)
+    category: Optional[TaskCategoryEnum] = Field(default=None)
+
+    @field_validator("start_date_iso", "end_date_iso", mode="before")
+    @classmethod
+    def _normalize_dates(cls, v: Any) -> Any:
+        return normalize_date_only_iso(v) if isinstance(v, str) else v
+
+
+class LookupPlaceInfoArgs(BaseModel):
+    query: str = Field(..., min_length=1, max_length=200)
+    near: Optional[str] = Field(default=None, max_length=120)
+
+
+class SearchWebArgs(BaseModel):
+    query: str = Field(..., min_length=1, max_length=300)
+
+
+class ReadWebpageArgs(BaseModel):
+    url: str = Field(..., min_length=8, max_length=1000)
+    focus: Optional[str] = Field(default=None, max_length=160)
+
+
+class PlanCommuteArgs(BaseModel):
+    destination: str = Field(..., min_length=1, max_length=160)
+    destination_query_ja: Optional[str] = Field(default=None, max_length=160, description="Japanese POI name.")
+    origin: Optional[str] = Field(default=None, max_length=160)
+    origin_query_ja: Optional[str] = Field(default=None, max_length=160)
+    date_iso: Optional[str] = Field(default=None, max_length=40, description="YYYY-MM-DD")
+    errand_duration_min: StrictInt = Field(default=30, ge=5, le=240)
+    round_trip: bool = Field(default=True)
+    window_start_iso: Optional[str] = Field(default=None)
+    window_end_iso: Optional[str] = Field(default=None)
+    include_trains_only: bool = Field(default=False)
+
+    @field_validator("date_iso", mode="before")
+    @classmethod
+    def _normalize_date(cls, v: Any) -> Any:
+        return normalize_date_only_iso(v) if isinstance(v, str) else v
+
+
+class ManageSavedPlaceArgs(BaseModel):
+    action: Literal["save", "list", "delete"]
+    alias: Optional[str] = Field(default=None, max_length=64)
+    label: Optional[str] = Field(default=None, max_length=160)
+    query: Optional[str] = Field(default=None, max_length=200)
+    query_ja: Optional[str] = Field(default=None, max_length=200)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    nearest_station: Optional[Literal["sakaori", "kofu"]] = Field(default=None)
+    walk_to_station_min: Optional[StrictInt] = Field(default=None, ge=0, le=120)
+    is_default_origin: Optional[bool] = Field(default=None)
+
+    @model_validator(mode="after")
+    def validate_action(self) -> Self:
+        if isinstance(self.alias, str):
+            self.alias = " ".join(self.alias.casefold().split()) or None
+        if self.action == "save":
+            if not self.alias:
+                raise ValueError("alias is required for action='save'")
+            has_coords = self.latitude is not None and self.longitude is not None
+            has_query = bool((self.query or "").strip() or (self.query_ja or "").strip())
+            if not (has_coords or has_query or self.nearest_station is not None):
+                raise ValueError("Provide coordinates, query, or nearest_station for action='save'")
+        elif self.action == "delete" and not self.alias:
+            raise ValueError("alias is required for action='delete'")
+        return self
+
+
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {"type": "function", "name": "answer_question",
      "description": "Answer factual/general questions, fresh weather, or questions about an attached screen screenshot/image through Flash (Flash receives the attached image automatically). No actions, exams or homework; preserve explicit location.",
@@ -413,7 +531,8 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "description": (
             "Creates tasks or countdowns. Pure kitchen/wait timer without follow-up action: kind=timer, timer_seconds, category=life. "
             "Action reminder/alarm (laundry, chore, errand, even <1m or +N min): kind=task, scheduled_at_iso (with fullscreen_lock for hard locks). "
-            "Exam/test: study_exam, fullscreen_lock, deadline_iso=exam time, start eve before."
+            "Exam/test: study_exam, fullscreen_lock, deadline_iso=exam time, start eve before. "
+            "Before booking any off-site visit/errand (city hall, bank, clinic, shop, etc.), proactively verify opening hours (lookup_place_info/search_web) and transit (plan_commute) first."
         ),
         "parameters": to_function_parameters(CreateTaskArgs)
     },
@@ -469,9 +588,45 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     },
     {
         "type": "function",
-        "name": "save_idea",
-        "description": "Saves a freeform idea or thought to the owner's Ideas inbox without scheduling a task.",
-        "parameters": to_function_parameters(SaveIdeaArgs),
+        "name": "manage_ideas",
+        "description": "Saves ('save') or searches/lists ('list') thoughts in owner's Ideas inbox.",
+        "parameters": to_function_parameters(ManageIdeasArgs),
+    },
+    {
+        "type": "function",
+        "name": "list_schedule",
+        "description": "Lists tasks and recurring routines across any multi-day date range beyond 36h.",
+        "parameters": to_function_parameters(ListScheduleArgs),
+    },
+    {
+        "type": "function",
+        "name": "lookup_place_info",
+        "description": "Proactively check Google Maps opening hours, weekend/holiday schedule, and address before any off-site visit/errand (even if user didn't ask).",
+        "parameters": to_function_parameters(LookupPlaceInfoArgs),
+    },
+    {
+        "type": "function",
+        "name": "search_web",
+        "description": "Searches live web via Google Search for hours, special windows, prices, transit, or facts.",
+        "parameters": to_function_parameters(SearchWebArgs),
+    },
+    {
+        "type": "function",
+        "name": "read_webpage",
+        "description": "Fetches and reads text from an explicit public http/https webpage URL.",
+        "parameters": to_function_parameters(ReadWebpageArgs),
+    },
+    {
+        "type": "function",
+        "name": "plan_commute",
+        "description": "Proactively plan walk+JR Sakaori-Kofu trains, free windows, and weather for any off-site visit/errand (even if user didn't mention transit); returns leave_at_iso, total_trip_min, note & location.",
+        "parameters": to_function_parameters(PlanCommuteArgs),
+    },
+    {
+        "type": "function",
+        "name": "manage_saved_place",
+        "description": "Saves, lists, or deletes owner's places ('дом', 'кампус') and walk times.",
+        "parameters": to_function_parameters(ManageSavedPlaceArgs),
     },
 ]
 

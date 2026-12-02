@@ -317,6 +317,200 @@ abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
         }
     }
 
+    /**
+     * Evaluates free schedule windows against walking times and JR Sakaori-Kofu train departures.
+     * @param destination Destination place or address (e.g. Kofu City Hall).
+     * @param origin Optional origin alias or place; omit to use default home or previous task location.
+     * @param errandDurationMin Optional expected minutes at destination (5-240, default 30).
+     * @param dateIso Optional YYYY-MM-DD local date; omit for today.
+     * @return Russian commute recommendation with departure time, trains, and route notes.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun plan_commute(
+        destination: String,
+        origin: String? = null,
+        errandDurationMin: Int? = null,
+        dateIso: String? = null
+    ): String {
+        nonblank(destination, "Пункт назначения")
+        val duration = errandDurationMin ?: 30
+        if (duration !in 5..240) invalid("Время на дело должно быть от 5 до 240 минут.")
+        val originPart = origin?.trim()?.takeIf { it.isNotEmpty() }?.let { " от '$it'" } ?: ""
+        val datePart = dateIso?.trim()?.takeIf { it.isNotEmpty() }?.let { " на дату $it" } ?: ""
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Подбери лучшее время и поезд через plan_commute до '${destination.trim()}'$originPart$datePart (дело займёт $duration мин).",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Saves, lists, or deletes frequent places ('дом', 'кампус', 'зал') with walk times to JR stations.
+     * @param action One of save, list, or delete.
+     * @param alias Short place alias (required for save and delete).
+     * @param query Address or place name for OpenStreetMap lookup when saving.
+     * @param walkToStationMin Optional walking minutes from this place to the nearest station (0-120).
+     * @param isDefaultOrigin Whether this place is the owner's default departure point.
+     * @return Russian confirmation or list of saved places.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun manage_saved_place(
+        action: String,
+        alias: String? = null,
+        query: String? = null,
+        walkToStationMin: Int? = null,
+        isDefaultOrigin: Boolean? = null
+    ): String {
+        val cleanAction = action.trim().lowercase()
+        if (cleanAction !in setOf("save", "list", "delete")) {
+            invalid("Действие должно быть save, list или delete.")
+        }
+        if ((cleanAction == "save" || cleanAction == "delete") && alias.isNullOrBlank()) {
+            invalid("Укажите короткое имя места (alias).")
+        }
+        if (walkToStationMin != null && walkToStationMin !in 0..120) {
+            invalid("Время пешком до станции должно быть от 0 до 120 минут.")
+        }
+        val prompt = when (cleanAction) {
+            "list" -> "Покажи список моих сохранённых мест через manage_saved_place."
+            "delete" -> "Удали сохранённое место '${alias!!.trim()}' через manage_saved_place."
+            else -> buildString {
+                append("Сохрани место '${alias!!.trim()}' через manage_saved_place")
+                query?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" (адрес/запрос: $it)") }
+                walkToStationMin?.let { append(", пешком до станции $it мин") }
+                if (isDefaultOrigin == true) append(", сделать точкой выезда по умолчанию")
+                append(".")
+            }
+        }
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = prompt,
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Checks Google Maps opening hours, weekday/weekend schedule, and address for a place.
+     * @param query Place name or organization to look up.
+     * @param near Optional city or neighborhood bias.
+     * @return Russian summary of opening hours and address.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun lookup_place_info(query: String, near: String? = null): String {
+        nonblank(query, "Название места")
+        val nearPart = near?.trim()?.takeIf { it.isNotEmpty() }?.let { " рядом с '$it'" } ?: ""
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Проверь часы работы и адрес через lookup_place_info для '${query.trim()}'$nearPart.",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Searches the live web via Google Search for current hours, special windows, prices, or facts.
+     * @param query Concise search query.
+     * @return Russian answer grounded in search results.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun search_web(query: String): String {
+        nonblank(query, "Поисковый запрос")
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Найди актуальную информацию в интернете через search_web: ${query.trim()}",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Fetches and summarizes text from an explicit public http/https webpage URL.
+     * @param url Public http or https webpage URL.
+     * @param focus Optional topic keyword to prioritize on the page.
+     * @return Russian summary based on the fetched page.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun read_webpage(url: String, focus: String? = null): String {
+        nonblank(url, "Ссылка")
+        val focusPart = focus?.trim()?.takeIf { it.isNotEmpty() }?.let { " (интересует: $it)" } ?: ""
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Прочитай страницу через read_webpage: ${url.trim()}$focusPart",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Lists scheduled tasks and recurring routines across any date range beyond 36 hours.
+     * @param startDateIso Optional start YYYY-MM-DD date.
+     * @param endDateIso Optional end YYYY-MM-DD date.
+     * @param includeRoutines Whether to include recurring routines (default true).
+     * @return Russian summary of planned items in that range.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun list_schedule(
+        startDateIso: String? = null,
+        endDateIso: String? = null,
+        includeRoutines: Boolean? = null
+    ): String {
+        val rangePart = buildString {
+            startDateIso?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" с $it") }
+            endDateIso?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" по $it") }
+            if (includeRoutines == false) append(" без повторяющихся рутин")
+        }
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Покажи моё расписание через list_schedule$rangePart.",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
+    /**
+     * Saves ('save') or searches/lists ('list') thoughts in the owner's Ideas inbox.
+     * @param action Either save or list.
+     * @param title Idea title when saving.
+     * @param body Optional idea details when saving.
+     * @param tag Optional category tag.
+     * @param query Optional search query when listing.
+     * @return Russian confirmation or summary of matching ideas.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun manage_ideas(
+        action: String,
+        title: String? = null,
+        body: String? = null,
+        tag: String? = null,
+        query: String? = null
+    ): String {
+        val cleanAction = action.trim().lowercase()
+        if (cleanAction !in setOf("save", "list")) invalid("Действие должно быть save или list.")
+        if (cleanAction == "save") {
+            nonblank(title.orEmpty(), "Название идеи")
+            return save_idea(title!!.trim(), body, tag)
+        }
+        val filterPart = buildString {
+            query?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" по запросу '$it'") }
+            tag?.trim()?.takeIf { it.isNotEmpty() }?.let { append(" с тегом '$it'") }
+        }
+        val response = AndroidVoiceTurnClient.send(
+            context = applicationContext,
+            client = backendRestClient,
+            transcript = "Посмотри мои сохранённые идеи через manage_ideas (action=list)$filterPart.",
+            triggerSource = TriggerSource.POWER_BUTTON
+        )
+        return response.userMessage()
+    }
+
     private fun nonblank(value: String, field: String) {
         if (value.isBlank()) invalid("$field: значение не должно быть пустым.")
     }

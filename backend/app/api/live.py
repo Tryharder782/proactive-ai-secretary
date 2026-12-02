@@ -29,7 +29,9 @@ from app.services.timer_labels import CurrentRecognition, has_intelligible_words
 logger = logging.getLogger("proactive_ai_backend")
 router = APIRouter()
 DEVICE_RECEIPT_TIMEOUT_SECONDS = 3.0
-CANCELLABLE_READONLY_TOOLS = frozenset({"answer_question"})
+CANCELLABLE_READONLY_TOOLS = frozenset(
+    {"answer_question", "plan_commute", "lookup_place_info", "search_web", "read_webpage", "list_schedule"}
+)
 
 
 class LiveSessionImageRequest(BaseModel):

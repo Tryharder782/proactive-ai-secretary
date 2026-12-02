@@ -211,6 +211,21 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "IdeaDeleteResponse",
     ):
         actual["components"]["schemas"].pop(schema_name)
+    places_route = actual["paths"].pop("/api/v1/places")
+    assert places_route["get"]["security"] == [{"HTTPBearer": []}]
+    assert places_route["post"]["security"] == [{"HTTPBearer": []}]
+    place_item_route = actual["paths"].pop("/api/v1/places/{place_id}")
+    assert place_item_route["delete"]["security"] == [{"HTTPBearer": []}]
+    commute_route = actual["paths"].pop("/api/v1/commute/plan")["post"]
+    assert commute_route["security"] == [{"HTTPBearer": []}]
+    for schema_name in (
+        "SavedPlaceUpsertRequest",
+        "SavedPlaceItem",
+        "SavedPlacesListResponse",
+        "SavedPlaceDeleteResponse",
+        "CommutePlanRequest",
+    ):
+        actual["components"]["schemas"].pop(schema_name)
     subagent_model_prop = actual["components"]["schemas"]["ActiveSubagentSession"]["properties"]["model"]
     assert subagent_model_prop["default"] == "gemini-4-hydrogen"
     subagent_model_prop["default"] = "gemini-4-argon"

@@ -7,7 +7,7 @@ from app.build_info import BuildInfo
 from app.config import MODEL_SUBAGENT_TUTOR
 from app.schemas.attachments import ImageMimeType, MAX_IMAGE_BASE64_CHARS, validate_image_attachment
 from app.schemas.persona import UserPersonaState
-from app.schemas.tools import EscalationLevelEnum
+from app.schemas.tools import EscalationLevelEnum, normalize_date_only_iso
 from app.services.recurrence import normalize_recurrence_rule
 
 MAX_STUDY_MATERIAL_CHARS = 200_000
@@ -546,5 +546,76 @@ class IdeasListResponse(BaseModel):
 class IdeaDeleteResponse(BaseModel):
     id: str
     deleted: bool = True
+
+
+class SavedPlaceUpsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    alias: str = Field(..., min_length=1, max_length=64)
+    label: Optional[str] = Field(default=None, max_length=160)
+    query: Optional[str] = Field(default=None, max_length=200)
+    query_ja: Optional[str] = Field(default=None, max_length=200)
+    latitude: Optional[float] = Field(default=None, ge=-90, le=90)
+    longitude: Optional[float] = Field(default=None, ge=-180, le=180)
+    nearest_station: Optional[Literal["sakaori", "kofu"]] = None
+    walk_to_station_min: Optional[int] = Field(default=None, ge=0, le=120)
+    is_default_origin: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def validate_place_input(self) -> Self:
+        clean_alias = " ".join(self.alias.casefold().split())
+        if not clean_alias:
+            raise ValueError("alias must not be empty")
+        if len(clean_alias) > 64:
+            raise ValueError("alias exceeds 64 characters")
+        self.alias = clean_alias
+        has_coords = self.latitude is not None and self.longitude is not None
+        has_query = bool((self.query or "").strip() or (self.query_ja or "").strip())
+        if not (has_coords or has_query or self.nearest_station is not None):
+            raise ValueError("Provide coordinates, query/query_ja, or nearest_station")
+        return self
+
+
+class SavedPlaceItem(BaseModel):
+    id: str
+    alias: str
+    label: str
+    query_ja: Optional[str] = None
+    latitude: float
+    longitude: float
+    nearest_station: Optional[str] = None
+    walk_to_station_min: Optional[int] = None
+    is_default_origin: bool = False
+    created_at_iso: str
+    updated_at_iso: str
+
+
+class SavedPlacesListResponse(BaseModel):
+    items: List[SavedPlaceItem] = Field(default_factory=list)
+
+
+class SavedPlaceDeleteResponse(BaseModel):
+    id: str
+    deleted: bool = True
+
+
+class CommutePlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    destination: str = Field(..., min_length=1, max_length=160)
+    destination_query_ja: Optional[str] = Field(default=None, max_length=160)
+    origin: Optional[str] = Field(default=None, max_length=160)
+    origin_query_ja: Optional[str] = Field(default=None, max_length=160)
+    date_iso: Optional[str] = Field(default=None, max_length=40, description="YYYY-MM-DD")
+    errand_duration_min: int = Field(default=30, ge=5, le=240)
+    round_trip: bool = True
+    window_start_iso: Optional[str] = None
+    window_end_iso: Optional[str] = None
+    include_trains_only: bool = False
+
+    @field_validator("date_iso", mode="before")
+    @classmethod
+    def _normalize_date(cls, v: Any) -> Any:
+        return normalize_date_only_iso(v) if isinstance(v, str) else v
 
 

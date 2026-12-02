@@ -761,7 +761,7 @@ class MemoryRepository:
                     t.description AS notes,
                     t.agent_notes,
                     rs.notes AS anchor_notes,
-                    rs.location AS location,
+                    COALESCE(t.location, rs.location) AS location,
                     format_local_iso_minute(t.created_at, $2) AS created_at_local_iso,
                     t.completion_note,
                     t.actual_duration_min
@@ -854,7 +854,7 @@ class MemoryRepository:
                     t.description AS notes,
                     t.agent_notes,
                     rs.notes AS anchor_notes,
-                    rs.location AS location,
+                    COALESCE(t.location, rs.location) AS location,
                     format_local_iso_minute(t.created_at, $2) AS created_at_local_iso,
                     t.completion_note,
                     t.actual_duration_min
@@ -1044,9 +1044,9 @@ class MemoryRepository:
                     INSERT INTO tasks_state_machine (
                         user_id, title, category, status, scheduled_at, deadline,
                         duration_min, escalation_level, delegatable_to_ai, fallback_action, timer_seconds,
-                        recurrence_rule, recurring_anchor_id, occurrence_date, agent_notes
+                        recurrence_rule, recurring_anchor_id, occurrence_date, agent_notes, location
                     )
-                    VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, NULL, $11, $12, $13, $14)
+                    VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, NULL, $11, $12, $13, $14, $15)
                     ON CONFLICT (user_id, recurring_anchor_id, occurrence_date)
                     WHERE recurring_anchor_id IS NOT NULL AND occurrence_date IS NOT NULL
                     DO UPDATE SET
@@ -1061,6 +1061,7 @@ class MemoryRepository:
                         fallback_action = EXCLUDED.fallback_action,
                         recurrence_rule = EXCLUDED.recurrence_rule,
                         agent_notes = COALESCE(EXCLUDED.agent_notes, tasks_state_machine.agent_notes),
+                        location = COALESCE(EXCLUDED.location, tasks_state_machine.location),
                         cancelled_at = NULL,
                         cancellation_reason = NULL,
                         updated_at = NOW()
@@ -1080,6 +1081,7 @@ class MemoryRepository:
                     anchor_id,
                     anchor_d,
                     args.notes,
+                    args.location,
                 )
                 await self.ensure_recurring_tasks(
                     user_id,
@@ -1094,9 +1096,9 @@ class MemoryRepository:
                 INSERT INTO tasks_state_machine (
                     user_id, title, category, status, scheduled_at, deadline,
                     duration_min, escalation_level, delegatable_to_ai, fallback_action, timer_seconds,
-                    recurrence_rule, agent_notes
+                    recurrence_rule, agent_notes, location
                 )
-                VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, $11, $12, $13)
+                VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, $11, $12, $13, $14)
                 RETURNING id::text
                 """,
                 user_id,
@@ -1112,6 +1114,7 @@ class MemoryRepository:
                 args.timer_seconds,
                 args.recurrence_rule,
                 args.notes,
+                args.location,
             )
             return task_id
 
@@ -1329,7 +1332,7 @@ class MemoryRepository:
             duration_min, snooze_count, scheduled_at, deadline, escalation_level::text AS escalation_level,
             delegatable_to_ai, fallback_action, recurrence_rule, timer_seconds,
             completed_at, cancelled_at, actual_duration_min, check_in_at, recurring_anchor_id,
-            description, agent_notes
+            description, agent_notes, location
         """
         if task_id is not None:
             identifier = UUID(task_id)
@@ -1666,6 +1669,11 @@ class MemoryRepository:
                 if args is not None and args.notes is not None
                 else row["agent_notes"]
             )
+            new_location = (
+                args.location
+                if args is not None and args.location is not None
+                else row["location"]
+            )
 
             updated = await conn.fetchrow(
                 """
@@ -1686,6 +1694,7 @@ class MemoryRepository:
                     recurrence_rule = $10,
                     description = $12,
                     agent_notes = $13,
+                    location = $14,
                     updated_at = NOW()
                 WHERE id = $1 AND user_id = $2
                 RETURNING title, category::text AS category, status::text AS status, scheduled_at,
@@ -1705,6 +1714,7 @@ class MemoryRepository:
                 clear_deadline,
                 new_description,
                 new_agent_notes,
+                new_location,
             )
             if args is not None and args.recurrence_rule is not None and updated["recurrence_rule"]:
                 updated_local = updated["scheduled_at"].astimezone(owner_timezone)
@@ -2247,7 +2257,7 @@ class MemoryRepository:
             """
             SELECT id::text AS id, title, category::text AS category, local_start_time,
                    duration_min, recurrence_rule, escalation_level::text AS escalation_level,
-                   anchor_date
+                   anchor_date, location
             FROM recurring_schedules
             WHERE user_id = $1 AND is_active = TRUE
             ORDER BY local_start_time ASC, id ASC
@@ -2282,6 +2292,7 @@ class MemoryRepository:
                         "duration_min": anchor["duration_min"],
                         "escalation_level": anchor["escalation_level"],
                         "recurrence_rule": anchor["recurrence_rule"],
+                        "location": anchor["location"],
                     }
                 )
         return projected
@@ -2473,13 +2484,15 @@ class MemoryRepository:
         async with self.pool.acquire() as conn:
             active_rows = await conn.fetch(
                 """
-                SELECT id::text AS id, title, category::text AS category, scheduled_at, duration_min
-                FROM tasks_state_machine
-                WHERE user_id = $1
-                  AND timer_seconds IS NULL
-                  AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
-                  AND scheduled_at BETWEEN $2 AND $3
-                ORDER BY scheduled_at ASC, id ASC
+                SELECT t.id::text AS id, t.title, t.category::text AS category, t.scheduled_at, t.duration_min,
+                       COALESCE(t.location, rs.location) AS location
+                FROM tasks_state_machine t
+                LEFT JOIN recurring_schedules rs ON rs.id = t.recurring_anchor_id
+                WHERE t.user_id = $1
+                  AND t.timer_seconds IS NULL
+                  AND t.status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+                  AND t.scheduled_at BETWEEN $2 AND $3
+                ORDER BY t.scheduled_at ASC, t.id ASC
                 """,
                 user_id,
                 window_start,
@@ -2689,6 +2702,141 @@ class MemoryRepository:
             )
         return [dict(row) for row in rows]
 
+    async def list_schedule_range(
+        self,
+        user_id: UUID,
+        *,
+        start_date: date,
+        end_date: date,
+        owner_timezone: ZoneInfo,
+        include_routines: bool = True,
+        include_completed: bool = False,
+        category: str | None = None,
+        limit: int = 60,
+    ) -> list[dict[str, Any]]:
+        """Lists tasks (and optionally projected recurring routines) across any date range up to 31 days."""
+        day_names_ru = (
+            "понедельник",
+            "вторник",
+            "среда",
+            "четверг",
+            "пятница",
+            "суббота",
+            "воскресенье",
+        )
+        clamped_end = min(end_date, start_date + timedelta(days=30))
+        if clamped_end < start_date:
+            raise ValueError("end_date must not precede start_date")
+        clamped_limit = max(1, min(100, int(limit)))
+        window_start = datetime.combine(start_date, time(0, 0), tzinfo=owner_timezone).astimezone(timezone.utc)
+        window_end = datetime.combine(clamped_end + timedelta(days=1), time(0, 0), tzinfo=owner_timezone).astimezone(
+            timezone.utc
+        )
+        statuses = (
+            ("pending", "in_progress", "snoozed", "delegated", "completed")
+            if include_completed
+            else ("pending", "in_progress", "snoozed", "delegated")
+        )
+        async with self.pool.acquire() as conn:
+            routine_filter = "" if include_routines else "AND t.recurrence_rule IS NULL AND t.recurring_anchor_id IS NULL"
+            cat_filter = "AND t.category::text = $5" if category else ""
+            params: list[Any] = [user_id, window_start, window_end, list(statuses)]
+            if category:
+                params.append(category)
+            rows = await conn.fetch(
+                f"""
+                SELECT t.id::text AS id, t.title, t.category::text AS category, t.status::text AS status,
+                       t.scheduled_at, t.deadline, t.duration_min, t.recurrence_rule,
+                       t.recurring_anchor_id, COALESCE(t.location, rs.location) AS location
+                FROM tasks_state_machine t
+                LEFT JOIN recurring_schedules rs ON rs.id = t.recurring_anchor_id
+                WHERE t.user_id = $1
+                  AND t.timer_seconds IS NULL
+                  AND t.scheduled_at >= $2
+                  AND t.scheduled_at < $3
+                  AND t.status::text = ANY($4::text[])
+                  {routine_filter}
+                  {cat_filter}
+                ORDER BY t.scheduled_at ASC, t.id ASC
+                """,
+                *params,
+            )
+            combined: list[dict[str, Any]] = [dict(row) for row in rows]
+            if include_routines:
+                existing_all = await conn.fetch(
+                    """
+                    SELECT title, scheduled_at
+                    FROM tasks_state_machine
+                    WHERE user_id = $1
+                      AND timer_seconds IS NULL
+                      AND scheduled_at >= $2
+                      AND scheduled_at < $3
+                    """,
+                    user_id,
+                    window_start,
+                    window_end,
+                )
+                existing_keys = {
+                    (r["title"], r["scheduled_at"].astimezone(timezone.utc).replace(second=0, microsecond=0))
+                    for r in existing_all
+                }
+                projected = await self._project_recurring_schedules(conn, user_id, window_start, window_end)
+                for proj in projected:
+                    if category and proj["category"] != category:
+                        continue
+                    key = (proj["title"], proj["scheduled_at"].astimezone(timezone.utc).replace(second=0, microsecond=0))
+                    if key not in existing_keys:
+                        combined.append(
+                            {
+                                **proj,
+                                "status": "pending",
+                                "deadline": None,
+                                "recurring_anchor_id": proj.get("anchor_id"),
+                            }
+                        )
+
+        formatted: list[dict[str, Any]] = []
+        for item in combined:
+            raw_sched = item["scheduled_at"]
+            sched_dt = datetime.fromisoformat(raw_sched) if isinstance(raw_sched, str) else raw_sched
+            local_start = sched_dt.astimezone(owner_timezone)
+            if not (start_date <= local_start.date() <= clamped_end):
+                continue
+            dur = int(item.get("duration_min") or 45)
+            local_end = local_start + timedelta(minutes=dur)
+            raw_dl = item.get("deadline")
+            dl_iso = (
+                (datetime.fromisoformat(raw_dl) if isinstance(raw_dl, str) else raw_dl)
+                .astimezone(owner_timezone)
+                .isoformat(timespec="minutes")
+                if raw_dl is not None
+                else None
+            )
+            loc = item.get("location")
+            clean_loc = str(loc).strip() if isinstance(loc, str) and str(loc).strip() else None
+            formatted.append(
+                {
+                    "task_id": str(item["id"]),
+                    "title": str(item["title"]),
+                    "category": str(item["category"]),
+                    "status": str(item["status"]),
+                    "date": local_start.date().isoformat(),
+                    "day_of_week_ru": day_names_ru[local_start.weekday()],
+                    "start_hhmm": local_start.strftime("%H:%M"),
+                    "end_hhmm": local_end.strftime("%H:%M"),
+                    "duration_min": dur,
+                    "deadline_local_iso": dl_iso,
+                    "location": clean_loc,
+                    "is_routine": bool(item.get("recurrence_rule") or item.get("recurring_anchor_id")),
+                    "recurrence_rule": item.get("recurrence_rule"),
+                    "_sort_ts": local_start.timestamp(),
+                }
+            )
+        formatted.sort(key=lambda entry: (entry["_sort_ts"], entry["task_id"]))
+        for entry in formatted:
+            entry.pop("_sort_ts", None)
+        return formatted[:clamped_limit]
+
     async def append_episodic_log(
         self,
         user_id: UUID,
@@ -2698,17 +2846,25 @@ class MemoryRepository:
         embedding: Optional[List[float]] = None,
         task_id: Optional[str] = None,
     ) -> None:
+        resolved_task_id: UUID | None = None
+        if task_id:
+            try:
+                resolved_task_id = task_id if isinstance(task_id, UUID) else UUID(str(task_id))
+            except ValueError:
+                resolved_task_id = None
         async with self.pool.acquire() as conn:
             await conn.execute(
                 """
                 INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken, embedding)
                 VALUES ($1, $2::uuid, $3, $4, $5::jsonb, $6::vector)
                 """,
-            user_id,
-            raw_transcript,
-            json.dumps(system_action, ensure_ascii=False),
-            embedding,
-        )
+                user_id,
+                resolved_task_id,
+                event_type,
+                raw_transcript,
+                json.dumps(system_action, ensure_ascii=False),
+                embedding,
+            )
 
     @staticmethod
     def _serialize_idea_row(row: asyncpg.Record | dict[str, Any]) -> dict[str, Any]:
@@ -2772,19 +2928,34 @@ class MemoryRepository:
         user_id: UUID,
         *,
         include_archived: bool = True,
+        query: str | None = None,
+        tag: str | None = None,
+        limit: int = 100,
     ) -> list[dict[str, Any]]:
         """Lists ideas belonging to the authenticated user, pinned first then newest."""
-        where_archived = "" if include_archived else "AND archived = FALSE"
+        filters = ["user_id = $1"]
+        params: list[Any] = [user_id]
+        if not include_archived:
+            filters.append("archived = FALSE")
+        if isinstance(tag, str) and tag.strip():
+            params.append(" ".join(tag.split()))
+            filters.append(f"LOWER(COALESCE(tag, '')) = LOWER(${len(params)})")
+        if isinstance(query, str) and query.strip():
+            escaped = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            params.append(f"%{escaped}%")
+            filters.append(f"(title ILIKE ${len(params)} ESCAPE '\\' OR body ILIKE ${len(params)} ESCAPE '\\')")
+        params.append(max(1, min(200, int(limit))))
+        where_clause = " AND ".join(filters)
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(
                 f"""
                 SELECT id, title, body, tag, pinned, archived, created_at, updated_at
                 FROM ideas_inbox
-                WHERE user_id = $1
-                  {where_archived}
+                WHERE {where_clause}
                 ORDER BY archived ASC, pinned DESC, updated_at DESC, id DESC
+                LIMIT ${len(params)}
                 """,
-                user_id,
+                *params,
             )
         return [self._serialize_idea_row(row) for row in rows]
 
@@ -2861,4 +3032,193 @@ class MemoryRepository:
                 user_id,
             )
         return deleted_id is not None
+
+    @staticmethod
+    def _serialize_saved_place_row(row: asyncpg.Record | dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": str(row["id"]),
+            "alias": row["alias"],
+            "label": row["label"],
+            "query_ja": row["query_ja"],
+            "latitude": float(row["latitude"]),
+            "longitude": float(row["longitude"]),
+            "nearest_station": row["nearest_station"],
+            "walk_to_station_min": int(row["walk_to_station_min"]) if row["walk_to_station_min"] is not None else None,
+            "is_default_origin": bool(row["is_default_origin"]),
+            "created_at_iso": row["created_at"].isoformat(),
+            "updated_at_iso": row["updated_at"].isoformat(),
+        }
+
+    async def list_saved_places(self, user_id: UUID) -> list[dict[str, Any]]:
+        """Lists frequent saved places for `user_id` (0 prompt tokens at rest)."""
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT id, alias, label, query_ja, latitude, longitude,
+                       nearest_station, walk_to_station_min, is_default_origin, created_at, updated_at
+                FROM saved_places
+                WHERE user_id = $1
+                ORDER BY is_default_origin DESC, alias ASC
+                """,
+                user_id,
+            )
+        return [self._serialize_saved_place_row(row) for row in rows]
+
+    async def upsert_saved_place(
+        self,
+        user_id: UUID,
+        *,
+        alias: str,
+        label: str,
+        latitude: float,
+        longitude: float,
+        query_ja: str | None = None,
+        nearest_station: str | None = None,
+        walk_to_station_min: int | None = None,
+        is_default_origin: bool | None = None,
+    ) -> dict[str, Any]:
+        """Creates or updates an owner-scoped saved place; enforces single default origin."""
+        clean_alias = " ".join(alias.strip().casefold().split())
+        if not clean_alias:
+            raise ValueError("alias must not be empty")
+        if len(clean_alias) > 64:
+            raise ValueError("alias exceeds 64 characters")
+        clean_label = " ".join(label.strip().split())
+        if not clean_label:
+            raise ValueError("label must not be empty")
+        clean_query_ja = " ".join(query_ja.strip().split())[:200] if isinstance(query_ja, str) and query_ja.strip() else None
+        clean_station = nearest_station.strip().lower()[:32] if isinstance(nearest_station, str) and nearest_station.strip() else None
+        default_flag = bool(is_default_origin) if is_default_origin is not None else clean_alias in {"дом", "home"}
+
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "INSERT INTO user_persona_state (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+                user_id,
+            )
+            if default_flag:
+                await conn.execute(
+                    """
+                    UPDATE saved_places
+                    SET is_default_origin = FALSE
+                    WHERE user_id = $1 AND alias <> $2 AND is_default_origin = TRUE
+                    """,
+                    user_id,
+                    clean_alias,
+                )
+            row = await conn.fetchrow(
+                """
+                INSERT INTO saved_places (
+                    user_id, alias, label, query_ja, latitude, longitude,
+                    nearest_station, walk_to_station_min, is_default_origin
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                ON CONFLICT (user_id, alias) DO UPDATE SET
+                    label = EXCLUDED.label,
+                    query_ja = COALESCE(EXCLUDED.query_ja, saved_places.query_ja),
+                    latitude = EXCLUDED.latitude,
+                    longitude = EXCLUDED.longitude,
+                    nearest_station = EXCLUDED.nearest_station,
+                    walk_to_station_min = COALESCE(EXCLUDED.walk_to_station_min, saved_places.walk_to_station_min),
+                    is_default_origin = EXCLUDED.is_default_origin,
+                    updated_at = NOW()
+                RETURNING id, alias, label, query_ja, latitude, longitude,
+                          nearest_station, walk_to_station_min, is_default_origin, created_at, updated_at
+                """,
+                user_id,
+                clean_alias,
+                clean_label[:160],
+                clean_query_ja,
+                float(latitude),
+                float(longitude),
+                clean_station,
+                int(walk_to_station_min) if walk_to_station_min is not None else None,
+                default_flag,
+            )
+        return self._serialize_saved_place_row(row)
+
+    async def delete_saved_place(
+        self,
+        user_id: UUID,
+        *,
+        place_id: UUID | None = None,
+        alias: str | None = None,
+    ) -> bool:
+        """Deletes one owner-scoped saved place by UUID or alias."""
+        if place_id is None and (not alias or not alias.strip()):
+            raise ValueError("Provide place_id or alias")
+        async with self.pool.acquire() as conn, conn.transaction():
+            if place_id is not None:
+                deleted_id = await conn.fetchval(
+                    "DELETE FROM saved_places WHERE id = $1 AND user_id = $2 RETURNING id",
+                    place_id,
+                    user_id,
+                )
+            else:
+                clean_alias = " ".join(alias.strip().casefold().split())
+                deleted_id = await conn.fetchval(
+                    "DELETE FROM saved_places WHERE user_id = $1 AND alias = $2 RETURNING id",
+                    user_id,
+                    clean_alias,
+                )
+        return deleted_id is not None
+
+    async def get_cached_timetable(
+        self,
+        corridor_key: str,
+        calendar_type: str,
+        *,
+        max_age_hours: int = 24,
+    ) -> dict[str, Any] | None:
+        """Returns cached departure list if present and younger than `max_age_hours`."""
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT departures_json, ride_minutes, source, fetched_at
+                FROM transit_timetable_cache
+                WHERE corridor_key = $1
+                  AND calendar_type = $2
+                  AND fetched_at >= NOW() - make_interval(hours => $3::int)
+                """,
+                corridor_key,
+                calendar_type,
+                max(1, int(max_age_hours)),
+            )
+        if not row:
+            return None
+        deps_raw = row["departures_json"]
+        deps = json.loads(deps_raw) if isinstance(deps_raw, str) else list(deps_raw or [])
+        return {
+            "departures": [str(item) for item in deps],
+            "ride_minutes": int(row["ride_minutes"]),
+            "source": row["source"],
+            "fetched_at": row["fetched_at"].isoformat(),
+        }
+
+    async def upsert_cached_timetable(
+        self,
+        corridor_key: str,
+        calendar_type: str,
+        *,
+        departures: list[str],
+        ride_minutes: int,
+        source: str,
+    ) -> None:
+        """Upserts corridor timetable snapshot in PostgreSQL cache."""
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO transit_timetable_cache (corridor_key, calendar_type, departures_json, ride_minutes, source, fetched_at)
+                VALUES ($1, $2, $3::jsonb, $4, $5, NOW())
+                ON CONFLICT (corridor_key, calendar_type) DO UPDATE SET
+                    departures_json = EXCLUDED.departures_json,
+                    ride_minutes = EXCLUDED.ride_minutes,
+                    source = EXCLUDED.source,
+                    fetched_at = NOW()
+                """,
+                corridor_key,
+                calendar_type,
+                json.dumps(list(departures), ensure_ascii=False),
+                int(ride_minutes),
+                source[:80],
+            )
 

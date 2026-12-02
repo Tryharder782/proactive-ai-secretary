@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     model_voice_live: str = MODEL_VOICE_LIVE
     model_voice_tts: str = MODEL_VOICE_TTS
     model_embedding: str = MODEL_EMBEDDING
-    max_tool_rounds: int = Field(default=5, ge=1)
+    max_tool_rounds: int = Field(default=8, ge=1)
     enable_reply_tts: bool = True
     device_tokens: dict[UUID, list[SecretStr]] = Field(default_factory=dict)
     internal_api_token: SecretStr = SecretStr("")
@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     artifact_cleanup_enabled: bool = True
     artifact_cleanup_grace_seconds: float = Field(default=86400, ge=60)
     artifact_cleanup_poll_seconds: float = Field(default=3600, ge=1)
+    odpt_api_key: SecretStr = SecretStr("")
+    odpt_api_base_url: str = "https://api.odpt.org/api/v4"
+    transit_http_timeout_seconds: float = Field(default=6.0, gt=0.5, le=20.0)
 
     @field_validator("artifact_directory")
     @classmethod

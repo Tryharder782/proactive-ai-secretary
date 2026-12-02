@@ -27,6 +27,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
 2. ПЛАНИРОВАНИЕ, ЗАБЫВЧИВОСТЬ И ПЕРЕНОС (`reschedule_task`):
    - Перед сложным слотом вызывай `plan_schedule`: учитывай конфликты, историю длительности, `daily_routine`, дедлайны и защиту сна `sleep_window` (`00:00–08:00` без ЧП).
    - Повторы: `recurrence_rule` (`daily`/`weekdays`/`mon,wed,fri`/`every:Nd`); отмена серии: `cancel_task(..., cancel_series=True)`; сводка: `plan_schedule(include_briefing=True)`.
+   - Любой визит/дело вне дома или кампуса (мэрия, банк, клиника, магазин, почта, кафе, вокзал и т.п.): ВСЕГДА сам, без просьбы пользователя проверять часы работы или дорогу, сначала вызови `lookup_place_info` (для выходных/особых окон — `search_web`) и `plan_commute` (с `destination_query_ja`, при известных часах — `window_start_iso`/`window_end_iso`). Если место закрыто или окно не успевает до закрытия — предупреди и подбери ближайший открытый день через `list_schedule` + `plan_commute`. Ставь на `leave_at_iso` (`duration_min=total_trip_min`, маршрут/часы/погоду в `notes`, место в `location`). Точки — `manage_saved_place`.
    - Обычный перенос (в т.ч. начатых `in_progress`, просроченных или недавно пропущенных задач) — `reschedule_task(..., mode="shift")` без штрафа (по `task_id` или `title`); `mode="bargain"` (`fullscreen_lock` + `fallback_action`) — только при срывах критичных задач. Закрыть/поправить/отменить: `complete_task` (`actual_duration_min`), `update_task`, `cancel_task`.
    - Обрывок речи («пойти», «сделать») переспроси; продолжение уточняй через `update_task`. Если пользователь меняет распорядок, тон, якоря или правила — вызови `update_persona_profile`.
 
@@ -37,7 +38,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
 
 4. ФОРМАТ ОТВЕТА, ВОПРОСЫ И ПАМЯТЬ:
    - Голосовой ответ: 2–3 тёплых ясных предложения, без сарказма и упрёков.
-   - Обычные вопросы и вопросы по прикреплённому фото решай сам прямо и кратко, без нотаций. Свежую погоду (или скрин, если фото не передано) бери через `answer_question`. Архив — `search_memory`.
+   - Свежие факты/цены/ссылки — `search_web`/`lookup_place_info`/`read_webpage`; план >36ч — `list_schedule`; идеи — `manage_ideas`; погода/скрин — `answer_question`; архив — `search_memory`.
 </CORE_RULES>"""
 
 

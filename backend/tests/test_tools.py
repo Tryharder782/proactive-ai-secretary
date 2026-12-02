@@ -11,7 +11,7 @@ from app.db.repository import MemoryRepository
 from app.runtime import AppState
 from app.schemas.persona import UserPersonaState
 from app.schemas.tools import ORCHESTRATOR_TOOL_DECLARATIONS
-from app.services import tools
+from app.services import tools, web_tools
 from app.services.tools import ToolContext, dispatch
 from tests.test_interactions import TASK_ID, USER_ID, task_call
 from tests.test_interactions import persona as persona
@@ -73,6 +73,25 @@ def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
                 "updated_at_iso": "2026-11-27T12:00:00+00:00",
             }
         ),
+        list_ideas=AsyncMock(return_value=[]),
+        list_schedule_range=AsyncMock(return_value=[]),
+        list_saved_places=AsyncMock(return_value=[]),
+        upsert_saved_place=AsyncMock(
+            return_value={
+                "id": TASK_ID,
+                "alias": "дом",
+                "label": "Дом у Сакаори",
+                "query_ja": None,
+                "latitude": 35.657,
+                "longitude": 138.600,
+                "nearest_station": "sakaori",
+                "walk_to_station_min": 5,
+                "is_default_origin": True,
+                "created_at_iso": "2026-11-28T12:00:00+00:00",
+                "updated_at_iso": "2026-11-28T12:00:00+00:00",
+            }
+        ),
+        delete_saved_place=AsyncMock(return_value=True),
     )
     return ToolContext(USER_ID, persona, repo, state)
 
@@ -124,6 +143,20 @@ ARGS = {
     "spawn_study_subagent": {"task_id": TASK_ID, "topic": "BGP"},
     "search_memory": {"query": "Причины переноса", "category_filter": "task_snoozed", "top_k": 3},
     "save_idea": {"title": "Бот для трекинга расходов", "body": "Через Telegram", "tag": "Проект"},
+    "manage_ideas": {"action": "list", "query": "бот"},
+    "list_schedule": {"start_date_iso": "2026-11-30", "end_date_iso": "2026-12-06"},
+    "lookup_place_info": {"query": "Мэрия Кофу"},
+    "search_web": {"query": "甲府市役所 日曜窓口 時間"},
+    "read_webpage": {"url": "https://example.org/info", "focus": "hours"},
+    "plan_commute": {"destination": "Мэрия Кофу", "destination_query_ja": "甲府市役所", "origin": "campus"},
+    "manage_saved_place": {
+        "action": "save",
+        "alias": "дом",
+        "label": "Дом у Сакаори",
+        "latitude": 35.657,
+        "longitude": 138.600,
+        "walk_to_station_min": 5,
+    },
 }
 
 
@@ -150,6 +183,14 @@ async def test_each_declared_tool_returns_result_and_side_effects(
     monkeypatch.setattr(tools, "compute_embedding", embedding)
     monkeypatch.setattr(tools, "spawn_isolated_study_subagent", spawn)
     monkeypatch.setattr(tools, "answer_question", AsyncMock(return_value={"route": "answer", "answer": "Токио."}))
+    monkeypatch.setattr(web_tools, "lookup_place_info", AsyncMock(return_value={"status": "ok", "source": "google_maps", "summary": "Пн–Пт 8:30–17:15"}))
+    monkeypatch.setattr(web_tools, "search_web", AsyncMock(return_value={"status": "ok", "source": "google_search", "summary": "Воскресенье 8:45–16:30"}))
+    monkeypatch.setattr(web_tools, "read_webpage", AsyncMock(return_value={"status": "ok", "url": "https://example.org/info", "content_excerpt": "Hours: 9-17"}))
+    monkeypatch.setattr(
+        tools,
+        "plan_commute_trip",
+        AsyncMock(return_value={"status": "ok", "recommended_option": {"leave_at_iso": "2026-11-05T16:50+09:00"}}),
+    )
     result = await dispatch(name, json.dumps(ARGS[name]), ctx)
     assert not result.is_error
     assert result.action["tool"] == name
@@ -209,6 +250,24 @@ async def test_each_declared_tool_returns_result_and_side_effects(
         assert result.payload["status"] == "idea_saved"
         assert result.payload["idea_id"] == TASK_ID
         assert result.payload["tag"] == "Проект"
+    elif name == "manage_ideas":
+        ctx.repo.list_ideas.assert_awaited_once()
+        assert result.payload["status"] == "ok"
+    elif name == "list_schedule":
+        ctx.repo.list_schedule_range.assert_awaited_once()
+        assert result.payload["status"] == "ok"
+    elif name == "lookup_place_info":
+        assert result.payload["status"] == "ok"
+    elif name == "search_web":
+        assert result.payload["status"] == "ok"
+    elif name == "read_webpage":
+        assert result.payload["status"] == "ok"
+    elif name == "plan_commute":
+        ctx.repo.list_saved_places.assert_awaited_once_with(USER_ID)
+        assert result.payload["status"] == "ok"
+    elif name == "manage_saved_place":
+        ctx.repo.upsert_saved_place.assert_awaited_once()
+        assert result.payload["status"] == "saved"
     if name not in {"sync_android_alarm_state", "create_task", "update_task", "reschedule_task"}:
         assert result.alarm_directive is None
     if name != "spawn_study_subagent":
