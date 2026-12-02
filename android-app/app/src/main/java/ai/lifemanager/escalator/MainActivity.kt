@@ -24,6 +24,7 @@ import ai.lifemanager.escalator.materials.StudyMaterialsScreen
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.BackendResult
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
+import ai.lifemanager.escalator.net.dto.AppUpdateInfoResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSummaryResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSyncRequest
 import ai.lifemanager.escalator.net.dto.IdeaCreateRequest
@@ -44,6 +45,9 @@ import ai.lifemanager.escalator.onboarding.SetupScreen
 import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer
 import ai.lifemanager.escalator.tasks.TodayTasksScreen
 import ai.lifemanager.escalator.ui.theme.AppUiStyleStore
+import ai.lifemanager.escalator.updates.AppUpdateInstaller
+import ai.lifemanager.escalator.updates.AppUpdatePolicy
+import ai.lifemanager.escalator.updates.InstallLaunchResult
 import ai.lifemanager.escalator.voice.AndroidVoiceDictationClient
 import ai.lifemanager.escalator.voice.DictationState
 import ai.lifemanager.escalator.voice.VoiceDictationCallbacks
@@ -83,6 +87,11 @@ class MainActivity : ComponentActivity() {
     private val message = mutableStateOf<String?>(null)
     private val rationale = mutableStateOf<SetupCapability?>(null)
     private val serverStatus = mutableStateOf("Сервер ещё не проверен")
+    private val appUpdateStatus = mutableStateOf<String?>(null)
+    private val appUpdateAvailable = mutableStateOf<AppUpdateInfoResponse?>(null)
+    private val appUpdateBusy = mutableStateOf(false)
+    private val appUpdateProgress = mutableStateOf<Float?>(null)
+    private var pendingUpdateApkFile: java.io.File? = null
 
     private val showSetup = mutableStateOf(false)
     private val userOpenedSetup = mutableStateOf(false)
@@ -364,12 +373,18 @@ class MainActivity : ComponentActivity() {
                     onOpenAnalytics = ::openAnalyticsFromSetup,
                     onOpenAppUsage = ::openAppUsageFromSetup,
                     onOpenAssistantHome = ::enterAssistantHome,
-                    buildDescription = "APK ${BuildConfig.VERSION_NAME} / ${BuildConfig.BUILD_TYPE}\n" +
+                    buildDescription = "APK ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}) / ${BuildConfig.BUILD_TYPE}\n" +
                         "${BuildConfig.SOURCE_REVISION}" +
                         (if (BuildConfig.SOURCE_DIRTY) " (с локальными изменениями)" else "") +
                         "\n${AppConfig.backendBaseUrl}\n${serverStatus.value}",
                     onCheckServer = ::checkServer,
-                    activeTaskCount = activeTasksCount
+                    activeTaskCount = activeTasksCount,
+                    appUpdateStatus = appUpdateStatus.value,
+                    appUpdateAvailable = appUpdateAvailable.value,
+                    appUpdateBusy = appUpdateBusy.value,
+                    appUpdateProgress = appUpdateProgress.value,
+                    onCheckAppUpdate = ::checkAppUpdate,
+                    onDownloadAndInstallUpdate = ::downloadAndInstallAppUpdate
                 )
             } else {
                 val homeDraft = draftState.value
@@ -453,6 +468,18 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         refresh()
         refreshAppUsagePrivacyState()
+        pendingUpdateApkFile?.let { pending ->
+            if (packageManager.canRequestPackageInstalls()) {
+                pendingUpdateApkFile = null
+                when (val launch = AppUpdateInstaller.launchInstall(this, pending)) {
+                    is InstallLaunchResult.Launched ->
+                        appUpdateStatus.value = "Открыт системный установщик Android. Подтвердите обновление."
+                    is InstallLaunchResult.Failed ->
+                        appUpdateStatus.value = launch.message
+                    is InstallLaunchResult.PermissionRequired -> Unit
+                }
+            }
+        }
         if (showSetup.value && !userOpenedSetup.value && settings.isCoreSetupComplete(items.value)) {
             enterAssistantHome()
         }
@@ -654,6 +681,9 @@ class MainActivity : ComponentActivity() {
                         textReply.value = "Запрос отменён."
                     }
                     is AssistantTurnOutcome.Failed -> {
+                        if (outcome.clearSession) {
+                            previousInteractionId.value = null
+                        }
                         textToolError.value = true
                         textToolBadge.value = outcome.message
                     }
@@ -819,6 +849,91 @@ class MainActivity : ComponentActivity() {
                 }
             } finally {
                 busy.value = false
+            }
+        }
+    }
+
+    private fun checkAppUpdate() {
+        if (appUpdateBusy.value) return
+        appUpdateBusy.value = true
+        appUpdateProgress.value = null
+        appUpdateStatus.value = "Проверяю обновление на сервере…"
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().getAppUpdateInfo()) {
+                    is BackendResult.Failure -> {
+                        appUpdateAvailable.value = null
+                        appUpdateStatus.value = res.message
+                    }
+                    is BackendResult.Success -> {
+                        val remote = res.value
+                        if (
+                            AppUpdatePolicy.isUpdateAvailable(
+                                localVersionCode = BuildConfig.VERSION_CODE,
+                                localRevision = BuildConfig.SOURCE_REVISION,
+                                localDirty = BuildConfig.SOURCE_DIRTY,
+                                remote = remote
+                            )
+                        ) {
+                            appUpdateAvailable.value = remote
+                            val revShort = remote.revision?.take(7).orEmpty()
+                            val sizeLabel = AppUpdatePolicy.formatSizeMb(remote.sizeBytes)
+                            appUpdateStatus.value = buildString {
+                                append("Доступна версия ${remote.versionName ?: "?"} ($revShort)")
+                                if (sizeLabel.isNotEmpty()) append(" • $sizeLabel")
+                            }
+                        } else {
+                            appUpdateAvailable.value = null
+                            appUpdateStatus.value = if (remote.available) {
+                                "Установлена актуальная сборка (${BuildConfig.SOURCE_REVISION.take(7)})."
+                            } else {
+                                "На сервере пока нет опубликованного обновления APK."
+                            }
+                        }
+                    }
+                }
+            } finally {
+                appUpdateBusy.value = false
+            }
+        }
+    }
+
+    private fun downloadAndInstallAppUpdate() {
+        val remote = appUpdateAvailable.value ?: return
+        if (appUpdateBusy.value) return
+        appUpdateBusy.value = true
+        appUpdateProgress.value = 0f
+        appUpdateStatus.value = "Скачиваю обновление APK…"
+        lifecycleScope.launch {
+            try {
+                val downloaded = AppUpdateInstaller.downloadVerifiedApk(
+                    context = applicationContext,
+                    baseUrl = AppConfig.backendBaseUrl,
+                    deviceToken = AppConfig.deviceApiToken,
+                    remote = remote,
+                    onProgress = { progress -> appUpdateProgress.value = progress }
+                )
+                downloaded.onSuccess { file ->
+                    when (val launch = AppUpdateInstaller.launchInstall(this@MainActivity, file)) {
+                        is InstallLaunchResult.Launched -> {
+                            pendingUpdateApkFile = null
+                            appUpdateStatus.value = "Открыт системный установщик Android. Подтвердите обновление."
+                        }
+                        is InstallLaunchResult.PermissionRequired -> {
+                            pendingUpdateApkFile = file
+                            appUpdateStatus.value = "Разрешите установку из этого источника в настройках Android и вернитесь — установка продолжится автоматически."
+                        }
+                        is InstallLaunchResult.Failed -> {
+                            pendingUpdateApkFile = null
+                            appUpdateStatus.value = launch.message
+                        }
+                    }
+                }.onFailure { err ->
+                    appUpdateStatus.value = err.message ?: "Не удалось скачать обновление."
+                }
+            } finally {
+                appUpdateProgress.value = null
+                appUpdateBusy.value = false
             }
         }
     }

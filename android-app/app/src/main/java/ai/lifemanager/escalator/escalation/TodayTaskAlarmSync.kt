@@ -23,9 +23,30 @@ object TodayTaskAlarmSync {
             task.scheduledAtLocalIso
         }
 
+    internal fun findOrphanTaskIds(
+        storedAlarms: Map<String, StoredAlarm>,
+        serverTasks: List<TodayTaskItem>
+    ): Set<String> {
+        val activeServerIds = serverTasks
+            .asSequence()
+            .filter { it.status in ACTIVE_STATUSES }
+            .map { it.id }
+            .toSet()
+        return storedAlarms.values
+            .asSequence()
+            .filter { it.directive.timerSeconds == null }
+            .map { it.taskId }
+            .filter { it !in activeServerIds }
+            .toSet()
+    }
+
     suspend fun sync(context: Context, tasks: List<TodayTaskItem>, nowMs: Long = System.currentTimeMillis()) =
         withContext(Dispatchers.IO) {
             val appContext = context.applicationContext
+            val storedAlarms = runCatching { EscalationAlarmScheduler.listAlarms(appContext) }.getOrDefault(emptyMap())
+            for (orphanTaskId in findOrphanTaskIds(storedAlarms, tasks)) {
+                runCatching { EscalationAlarmScheduler.cancelForTask(appContext, orphanTaskId) }
+            }
             for (task in tasks) {
                 if (task.status in TERMINAL_STATUSES) {
                     runCatching { EscalationAlarmScheduler.cancelForTask(appContext, task.id) }

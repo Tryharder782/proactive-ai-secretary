@@ -117,7 +117,7 @@ class FullScreenLockActivity : ComponentActivity() {
                     releaseLockAndFinish(cancelActiveAlarm = false)
                     return
                 }
-                aiTranscriptState.value = "Смахнуть не выйдет. Нажмите «Начал», «Перенести на 15 минут» или объясните причину голосом."
+                aiTranscriptState.value = "Смахнуть не выйдет. Нажмите «Начал», перенесите задачу или объясните причину голосом."
                 if (::studyModel.isInitialized) studyModel.sprint.showError(
                     if (studyModel.sprint.state.value.session == null) aiTranscriptState.value
                     else "Сначала завершите спринт и получите подтверждённый отчёт."
@@ -232,7 +232,8 @@ class FullScreenLockActivity : ComponentActivity() {
                     taskStatus = active.taskStatus,
                     onStartTask = { startCurrentTaskFromIntervention(checkInAfterMin = null) },
                     onDelayCheckIn = { minutes -> startCurrentTaskFromIntervention(checkInAfterMin = minutes) },
-                    onSnooze15Min = ::snoozeCurrentTask15Min,
+                    onSnooze15Min = { snoozeCurrentTask(15) },
+                    onSnoozeCustomMinutes = if (!active.isHardLock || !active.isStudyExam) ::snoozeCurrentTask else null,
                     onMarkCompleted = ::completeCurrentTaskFromIntervention,
                     onDismissSoftReminder = if (!active.isHardLock) {
                         { releaseLockAndFinish(cancelActiveAlarm = false) }
@@ -256,6 +257,7 @@ class FullScreenLockActivity : ComponentActivity() {
         needsResumePlayback = true
         activityScope.launch {
             initialAdmissionDeferred.await()
+            var activeForVerify: LockIntervention? = null
             intentMutex.withLock {
                 if (!needsResumePlayback || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@withLock
                 needsResumePlayback = false
@@ -263,6 +265,25 @@ class FullScreenLockActivity : ComponentActivity() {
                 resumeVoiceOnNewIntent = false
                 voiceWasRunningAtPause = false
                 scheduleResumePlaybackIfIdle(reopenVoiceOnly = reopen)
+                val active = activeInterventionState.value
+                val studyActive = ::studyModel.isInitialized && studyModel.sprint.state.value.session != null
+                if (active != null && !studyActive && !actionBusyState.value) {
+                    activeForVerify = active
+                }
+            }
+            activeForVerify?.let { active ->
+                activityScope.launch {
+                    val client = BackendOrchestratorRestClient(
+                        baseUrl = AppConfig.backendBaseUrl,
+                        deviceToken = AppConfig.deviceApiToken
+                    )
+                    releaseIfClosedOnServer(
+                        client = client,
+                        taskId = active.taskId,
+                        expectedGeneration = active.generation,
+                        httpStatus = null
+                    )
+                }
             }
         }
     }
@@ -579,7 +600,7 @@ class FullScreenLockActivity : ComponentActivity() {
                         else -> "Задача создана: ${action.title}"
                     }
                     is LiveToolAction.TaskCompleted -> {
-                        if (!active.isHardLock && action.taskId == active.taskId) {
+                        if (!active.isStudyExam && action.taskId == active.taskId) {
                             voiceNotice.value = "Выполнено: ${action.title}"
                             releaseLockAndFinish(cancelActiveAlarm = true)
                         } else {
@@ -587,7 +608,7 @@ class FullScreenLockActivity : ComponentActivity() {
                         }
                     }
                     is LiveToolAction.TaskCancelled -> {
-                        if (!active.isHardLock && action.taskId == active.taskId) {
+                        if (!active.isStudyExam && action.taskId == active.taskId) {
                             voiceNotice.value = "Отменено: ${action.title}"
                             releaseLockAndFinish(cancelActiveAlarm = true)
                         } else {
@@ -674,6 +695,41 @@ class FullScreenLockActivity : ComponentActivity() {
         }
     }
 
+    private suspend fun releaseIfClosedOnServer(
+        client: BackendOrchestratorRestClient,
+        taskId: String,
+        expectedGeneration: String?,
+        httpStatus: Int?
+    ): Boolean {
+        fun matchesActive(): Boolean {
+            val current = activeInterventionState.value
+            return current != null && current.taskId == taskId && current.generation == expectedGeneration
+        }
+        if (LockScreenActionPolicy.isImmediatelyMissingFailure(httpStatus)) {
+            if (matchesActive()) {
+                voiceNotice.value = "Задача уже закрыта на сервере"
+                releaseLockAndFinish(cancelActiveAlarm = true)
+                return true
+            }
+            return false
+        }
+        if (httpStatus == null || LockScreenActionPolicy.shouldVerifyClosureAfterFailure(httpStatus)) {
+            return when (val overview = client.fetchTasksOverview()) {
+                is BackendResult.Success -> {
+                    if (LockScreenActionPolicy.isTaskStaleOrClosedOnServer(taskId, overview.value) && matchesActive()) {
+                        voiceNotice.value = "Задача уже закрыта на сервере"
+                        releaseLockAndFinish(cancelActiveAlarm = true)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                is BackendResult.Failure -> false
+            }
+        }
+        return false
+    }
+
     private fun startCurrentTaskFromIntervention(checkInAfterMin: Int?) {
         val active = activeInterventionState.value ?: return
         if (actionBusyState.value) return
@@ -697,8 +753,10 @@ class FullScreenLockActivity : ComponentActivity() {
                         releaseLockAndFinish(cancelActiveAlarm = directive == null)
                     }
                     is BackendResult.Failure -> {
-                        voiceToolFailed.value = true
-                        voiceNotice.value = res.message
+                        if (!releaseIfClosedOnServer(client, active.taskId, active.generation, res.httpStatus)) {
+                            voiceToolFailed.value = true
+                            voiceNotice.value = res.message
+                        }
                     }
                 }
             } finally {
@@ -707,7 +765,8 @@ class FullScreenLockActivity : ComponentActivity() {
         }
     }
 
-    private fun snoozeCurrentTask15Min() {
+    private fun snoozeCurrentTask(minutes: Int) {
+        if (minutes !in LockScreenActionPolicy.MIN_SNOOZE_MINUTES..LockScreenActionPolicy.MAX_SNOOZE_MINUTES) return
         val active = activeInterventionState.value ?: return
         if (actionBusyState.value) return
         if (active.isHardLock && active.isStudyExam) return
@@ -720,18 +779,20 @@ class FullScreenLockActivity : ComponentActivity() {
                     baseUrl = AppConfig.backendBaseUrl,
                     deviceToken = AppConfig.deviceApiToken
                 )
-                when (val res = client.snoozeTask(active.taskId, minutes = 15)) {
+                when (val res = client.snoozeTask(active.taskId, minutes = minutes)) {
                     is BackendResult.Success -> {
                         val directive = res.value.alarmDirective
                         if (directive != null) {
                             EscalationAlarmScheduler.scheduleFromDirective(applicationContext, directive)
                         }
-                        voiceNotice.value = "Перенесено на 15 минут"
+                        voiceNotice.value = "Перенесено на $minutes мин"
                         releaseLockAndFinish(cancelActiveAlarm = directive == null)
                     }
                     is BackendResult.Failure -> {
-                        voiceToolFailed.value = true
-                        voiceNotice.value = res.message
+                        if (!releaseIfClosedOnServer(client, active.taskId, active.generation, res.httpStatus)) {
+                            voiceToolFailed.value = true
+                            voiceNotice.value = res.message
+                        }
                     }
                 }
             } finally {
@@ -759,8 +820,10 @@ class FullScreenLockActivity : ComponentActivity() {
                         releaseLockAndFinish(cancelActiveAlarm = true)
                     }
                     is BackendResult.Failure -> {
-                        voiceToolFailed.value = true
-                        voiceNotice.value = res.message
+                        if (!releaseIfClosedOnServer(client, active.taskId, active.generation, res.httpStatus)) {
+                            voiceToolFailed.value = true
+                            voiceNotice.value = res.message
+                        }
                     }
                 }
             } finally {
@@ -794,8 +857,12 @@ class FullScreenLockActivity : ComponentActivity() {
                     val resolved = queue.active
                     if (resolved != null) {
                         resolved.generation?.let(EscalationPlayback::finishGeneration)
-                        if (cancelActiveAlarm && resolved.generation != null) {
-                            EscalationAlarmScheduler.cancel(applicationContext, resolved.taskId, resolved.generation)
+                        if (cancelActiveAlarm) {
+                            if (resolved.generation != null) {
+                                EscalationAlarmScheduler.cancel(applicationContext, resolved.taskId, resolved.generation)
+                            } else {
+                                EscalationAlarmScheduler.cancelForTask(applicationContext, resolved.taskId)
+                            }
                         }
                     }
                     stopVoiceAndMedia()

@@ -4,6 +4,7 @@ package ai.lifemanager.escalator.escalation
 
 import ai.lifemanager.escalator.net.BackendJson
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
+import android.app.NotificationManager
 import android.content.Context
 import android.util.Log
 import androidx.datastore.dataStore
@@ -113,6 +114,22 @@ object EscalationAlarmScheduler {
     }
 
     suspend fun current(context: Context, taskId: String): StoredAlarm? = coordinator(context).current(taskId)
+
+    suspend fun listAlarms(context: Context): Map<String, StoredAlarm> = withContext(Dispatchers.IO) {
+        storageMutex.withLock { coordinator(context).listAlarms() }
+    }
+
+    suspend fun cancelAll(context: Context): Int = withContext(Dispatchers.IO) {
+        storageMutex.withLock {
+            val appContext = context.applicationContext
+            val cancelled = coordinator(appContext).cancelAll()
+            runCatching {
+                appContext.getSystemService(NotificationManager::class.java)?.cancelAll()
+            }
+            collectAudio(appContext)
+            cancelled
+        }
+    }
 
     suspend fun snapshotGenerations(context: Context): Map<String, String> = withContext(Dispatchers.IO) {
         storageMutex.withLock { context.applicationContext.alarmDataStore.data.first().alarms.mapValues { it.value.generation } }

@@ -23,6 +23,7 @@ import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
 import ai.lifemanager.escalator.net.dto.SystemStatusResponse
 import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.dto.AppUpdateInfoResponse
 import ai.lifemanager.escalator.net.dto.AppUsageDeleteResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSummaryResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSyncRequest
@@ -66,7 +67,8 @@ class BackendOrchestratorRestClient(
     private val deviceToken: String,
     private val callFactory: Call.Factory = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(40, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         // Mutation requests must never be automatically replayed or redirected.
         .retryOnConnectionFailure(false)
         .followRedirects(false)
@@ -183,6 +185,9 @@ class BackendOrchestratorRestClient(
 
     suspend fun fetchSystemStatus(): BackendResult<SystemStatusResponse> =
         get("/api/v1/system/status")
+
+    suspend fun getAppUpdateInfo(): BackendResult<AppUpdateInfoResponse> =
+        get("/api/v1/system/app-update")
 
     suspend fun stopTimer(taskId: String, reason: String = "cancelled"): BackendResult<TimerCancellation> {
         require(java.util.UUID.fromString(taskId).toString() == taskId)
@@ -548,7 +553,8 @@ class BackendOrchestratorRestClient(
     private fun httpFailure(status: Int): BackendResult.Failure {
         ClientDiagnosticsReporter.report("rest_client", "http_$status", "HTTP $status failure")
         val message = when (status) {
-            401, 403 -> "Сервер отклонил доступ. Проверьте токен устройства в настройках подключения."
+            401 -> "Сервер отклонил доступ. Проверьте токен устройства в настройках подключения."
+            403 -> "Сессия диалога истекла или недоступна. Начните новый диалог."
             409 -> "Состояние задачи изменилось или запрос уже выполняется. Дождитесь завершения и обновите состояние."
             422 -> "Сервер не принял параметры запроса. Проверьте данные задачи."
             429 -> "Лимит запросов исчерпан. Попробуйте позже."

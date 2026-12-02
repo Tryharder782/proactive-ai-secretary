@@ -88,7 +88,26 @@ class AlarmCoordinator(
         true
     }
 
+    suspend fun listAlarms(): Map<String, StoredAlarm> = store.data.first().alarms
+
     suspend fun current(taskId: String): StoredAlarm? = store.data.first().alarms[taskId]
+
+    suspend fun cancelAll(): Int = mutex.withLock {
+        val currentAlarms = store.data.first().alarms.values.toList()
+        store.updateData { AlarmLedger() }
+        var cancelledCount = 0
+        for (alarm in currentAlarms) {
+            try {
+                platform.cancel(alarm)
+            } catch (_: Exception) {
+                // Keep clearing the remaining alarms even if one platform cancellation fails.
+            } finally {
+                runCatching { platform.dismiss(alarm) }
+            }
+            cancelledCount += 1
+        }
+        cancelledCount
+    }
 
     suspend fun stopTimer(taskId: String, generation: String? = null, serverConfirmed: Boolean = false,
         reason: String = "cancelled", onlyRinging: Boolean = false, beforeCommit: () -> Unit = {}): Boolean = mutex.withLock {

@@ -1121,4 +1121,45 @@ class BackendOrchestratorRestClientTest {
         assertEquals("DELETE", delReq.method)
         assertEquals("/prefix/api/v1/analytics/app-usage", delReq.path)
     }
+
+    @Test
+    fun distinguishes401Vs403AndParsesAppUpdateInfo() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("{}"))
+        val err401 = client.fetchSystemStatus() as BackendResult.Failure
+        assertEquals(401, err401.httpStatus)
+        assertTrue(err401.message.contains("токен", ignoreCase = true))
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"detail":"Сессия недоступна"}"""))
+        val err403 = client.sendVoiceTurn("Привет", TriggerSource.TEXT_INPUT, "expired-id") {} as BackendResult.Failure
+        assertEquals(403, err403.httpStatus)
+        assertTrue(err403.message.contains("истекла", ignoreCase = true))
+        server.takeRequest()
+
+        val sha = "b".repeat(64)
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                  "available":true,
+                  "version_code":2,
+                  "version_name":"2026.11.2",
+                  "revision":"1234567abcdef",
+                  "sha256":"$sha",
+                  "size_bytes":40123456,
+                  "release_notes":"Фикс 403 и обновление",
+                  "published_at_iso":"2026-11-30T13:50:00+00:00",
+                  "download_path":"/api/v1/system/app-update/apk"
+                }"""
+            )
+        )
+        val updateRes = client.getAppUpdateInfo() as BackendResult.Success
+        assertTrue(updateRes.value.available)
+        assertEquals(2, updateRes.value.versionCode)
+        assertEquals(sha, updateRes.value.sha256)
+        assertEquals("/api/v1/system/app-update/apk", updateRes.value.downloadPath)
+        val updateReq = server.takeRequest()
+        assertEquals("GET", updateReq.method)
+        assertEquals("/prefix/api/v1/system/app-update", updateReq.path)
+        assertEquals("Bearer $token", updateReq.getHeader("Authorization"))
+    }
 }

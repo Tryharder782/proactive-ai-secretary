@@ -438,6 +438,9 @@ class ProactivePowerButtonSession(
                         textReplyState.value = "Запрос отменён."
                     }
                     is AssistantTurnOutcome.Failed -> {
+                        if (outcome.clearSession) {
+                            previousInteractionIdState.value = null
+                        }
                         textToolFailedState.value = true
                         textToolBadgeState.value = outcome.message
                     }

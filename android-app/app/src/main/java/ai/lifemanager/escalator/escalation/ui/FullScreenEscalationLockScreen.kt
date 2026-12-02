@@ -2,6 +2,7 @@
 
 package ai.lifemanager.escalator.escalation.ui
 
+import ai.lifemanager.escalator.escalation.LockScreenActionPolicy
 import ai.lifemanager.escalator.live.VoiceTurnStage
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
@@ -15,6 +16,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -24,6 +27,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +60,7 @@ fun FullScreenEscalationLockScreen(
     onStartTask: (() -> Unit)? = null,
     onDelayCheckIn: ((Int) -> Unit)? = null,
     onSnooze15Min: (() -> Unit)? = null,
+    onSnoozeCustomMinutes: ((Int) -> Unit)? = null,
     onMarkCompleted: ((String?) -> Unit)? = null,
     onDismissSoftReminder: (() -> Unit)? = null
 ) {
@@ -65,6 +71,9 @@ fun FullScreenEscalationLockScreen(
     val checkInIntervalMin = if (durationMin < 20) durationMin.coerceIn(5, 15) else (durationMin / 2).coerceIn(15, 30)
     var awaitingDeadlineVerify by rememberSaveable(taskStatus, aiMessage) { mutableStateOf(false) }
     var completionNote by rememberSaveable(taskStatus, aiMessage) { mutableStateOf("") }
+    var customSnoozeExpanded by rememberSaveable(taskStatus, aiMessage) { mutableStateOf(false) }
+    var customSnoozeInput by rememberSaveable(taskStatus, aiMessage) { mutableStateOf("") }
+    var customSnoozeError by rememberSaveable(taskStatus, aiMessage) { mutableStateOf<String?>(null) }
     val headerIcon = if (isHardLock) AppIcons.Lock else AppIcons.Alarm
     val headerLabel = when {
         isCheckIn && isHardLock -> "Критично · Проверка выполнения"
@@ -87,7 +96,8 @@ fun FullScreenEscalationLockScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding(),
+                    .navigationBarsPadding()
+                    .imePadding(),
                 contentAlignment = Alignment.TopCenter
             ) {
                 val metrics = AdaptiveMetrics.fromBox(maxWidth, maxHeight)
@@ -292,17 +302,37 @@ fun FullScreenEscalationLockScreen(
                                 Text("Начал", maxLines = 1, softWrap = false)
                             }
 
-                            if (onSnooze15Min != null) {
-                                OutlinedButton(
-                                    onClick = onSnooze15Min,
-                                    enabled = actionsEnabled && !actionBusy,
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                    border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                ) {
-                                    Text("Перенести на 15 минут", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            SnoozeActionsBlock(
+                                actionsEnabled = actionsEnabled,
+                                actionBusy = actionBusy,
+                                onSnooze15Min = onSnooze15Min,
+                                onSnoozeCustomMinutes = onSnoozeCustomMinutes,
+                                customSnoozeExpanded = customSnoozeExpanded,
+                                customSnoozeInput = customSnoozeInput,
+                                customSnoozeError = customSnoozeError,
+                                onExpandCustomSnooze = {
+                                    customSnoozeExpanded = true
+                                    customSnoozeError = null
+                                },
+                                onInputChange = { raw ->
+                                    customSnoozeInput = raw.filter(Char::isDigit).take(3)
+                                    customSnoozeError = null
+                                },
+                                onCancelCustomSnooze = {
+                                    customSnoozeExpanded = false
+                                    customSnoozeError = null
+                                },
+                                onSubmitCustomSnooze = {
+                                    val minutes = LockScreenActionPolicy.parseCustomSnoozeMinutes(customSnoozeInput)
+                                    if (minutes != null) {
+                                        customSnoozeError = null
+                                        customSnoozeExpanded = false
+                                        onSnoozeCustomMinutes?.invoke(minutes)
+                                    } else {
+                                        customSnoozeError = "Введите число от 1 до 240 минут"
+                                    }
                                 }
-                            }
+                            )
                         } else {
                             if (onMarkCompleted != null) {
                                 Button(
@@ -318,17 +348,37 @@ fun FullScreenEscalationLockScreen(
                                     Text("Выполнено", maxLines = 1, softWrap = false)
                                 }
                             }
-                            if (onSnooze15Min != null) {
-                                OutlinedButton(
-                                    onClick = onSnooze15Min,
-                                    enabled = actionsEnabled && !actionBusy,
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                    border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                ) {
-                                    Text("Перенести на 15 минут", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            SnoozeActionsBlock(
+                                actionsEnabled = actionsEnabled,
+                                actionBusy = actionBusy,
+                                onSnooze15Min = onSnooze15Min,
+                                onSnoozeCustomMinutes = onSnoozeCustomMinutes,
+                                customSnoozeExpanded = customSnoozeExpanded,
+                                customSnoozeInput = customSnoozeInput,
+                                customSnoozeError = customSnoozeError,
+                                onExpandCustomSnooze = {
+                                    customSnoozeExpanded = true
+                                    customSnoozeError = null
+                                },
+                                onInputChange = { raw ->
+                                    customSnoozeInput = raw.filter(Char::isDigit).take(3)
+                                    customSnoozeError = null
+                                },
+                                onCancelCustomSnooze = {
+                                    customSnoozeExpanded = false
+                                    customSnoozeError = null
+                                },
+                                onSubmitCustomSnooze = {
+                                    val minutes = LockScreenActionPolicy.parseCustomSnoozeMinutes(customSnoozeInput)
+                                    if (minutes != null) {
+                                        customSnoozeError = null
+                                        customSnoozeExpanded = false
+                                        onSnoozeCustomMinutes?.invoke(minutes)
+                                    } else {
+                                        customSnoozeError = "Введите число от 1 до 240 минут"
+                                    }
                                 }
-                            }
+                            )
                         }
 
                         OutlinedButton(
@@ -364,6 +414,99 @@ fun FullScreenEscalationLockScreen(
                             ) {
                                 Text("Скрыть и напомнить позже", color = AssistantPalette.TextMuted, maxLines = 1)
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SnoozeActionsBlock(
+    actionsEnabled: Boolean,
+    actionBusy: Boolean,
+    onSnooze15Min: (() -> Unit)?,
+    onSnoozeCustomMinutes: ((Int) -> Unit)?,
+    customSnoozeExpanded: Boolean,
+    customSnoozeInput: String,
+    customSnoozeError: String?,
+    onExpandCustomSnooze: () -> Unit,
+    onInputChange: (String) -> Unit,
+    onCancelCustomSnooze: () -> Unit,
+    onSubmitCustomSnooze: () -> Unit
+) {
+    if (onSnooze15Min != null) {
+        OutlinedButton(
+            onClick = onSnooze15Min,
+            enabled = actionsEnabled && !actionBusy,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        ) {
+            Text("Перенести на 15 минут", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (onSnoozeCustomMinutes != null) {
+        if (!customSnoozeExpanded) {
+            OutlinedButton(
+                onClick = onExpandCustomSnooze,
+                enabled = actionsEnabled && !actionBusy,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                border = BorderStroke(1.dp, AssistantPalette.BorderStrong),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text("Перенести на другое время", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            ObsidianCard(borderColor = AssistantPalette.AccentBlue.copy(alpha = 0.45f)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = customSnoozeInput,
+                        onValueChange = onInputChange,
+                        singleLine = true,
+                        enabled = actionsEnabled && !actionBusy,
+                        label = { Text("Через сколько минут") },
+                        placeholder = { Text("Например: 5, 30, 60 (до 240)") },
+                        isError = customSnoozeError != null,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { onSubmitCustomSnooze() }),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (customSnoozeError != null) {
+                        Text(
+                            text = customSnoozeError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AssistantPalette.Danger
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onCancelCustomSnooze,
+                            enabled = !actionBusy,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Отмена", maxLines = 1)
+                        }
+                        Button(
+                            onClick = onSubmitCustomSnooze,
+                            enabled = actionsEnabled && !actionBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AssistantPalette.AccentBlue,
+                                contentColor = AssistantPalette.OnAccent
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Перенести", maxLines = 1)
                         }
                     }
                 }

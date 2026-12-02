@@ -77,21 +77,48 @@ object AssistantTurnCoordinator {
         entrySource: String,
         startedMs: Long
     ): AssistantTurnOutcome {
-        return when (
-            val turn = AndroidVoiceTurnClient.send(
+        val firstAttempt = AndroidVoiceTurnClient.send(
+            context = context,
+            client = restClient,
+            transcript = transcript,
+            triggerSource = triggerSource,
+            previousInteractionId = previousInteractionId,
+            imageBase64 = image?.base64,
+            imageMimeType = image?.mimeType,
+            synthesizeReplyAudio = false
+        )
+        val turn = if (
+            previousInteractionId != null &&
+            firstAttempt is BackendResult.Failure &&
+            firstAttempt.kind == BackendResult.Kind.HTTP &&
+            firstAttempt.httpStatus == 403
+        ) {
+            ClientDiagnosticsReporter.report(
+                source = entrySource,
+                code = "session_expired_retry",
+                message = "Expired interaction_id returned HTTP 403; retrying in a fresh session",
+                level = "info"
+            )
+            AndroidVoiceTurnClient.send(
                 context = context,
                 client = restClient,
                 transcript = transcript,
                 triggerSource = triggerSource,
-                previousInteractionId = previousInteractionId,
+                previousInteractionId = null,
                 imageBase64 = image?.base64,
                 imageMimeType = image?.mimeType,
                 synthesizeReplyAudio = false
             )
-        ) {
+        } else {
+            firstAttempt
+        }
+        return when (turn) {
             is BackendResult.Failure -> {
                 reportFailure(entrySource, "orchestrator_failed", turn.kind.name, startedMs)
-                AssistantTurnOutcome.Failed(turn.message)
+                AssistantTurnOutcome.Failed(
+                    message = turn.message,
+                    clearSession = turn.kind == BackendResult.Kind.HTTP && turn.httpStatus == 403
+                )
             }
             is BackendResult.Success -> {
                 val badge = formatToolBadge(turn.value, turn.warning)

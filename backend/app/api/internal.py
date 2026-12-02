@@ -4,7 +4,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.api.auth import require_internal_token
 from app.api.contracts import (
@@ -14,9 +14,11 @@ from app.api.contracts import (
     UsageAnalyticsSummaryResponse,
     UsageTurnItem,
 )
+from app.api.system import AppUpdateInfoResponse
 from app.build_info import get_build_info
 from app.db.repository import MemoryRepository
 from app.runtime import AppState, get_db, get_runtime
+from app.services.app_releases import save_android_release_stream
 from app.services.app_usage import aggregate_app_usage, resolve_app_usage_window
 from app.services.usage_ledger import aggregate_usage_analytics, group_usage_turns, resolve_analytics_window
 from app.workers.archivist import run_nightly_archivist_consolidation
@@ -187,4 +189,36 @@ async def get_tester_report(
         client_events=client_events,
         recent_server_logs=state.diagnostics_store.recent_server_logs(limit=50),
         voice_recognitions=voice_rows,
+    )
+
+
+@router.put("/internal/app-releases/android", response_model=AppUpdateInfoResponse)
+async def publish_android_release(
+    request: Request,
+    version_code: int = Query(..., ge=1, le=999999),
+    version_name: str = Query(..., min_length=1, max_length=40),
+    revision: str = Query(..., min_length=7, max_length=40),
+    release_notes: str = Query(default="", max_length=1000),
+    expected_sha256: str | None = Query(default=None, min_length=64, max_length=64),
+    state: AppState = Depends(get_runtime),
+) -> AppUpdateInfoResponse:
+    """Stream and atomically publish a universal tokenless Android APK update to persistent storage."""
+    try:
+        meta = await save_android_release_stream(
+            state.settings.artifact_directory,
+            request.stream(),
+            version_code=version_code,
+            version_name=version_name,
+            revision=revision,
+            release_notes=release_notes,
+            expected_sha256=expected_sha256,
+        )
+    except OverflowError as exc:
+        raise HTTPException(413, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return AppUpdateInfoResponse(
+        available=True,
+        download_path="/api/v1/system/app-update/apk",
+        **meta,
     )

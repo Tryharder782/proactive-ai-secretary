@@ -1,6 +1,8 @@
 package ai.lifemanager.escalator.onboarding
 
 import ai.lifemanager.escalator.R
+import ai.lifemanager.escalator.net.dto.AppUpdateInfoResponse
+import ai.lifemanager.escalator.updates.AppUpdatePolicy
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AppNavDestination
@@ -38,6 +40,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -80,7 +83,13 @@ fun SetupScreen(
     onOpenAssistantHome: (() -> Unit)? = null,
     buildDescription: String? = null,
     onCheckServer: (() -> Unit)? = null,
-    activeTaskCount: Int = 0
+    activeTaskCount: Int = 0,
+    appUpdateStatus: String? = null,
+    appUpdateAvailable: AppUpdateInfoResponse? = null,
+    appUpdateBusy: Boolean = false,
+    appUpdateProgress: Float? = null,
+    onCheckAppUpdate: (() -> Unit)? = null,
+    onDownloadAndInstallUpdate: (() -> Unit)? = null
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
@@ -530,7 +539,7 @@ fun SetupScreen(
                                     onCheckServer?.let { check ->
                                         Button(
                                             onClick = check,
-                                            enabled = !busy,
+                                            enabled = !busy && !appUpdateBusy,
                                             shape = RoundedCornerShape(tokens.controlCorner),
                                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                             colors = ButtonDefaults.buttonColors(
@@ -540,6 +549,87 @@ fun SetupScreen(
                                             modifier = if (style == AppUiStyle.OBSIDIAN) Modifier else Modifier.heightIn(min = 48.dp)
                                         ) {
                                             Text("Проверить сервер", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    if (onCheckAppUpdate != null) {
+                                        val remote = appUpdateAvailable
+                                        Text(
+                                            text = "Обновление приложения",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = tokens.textPrimary,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                        if (!appUpdateStatus.isNullOrBlank()) {
+                                            Text(
+                                                text = appUpdateStatus,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (remote != null) tokens.success else tokens.textSecondary
+                                            )
+                                        }
+                                        val notes = remote?.releaseNotes?.trim().orEmpty()
+                                        if (notes.isNotEmpty()) {
+                                            Text(
+                                                text = notes,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = tokens.textMuted
+                                            )
+                                        }
+                                        if (appUpdateProgress != null) {
+                                            LinearProgressIndicator(
+                                                progress = { appUpdateProgress.coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                color = tokens.accentPrimary,
+                                                trackColor = tokens.surfaceInteractive
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = onCheckAppUpdate,
+                                                enabled = !busy && !appUpdateBusy,
+                                                shape = RoundedCornerShape(tokens.controlCorner),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = tokens.surfaceInteractive,
+                                                    contentColor = tokens.textPrimary
+                                                ),
+                                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (appUpdateBusy && appUpdateProgress == null) "Проверяю…" else "Проверить обновления",
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (remote != null && onDownloadAndInstallUpdate != null) {
+                                                val sizeLabel = AppUpdatePolicy.formatSizeMb(remote.sizeBytes)
+                                                val installLabel = if (sizeLabel.isNotEmpty()) {
+                                                    "Скачать и установить ($sizeLabel)"
+                                                } else {
+                                                    "Скачать и установить"
+                                                }
+                                                Button(
+                                                    onClick = onDownloadAndInstallUpdate,
+                                                    enabled = !appUpdateBusy,
+                                                    shape = RoundedCornerShape(tokens.controlCorner),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = tokens.accentPrimary,
+                                                        contentColor = tokens.onAccent
+                                                    ),
+                                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                                ) {
+                                                    Text(
+                                                        text = installLabel,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

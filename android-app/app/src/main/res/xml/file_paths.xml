@@ -3,4 +3,7 @@
     <files-path
         name="task_attachments"
         path="task_attachments/" />
+    <cache-path
+        name="apk_updates"
+        path="apk_updates/" />
 </paths>

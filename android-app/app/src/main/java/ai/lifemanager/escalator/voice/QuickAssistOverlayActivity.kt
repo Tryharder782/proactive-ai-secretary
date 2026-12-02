@@ -338,6 +338,9 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                     }
                     is AssistantTurnOutcome.Cancelled -> textReply.value = "Запрос отменён."
                     is AssistantTurnOutcome.Failed -> {
+                        if (outcome.clearSession) {
+                            previousInteractionId.value = null
+                        }
                         toolError.value = true
                         toolBadge.value = outcome.message
                     }

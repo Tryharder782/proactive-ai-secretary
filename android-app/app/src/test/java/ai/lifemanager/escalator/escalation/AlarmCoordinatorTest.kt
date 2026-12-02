@@ -375,6 +375,24 @@ class AlarmCoordinatorTest {
         assertTrue(coordinator.pendingTimerStops().isEmpty())
     }
 
+    @Test fun cancelAllClearsStoredAlarmsAndContinuesEvenIfOneCancelFails() = runBlocking {
+        val store = MemoryStore()
+        val platform = FakePlatform()
+        val coordinator = AlarmCoordinator(store, platform) { 0L }
+        val first = alarm(task = "foreign-a", at = 5000L)
+        val second = alarm(task = "foreign-b", at = 9000L)
+        coordinator.schedule(first)
+        coordinator.schedule(second)
+        assertEquals(2, coordinator.listAlarms().size)
+
+        platform.failCancel = true
+        val cancelled = coordinator.cancelAll()
+        assertEquals(2, cancelled)
+        assertTrue(coordinator.listAlarms().isEmpty())
+        assertTrue(store.data.first().stoppedTimers.isEmpty())
+        assertEquals(setOf("foreign-a", "foreign-b"), platform.dismissed.map { it.taskId }.toSet())
+    }
+
     private class MemoryStore(initial: AlarmLedger = AlarmLedger()) : DataStore<AlarmLedger> {
         private val state = MutableStateFlow(initial)
         var failWrite = false

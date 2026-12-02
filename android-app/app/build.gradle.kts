@@ -26,7 +26,8 @@ val deviceProperties = Properties().apply {
     }
     if (source.exists()) source.inputStream().use { load(it) }
 }
-val deviceApiToken = deviceProperties.getProperty("DEVICE_API_TOKEN", "")
+val universalOta = providers.gradleProperty("universalOta").orNull?.equals("true", ignoreCase = true) == true
+val deviceApiToken = if (universalOta) "" else deviceProperties.getProperty("DEVICE_API_TOKEN", "")
 require(deviceApiToken.matches(Regex("[A-Za-z0-9_-]*"))) { "DEVICE_API_TOKEN must be URL-safe" }
 
 val sourceRevision = providers.exec {
@@ -119,8 +120,8 @@ android {
         applicationId = "ai.lifemanager.escalator"
         minSdk = 34
         targetSdk = 37
-        versionCode = 1
-        versionName = "2026.11.1"
+        versionCode = 4
+        versionName = "2026.11.4"
         testInstrumentationRunner = "ai.lifemanager.escalator.IsolatedAndroidTestRunner"
         buildConfigField("String", "DEVICE_API_TOKEN", "\"$deviceApiToken\"")
         buildConfigField("String", "SOURCE_REVISION", javaString(sourceRevision))

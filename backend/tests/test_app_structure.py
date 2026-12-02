@@ -240,7 +240,14 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert app_usage_delete_route["security"] == [{"HTTPBearer": []}]
     tester_report_route = actual["paths"].pop("/internal/testers/{user_id}/report")["get"]
     assert tester_report_route["security"] == [{"HTTPBearer": []}]
+    app_update_route = actual["paths"].pop("/api/v1/system/app-update")["get"]
+    assert app_update_route["security"] == [{"HTTPBearer": []}]
+    app_update_apk_route = actual["paths"].pop("/api/v1/system/app-update/apk")["get"]
+    assert app_update_apk_route["security"] == [{"HTTPBearer": []}]
+    app_release_upload_route = actual["paths"].pop("/internal/app-releases/android")["put"]
+    assert app_release_upload_route["security"] == [{"HTTPBearer": []}]
     for schema_name in (
+        "AppUpdateInfoResponse",
         "UsageKpiSummary",
         "UsagePeriodTotal",
         "UsageTimeBucket",

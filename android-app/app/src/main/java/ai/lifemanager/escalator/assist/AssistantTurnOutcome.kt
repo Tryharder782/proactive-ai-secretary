@@ -11,5 +11,8 @@ sealed interface AssistantTurnOutcome {
 
     data object Cancelled : AssistantTurnOutcome
 
-    data class Failed(val message: String) : AssistantTurnOutcome
+    data class Failed(
+        val message: String,
+        val clearSession: Boolean = false
+    ) : AssistantTurnOutcome
 }
