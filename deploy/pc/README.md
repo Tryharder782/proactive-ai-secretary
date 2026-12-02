@@ -8,6 +8,7 @@ Runs the FastAPI Orchestrator directly on Windows 11 (`SERVER_NODE_ID=pc`), conn
    ```powershell
    .\deploy\pc\sync_env_from_gcp.ps1 -RemoteHost <your-gcp-ip> -RemoteUser <your-ssh-user>
    ```
+   > `GCP_SSH_HOST` and `GCP_SSH_USER` are written to `pc.env` (or can be supplied via environment variables) so no private IP addresses live in the repository.
 2. Install Windows logon autostart shortcut:
    ```powershell
    .\deploy\pc\install_autostart.ps1
@@ -20,7 +21,7 @@ Runs the FastAPI Orchestrator directly on Windows 11 (`SERVER_NODE_ID=pc`), conn
 ## Tray States & Files
 
 - Runtime dir (never committed to git): `%LOCALAPPDATA%\AssistantSecretaryPcServer\`
-  - `pc.env` — production keys + `SERVER_NODE_ID=pc` + `DB_POOL_MAX_SIZE=6` + cron workers disabled
+  - `pc.env` — production keys + `SERVER_NODE_ID=pc` + `GCP_SSH_HOST` / `GCP_SSH_USER` + `DB_POOL_MAX_SIZE=6` + cron workers disabled
   - `status.json` — live tunnel/API/Funnel status & URL
   - `logs\server.log` — rotating supervisor & uvicorn logs
 - Tray icon colors:

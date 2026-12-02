@@ -5,6 +5,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.8.0] — 2026-12-03
+
+### Added
+- **Personal Wallet & Multi-Currency FX (`P-70`):**
+  - Checksummed migration `024_finance_wallet.sql` (`finance_settings`, `finance_transactions`, `finance_fx_rates`) with 0 prompt tokens at rest.
+  - Keyless daily FX conversion (`open.er-api.com` -> `fawaz` CDN -> 24h DB cache -> static offline fallback) with spoken Russian/symbol currency aliases and automatic historical `base_amount` reconversion on base-currency switch.
+  - Unified `manage_finance` Orchestrator tool (`log` with `receipt_photo` auto-detection, `summary`, `set_limit`, `update`, `delete`), `/api/v1/finance/*` REST routes, Android AppFunction + Live parity, and the 5th Focus bottom tab **«Бюджет»** (`FinanceWalletScreen`, `FinanceTransactionSheet`, `FinanceSettingsSheet`).
+- **Adaptive `PC Primary -> GCP Fallback` Server Architecture (`P-72`):**
+  - Windows PC tray supervisor (`deploy/pc/pc_server_runner.py`, `tray_app.ps1`, `start_tray_hidden.vbs`, `sync_env_from_gcp.ps1`, `install_autostart.ps1`) hosting FastAPI (`SERVER_NODE_ID=pc`) over a self-healing OpenSSH tunnel to single-source GCP PostgreSQL with HTTPS/WSS exposure via Tailscale Funnel.
+  - Android `AdaptiveBackendRouter` + `BackendRoutePolicy` (`AUTO` `PC -> GCP`, `PC_ONLY`, `GCP_ONLY`), pre-connect mutation-safe failover (never replaying duplicate writes after read timeouts), Live WebSocket failover, and **Пульт -> «Сервер и маршрутизация»**.
+- **Multi-Attachment Overlay & In-App Assistant (`P-74`):**
+  - Backward-compatible `attachments` payload (`<= 4` files / `<= 6 MB` raw bytes: PNG/JPEG/WEBP, `%PDF-`, UTF-8 text/Markdown/CSV/JSON) alongside legacy screen captures.
+  - Android `AttachmentEncoder` (bounded gallery compression, ZIP-bomb-guarded client-side `.docx` XML text extraction, PDF/UTF-8 validation), `AssistOverlayHandoff` seamlessly handing off `VoiceInteractionService` overlay state to `QuickAssistOverlayActivity` system pickers while preserving draft text and captured screenshots, and inline Paperclip strip + horizontal `LazyRow` attachment tray.
+- **Self-Hosted Manual OTA APK Updater (`P-67`):**
+  - Streaming `/internal/app-releases/android` publisher (`deploy/gcp/publish_apk.ps1`), `/api/v1/system/app-update{,/apk}` downloader, persistent per-device `DEVICE_API_TOKEN` across `-PuniversalOta=true` APKs, and **Пульт -> «Обновление приложения»** with SHA-256 verification.
+
+### Changed
+- **`models.generate_content` Fast Path, Bounded 4-Turn Session Memory & 1-RTT SQL (`P-72`–`P-73`):**
+  - Migrated Orchestrator and Q&A from multi-round `Interactions API` chaining onto `client.aio.models.generate_content` (`gemini-4-hydrogen`, default `thinking_level="low"`, implicit prefix caching), keeping `interactions.create` for Tutor, Homework Worker, Nightly Archivist, and Web/Maps grounding.
+  - Added deterministic Round-2 `fast_confirm.py` bypass, `asyncio.gather` concurrent tool calls, deferred `BackgroundTasks` usage-ledger writes, 1-RTT CTE `get_orchestrator_turn_context` with 7-day `<UPCOMING_WEEK>` preview, 1-RTT `list_schedule_range`, and bounded `<= 4`-turn server session memory (`025_orchestrator_turn_memory.sql`).
+
+### Fixed
+- **Expired `403` Session Auto-Retry & 90s Timeout (`P-67`):** Separated `HTTP 401` vs `403`, auto-retried stale session errors once with reset state, and raised multimodal read timeout to `90s`.
+- **Orphan Alarm Pruning & Token-Switch Purge (`P-68`):** Pruned orphaned non-timer alarms missing from server `tasks/overview` and cancelled local alarms/notifications cleanly upon `DEVICE_API_TOKEN` change.
+- **Closed-Task Lock Auto-Release & Custom Snooze (`P-69`):** Confirmed `completed`/`cancelled`/`failed_abandoned` tasks (`404`/`409` or `onResume()`) cleanly release `FullScreenLockActivity`, and added expandable `1–240` min custom snooze input.
+
+---
+
 ## [0.7.0] — 2026-12-01
 
 ### Added

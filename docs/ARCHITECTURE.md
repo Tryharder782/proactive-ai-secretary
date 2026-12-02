@@ -4,14 +4,14 @@
 
 ## 1. Product in one paragraph
 
-A personal anti-procrastination assistant for a university student and developer. The user talks to it via the
-**Android power button** (or Android 17 system agent through AppFunctions/MCP), or from Windows via the
-**Tauri 2 Glassmorphism Desktop app** (`Alt+Space` Command Bar, Live Voice Studio, and Focus Pill). A backend
-**Orchestrator** (`gemini-4-hydrogen`) turns speech, text, and screenshots into task-state changes. Routine homework
-is drafted in the background by an AI worker; exam prep is enforced as live sprints with an isolated
-**`gemini-4-hydrogen` tutor**. When the user procrastinates, the phone escalates: notification → voice nag →
-**un-swipeable full-screen lock** with a TTS "kick" and a live voice channel (`gemini-3.8-live`) where the user can
-bargain for a delay — but only in exchange for a locked-in minimum `fallback_action`.
+A personal anti-procrastination assistant for a university student. The user talks to it by holding the
+**Android power button** (or via the Android 17 system agent through AppFunctions/MCP). A backend
+**Orchestrator** (`gemini-4-hydrogen`, `thinking_level="medium"`) turns speech or text into task-state changes.
+Routine homework ("халтура") is drafted in the background by an AI worker (`gemini-4-hydrogen`); exam prep is
+enforced as live sprints with an isolated **`gemini-4-hydrogen` tutor**. When the user procrastinates, the phone
+escalates: notification → voice nag → **un-swipeable full-screen lock** with a warm, supportive TTS reminder
+(`gemini-3.8-flash-tts`) and a live voice channel (`gemini-3.8-live`) where the user can bargain for a delay —
+but only in exchange for a locked-in minimum `fallback_action`.
 
 ## 2. Components
 
@@ -23,12 +23,6 @@ flowchart LR
         ESC["Escalation engine<br/>AlarmManager + FGS"]
         LOCK["FullScreenLockActivity"]
     end
-    subgraph Desktop["Windows Desktop client (desktop-app/)"]
-        TRAY["Tauri 2 Glassmorphism UI<br/>3 Themes + Timeline"]
-        CMD["Global Command Bar<br/>Alt+Space + Screen Capture"]
-        PILL["Floating Focus Pill"]
-        DVOICE["Live Voice Bridge<br/>16kHz/24kHz PCM WS"]
-    end
     subgraph Backend["FastAPI backend (backend/)"]
         ORC["/api/v1/orchestrator/voice-turn"]
         SUB["/api/v1/subagent/study-turn"]
@@ -37,29 +31,24 @@ flowchart LR
         HW["Homework worker (background)"]
     end
     subgraph Gemini["Gemini API"]
-        F["gemini-4-hydrogen"]
-        A["gemini-4-hydrogen (isolated tutor)"]
+        F["gemini-4-hydrogen (medium)"]
         T["gemini-3.8-flash-tts"]
         L["gemini-3.8-live"]
         E["gemini-embedding-001"]
     end
     DB[("PostgreSQL 16 + pgvector")]
 
-    PB -- "Voice / Dictation" --> ORC
+    PB -- "PCM 16k over WS" --> WS
     MCP -- REST --> ORC
     LOCK -- "REST / WS" --> ORC
     LOCK --> WS
-    TRAY -- "REST (Adaptive Routing)" --> ORC
-    CMD -- "Screen + Text" --> ORC
-    PILL -- "Start / Check-in / Done" --> ORC
-    DVOICE -- "PCM 16k/24k over WS" --> WS
     ORC -- "alarm_directive" --> ESC
     ESC --> LOCK
     ORC --> F
     ORC --> T
     ORC --> HW --> F
-    ORC -- "spawn" --> A
-    SUB --> A
+    ORC -- "spawn" --> F
+    SUB --> F
     WS --> L
     CRON --> F
     ORC --> E
@@ -73,13 +62,18 @@ flowchart LR
 
 | Layer | Table | In prompt? | Size | Written by |
 |---|---|---|---|---|
-| 1 Persona | `user_persona_state.persona_payload` (JSONB, 1 row/user) | Always — in `system_instruction` (cached prefix) | ≤ 350 tokens | Nightly archivist; `reschedule_task` bumps `current_resistance_level` |
-| 2 Active tasks | `tasks_state_machine` | Only the 36h slice from `get_active_tasks_slice()` with minified keys `id,title,cat,st,at,dur_m,esc,snoozes,last_excuse,fallback,ai_ready` | ~150–250 tokens | Tool calls |
-| 3 Cold archive | `episodic_logs` (+ `embedding vector(768)`, HNSW cosine) | Never by default; only via `search_memory` tool → `search_episodic_memory()` | 0 at rest | Every voice turn (background) |
-| — | `study_materials_registry` | Tutor only, as `<CACHED_STUDY_MATERIAL>` | large, cached | (no upload endpoint yet) |
+| 1 Persona | `user_persona_state.persona_payload` (JSONB, 1 row/user) | Always — in `system_instruction` (cached prefix) | ≤ 550 tokens | Nightly archivist; `reschedule_task` (`bargain`) bumps `current_resistance_level` |
+| 2 Active tasks | `tasks_state_machine` | Only the 36h slice from `get_active_tasks_slice()` with minified keys | ~150–250 tokens | Tool calls & REST API |
+| 3 Cold archive | `episodic_logs` (+ `embedding vector(768)`, HNSW cosine) | Never by default; only via `search_memory` tool → `search_episodic_memory()` | 0 at rest | Every voice/text turn (background) |
+| — | `study_materials_registry` | Tutor only, as `<CACHED_STUDY_MATERIAL>` | large, cached | `/api/v1/study-materials` |
+| — | `ideas_inbox` | Never at rest; on-demand via `manage_ideas(action="list")` | 0 at rest | `manage_ideas` / `/api/v1/ideas` |
+| — | `saved_places`, `transit_timetable_cache` | Never at rest; on-demand via `plan_commute` / `manage_saved_place` | 0 at rest | `/api/v1/places`, `plan_commute` |
+| — | `finance_settings`, `finance_transactions`, `finance_fx_rates` | Never at rest; on-demand via `manage_finance` | 0 at rest | `manage_finance` / `/api/v1/finance/*` |
+| — | `llm_usage_events`, `app_usage_hourly`, `client_diagnostic_events` | Never in LLM prompts | 0 at rest | Usage/screen-time/diagnostic telemetry |
+| — | `orchestrator_sessions.turn_history` | Last `<= 4` short `{u, a}` pairs injected in dynamic `input` on session follow-up only | bounded (`<= 4` turns) | Orchestrator REST turns (`P-73`) |
 
 Enums: `task_category` = `study_exam | study_routine | life | project`;
-`task_status` = `pending | in_progress | snoozed | delegated | completed | failed_abandoned`;
+`task_status` = `pending | in_progress | snoozed | delegated | completed | cancelled | failed_abandoned`;
 `escalation_level` = `soft_push | voice_nag | fullscreen_lock`.
 
 ## 4. Prompt layout & caching
@@ -91,7 +85,10 @@ system_instruction (deterministic, cache prefix):
 input (dynamic):
   <RUNTIME_STATE now=".." trigger="..">
     <ACTIVE_TASKS_36H>[...]</ACTIVE_TASKS_36H>
+    <UPCOMING_WEEK>[...]</UPCOMING_WEEK>   <!-- compact (36h..7d] preview lines, P-73 -->
   </RUNTIME_STATE>
+  <PREVIOUS_TURN>...</PREVIOUS_TURN>       <!-- or bounded <=4-turn server history in GenerateContent -->
+  <ATTACHED_FILES>...</ATTACHED_FILES>     <!-- metadata + decoded text attachments, P-74 -->
   <USER_VOICE>...</USER_VOICE>
 ```
 Tutor: `SUBAGENT_TUTOR_STATIC_HEADER` → `<CACHED_STUDY_MATERIAL>` → `<USER_LEARNING_PROFILE>` → `<SESSION_CONFIG>`.
@@ -103,37 +100,56 @@ approved retaining these prompts/tools; 300–600 is an optimization target, not
 Never assume cached savings or omit declaration overhead. Per-turn usage aggregation and the exact
 probe/size-regression baseline are documented in [TOKEN_BUDGET.md](TOKEN_BUDGET.md).
 
-## 5. Orchestrator tools
+## 5. Orchestrator tools (`ORCHESTRATOR_TOOL_DECLARATIONS` — 19 declared + auto-triggers)
 
 | Tool | Effect |
 |---|---|
-| `create_task` | Insert into Layer 2 (`study_routine` → `delegatable_to_ai=True`, status `delegated`) |
-| `reschedule_task` | Snooze: new time, `snooze_count+1`, append excuse, raise escalation, lock `fallback_action`, bump resistance |
-| `delegate_homework_worker` | Queue background draft (fresh `gemini-3.8-flash` session) |
-| `spawn_study_subagent` | Create isolated `gemini-4-argon` session; store id in `tasks_state_machine.active_interaction_id` |
-| `sync_android_alarm_state` | Pre-synthesize TTS kick; return `alarm_directive` for the phone |
-| `search_memory` | Vector search over Layer 3 |
+| `answer_question` | Route general factual, weather, or attached-image/screenshot questions to neutral read-only helper |
+| `update_persona_profile` | Update owner preferences, schedule anchors, tone, sleep/quiet windows, or nudge level |
+| `cancel_timer` | Check/stop a countdown timer (`sync` database cancellation + phone `TimerCancellation` receipt) |
+| `create_task` | Insert task/timer into Layer 2 (`study_routine` auto-queues homework worker; `study_exam` / lockable tasks emit `AndroidAlarmDirective`) |
+| `reschedule_task` | Move non-timer task cleanly (`mode="shift"`, 0 penalty) or log procrastination bargain (`mode="bargain"` with `fallback_action` + resistance bump) |
+| `complete_task` | Complete non-timer task and record `actual_duration_min` for future estimates |
+| `update_task` | Edit task title, time, duration, notes, location, escalation, fallback, or recurrence without penalty |
+| `cancel_task` | Cancel a single non-timer task or whole recurring series (`cancel_series=True`) |
+| `plan_schedule` | Check conflicts, estimate realistic duration from history, protect `sleep_window`, recommend free slots, and fetch briefing |
+| `list_schedule` | Inspect tasks and projected recurring routines across any multi-day window up to 31 days (`day_of_week_ru`) |
+| `sync_android_alarm_state` | Pre-synthesize TTS kick (`gemini-3.8-flash-tts`) and emit `alarm_directive` for phone `AlarmManager` / `FullScreenLockActivity` |
+| `search_memory` | Vector semantic search over Layer 3 `episodic_logs` (0 tokens at rest) |
+| `manage_ideas` | Save (`action="save"`) or search/list (`action="list"`) thoughts in 0-token `ideas_inbox` |
+| `lookup_place_info` | Google Maps Places grounding (opening hours, weekend schedule, address) via isolated `services/web_tools.py` |
+| `search_web` | Live Google Search grounding for special hours, transit windows, prices, or current facts (`max_output_tokens >= 1024`) |
+| `read_webpage` | SSRF-safe zero-LLM HTTP reader for explicit public webpage URLs (`ipaddress.is_global`, redirect-checked) |
+| `plan_commute` | Hybrid Japan walk + JR East Dec 2026 Sakaori ⇄ Kofu trains + ODPT/OSM + weather (`Open-Meteo` / `MET Norway`) + `hours_check_hint` |
+| `manage_saved_place` | Save, list, or delete owner's named places (`дом`, `кампус`, default origin) |
+| `manage_finance` | Categorize and log expenses/income (`log`), inspect totals (`summary`), set `monthly_spending_limit` (`set_limit`), and `update`/`delete` Personal Wallet entries with multi-currency FX |
+| *(auto-triggered)* | `delegate_homework_worker` (fresh `gemini-4-hydrogen` background draft) & `spawn_study_subagent` (isolated `gemini-4-hydrogen` sprint in `active_interaction_id`) |
 
 ## 6. Main flows
 
 ### 6.1 Voice turn (REST)
 ```mermaid
 sequenceDiagram
-    participant P as Phone
-    participant B as Backend
+    participant P as Phone (Adaptive PC->GCP Router)
+    participant B as Backend (PC Tray or GCP)
     participant DB as Postgres
-    participant G as gemini-3.8-flash
-    P->>B: POST voice-turn {voice_transcript, previous_interaction_id?} + device bearer
-    B->>DB: persona + get_active_tasks_slice()
-    B->>G: interactions.create(system=static+persona, input=state+voice, tools)
-    loop while function_call steps (bounded)
-        G-->>B: function_call(s)
-        B->>DB: execute tool(s)
-        B->>G: input=[function_result...], previous_interaction_id
+    participant G as gemini-4-hydrogen
+    P->>B: POST voice-turn {voice_transcript, attachments?, session_id?} + device bearer
+    B->>DB: 1-RTT get_orchestrator_turn_context() (persona + 36h + 7d + session)
+    B->>G: models.generate_content(system=static+persona, contents=[history?, user+parts], tools)
+    alt simple mutation or answer_question (fast_confirm)
+        B->>DB: execute tool(s) & upsert bounded <=4-turn history
+        B-->>P: deterministic Russian confirmation (no Round-2 LLM latency)
+    else multi-step chain
+        loop while function_call steps (bounded)
+            G-->>B: function_call(s)
+            B->>DB: execute tool(s) concurrently
+            B->>G: model candidate.content + FunctionResponse
+        end
+        G-->>B: output_text
+        B-->>P: spoken_reply, tts_audio_base64?, alarm_directive?, subagent_session?
     end
-    G-->>B: output_text
-    B-->>P: spoken_reply, tts_audio_base64, alarm_directive?, subagent_session?
-    B-)DB: episodic log + embedding (background)
+    B-)DB: usage ledger + episodic log + embedding (background)
 ```
 
 ### 6.2 Escalation ladder (Android)
@@ -266,7 +282,7 @@ error code; unavailable stored files return 503. Paths/keys and provider excepti
 Phone review UI remains P-05.
 
 ### 6.4 Nightly archivist (03:00)
-Reads unconsolidated `episodic_logs` + 24h task stats → Flash-Lite with JSON schema `UserPersonaState`
+Reads unconsolidated `episodic_logs` + 24h task stats → `gemini-4-hydrogen` (`thinking_level="medium"`) with JSON schema `UserPersonaState`
 → update Layer 1 → mark logs consolidated. B-13 and P-02 run an app-owned asyncio scheduler; no pg_cron or
 external cron is required. Each user's IANA timezone lives in `user_persona_state.persona_payload.identity_summary.timezone`
 (defaulting to `Asia/Tokyo`, with `ARCHIVIST_TIMEZONE` as fallback), and the same timezone is used to render

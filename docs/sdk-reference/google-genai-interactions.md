@@ -345,3 +345,46 @@ input = [
 - Text-only requests continue passing a plain `str` in `input` so single-turn text caching and prompt contracts remain identical.
 - Multimodal turns pass only the single current text+image payload; client `messages=[...]` history remains forbidden.
 
+---
+
+## 11. Built-in `google_maps` & `google_search` tools (P-61, verified on `gemini-4-hydrogen`, `google-genai==2.34.0`, 2026-11-28)
+
+- ✅ `tools=[{"type": "google_maps", "latitude": 35.664, "longitude": 138.575}]` returns `google_maps_call`, `google_maps_result` (`places` with `name`, `place_id`, `url`), and a grounded `model_output`.
+- ✅ `tools=[{"type": "google_search", "search_types": ["web_search"]}]` returns grounded web answers on `gemini-4-hydrogen` when given `thinking_level="medium"` and `max_output_tokens >= 1024`. Avoid bare `tools=[{"type": "google_search"}]` with small token budgets (can surface incomplete/raw search queries).
+- ✅ Combining `google_maps` and `google_search` in a single request is rejected by the API with HTTP 400 (`'google_maps' and 'google_search' cannot be combined in the same request`). Execute them via separate helper Interactions calls (`backend/app/services/web_tools.py`).
+
+---
+
+## 12. Direct `models.generate_content` for Orchestrator & Questions (P-73 / ADR-099, verified 2026-12-02)
+
+Live latency probes on `gemini-4-hydrogen` (`thinking_level="low"`, same system prompt + 19 tools) established:
+- `interactions.create(..., store=True)`: `4,468–5,797 ms` Round 1, **`total_cached_tokens = 0`**, and `7,437 ms` (`5,891 ms` TTFT) even on a 53-token prompt.
+- `models.generate_content(...)`: **`2,859–3,032 ms`** Round 1 with **`cached_content_token_count = 6,022 / 8,071` (`74.6%`)** implicit prefix caching, and `3,922 + 3,937 ms` for a full 2-round tool exchange.
+- `ThinkingLevel.MINIMAL` fails with `400 INVALID_ARGUMENT` on `gemini-4-hydrogen`; `ThinkingLevel.LOW` is the lowest fast setting (`thinking_budget=0` and `service_tier="priority"` degraded latency to `18s+`).
+
+Verified pattern wrapped in `backend/app/services/llm.py::create_generate_content_interaction`:
+```python
+config = types.GenerateContentConfig(
+    system_instruction=system_instruction,
+    tools=[
+        types.Tool(
+            function_declarations=[
+                types.FunctionDeclaration(
+                    name=t["name"],
+                    description=t.get("description", ""),
+                    parameters_json_schema=t["parameters"],
+                )
+                for t in tools
+            ]
+        )
+    ] if tools else None,  # pass None when empty; never pass empty function_declarations=[]
+    temperature=0.3,
+    thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
+)
+response = await client.aio.models.generate_content(model=model, contents=contents, config=config)
+```
+- Extract `function_call` and text parts from `response.candidates[0].content.parts`, **always filtering `not getattr(part, "thought", False)`** before surfacing user-visible text.
+- On Round 2+, append `response.candidates[0].content` **verbatim** to `contents` (preserves `thought_signature` bytes) followed by `types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(id=provider_id, name=name, response=dict_payload))])` (pass `id=provider_id` only when the provider returned a non-`None` `fc.id`).
+- `usage_metadata`: `prompt_token_count + (tool_use_prompt_token_count or 0)` = input tokens, `candidates_token_count + (thoughts_token_count or 0)` = output tokens; normalize `cached_content_token_count=None -> 0` when input/output counts exist so uncached calls are priced cleanly.
+
+

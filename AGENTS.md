@@ -45,15 +45,19 @@
 5. **Tool parity.** A tool added to `ORCHESTRATOR_TOOL_DECLARATIONS` must also be handled in the shared
    backend tool dispatcher (REST + Live) and, if user-invocable, exposed as an Android AppFunction.
 
-## 2. Gemini SDK rules (`google-genai` ≥ 2.34, verified)
+## 2. Gemini SDK rules (`google-genai` ≥ 2.34, verified; updated ADR-099)
 
-- Import: `from google import genai`. **Forbidden:** `google.generativeai`, `models.generate_content`, `ChatSession`,
-  `types.InteractionConfig` (does not exist), `interaction.tool_calls` (does not exist).
-- Text/tools/structured output/TTS: `await client.aio.interactions.create(model=..., input=..., system_instruction=...,
-  previous_interaction_id=..., tools=[...], generation_config={...}, response_format={...})`.
-- Function calls come back in `interaction.steps` (`step.type == "function_call"`, status `requires_action`);
-  results go back as `input=[{"type": "function_result", "call_id", "name", "result", "is_error"}]`.
-- Realtime voice uses the **Live API** (`client.aio.live.connect`, `send_realtime_input`, `send_tool_response`), not Interactions.
+- Import: `from google import genai`. **Forbidden:** legacy `google.generativeai`, `ChatSession`,
+  direct SDK calls outside `backend/app/services/llm.py`, `types.InteractionConfig` (does not exist),
+  and `interaction.tool_calls` (does not exist).
+- Orchestrator & `/api/v1/assistant/question`: route through `create_generate_content_interaction(...)`
+  (`client.aio.models.generate_content`) in `backend/app/services/llm.py` (`GenerateContentConfig`,
+  `ThinkingConfig`, `FunctionDeclaration(parameters_json_schema=...)`, filter `part.thought == True` on text,
+  forward `candidate.content` verbatim before `FunctionResponse` on multi-round tool loops) to get
+  implicit prefix caching and fast Round-1 responses with a bounded `<= 4`-turn server session window.
+- Tutor (`study_exam`), Homework Worker, Nightly Archivist, TTS (`gemini-3.8-flash-tts`), and Web/Maps
+  grounding (`web_tools.py`): use `await client.aio.interactions.create(...)` via `services/llm.py`.
+- Realtime voice uses the **Live API** (`client.aio.live.connect`, `send_realtime_input`, `send_tool_response`).
 - Exact patterns: `docs/sdk-reference/google-genai-interactions.md`.
 
 ## 3. Model lineup (2026-11-27: text/tool roles unified on `gemini-4-hydrogen` `medium`)
@@ -81,6 +85,9 @@ Model IDs live **only** in backend config constants — never hardcode them else
   URLs/user IDs (use `BuildConfig`).
 - **Commits**: Conventional Commits with ticket id, e.g. `fix(backend): B-02 migrate to real Interactions API`.
 - **Dependencies**: add only with a reason in `docs/DECISIONS.md`. Never commit `.env` or keys.
+- **Branches & workspace**: `origin/main`
+  (`https://github.com/Tryharder782/proactive-ai-secretary.git`) is the public release branch — never push
+  private branches or secrets (`.env`, `local.properties`, `pc.env`) to `origin/main`.
 - Don't refactor code outside the current ticket. Preserve existing comments/docstrings.
 
 ## 5. Verification (Definition of Done)
@@ -92,7 +99,12 @@ cd backend
 ```
 A ticket is done only when: acceptance criteria in `docs/BACKLOG.md` are met, lint + tests pass,
 new behaviour has tests (unless the ticket says otherwise), backlog status/session log updated.
-Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass once ticket A-01 is done.
+Android tickets (from `android-app/` once ticket A-01 is done):
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+cd android-app
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin --no-daemon --console=plain
+```
 
 ### Owner verification preference (2026-11-13)
 - Prefer short owner-run phone scenarios plus agent-read logs for recognition, sound, UI and timing.
@@ -112,13 +124,13 @@ Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass onc
 - `backend/app/runtime.py` — application-scoped resources, `get_runtime` / `get_db` dependencies
 - `backend/app/schemas/{persona,tools}.py` — `UserPersonaState`, tool args, `ORCHESTRATOR_TOOL_DECLARATIONS`
 - `backend/app/prompts.py` — cache-aligned prompt builders (orchestrator, tutor, worker, archivist, TTS)
-- `backend/app/api/` — Android contracts, orchestrator / study / Live / internal routes
-- `backend/app/db/repository.py`, `services/`, `workers/` — persistence, TTS / embeddings / tutor, background jobs
-- `backend/app/services/llm.py` — Interactions SDK entry point, injectable Live sessions, call/result helpers
+- `backend/app/api/` — Android contracts, orchestrator / study / Live / internal / tasks / ideas / places / analytics / finance / updates routes
+- `backend/app/db/repository.py`, `services/`, `workers/` — persistence, TTS / embeddings / tutor / weather / transit / web_tools / finance / fast_confirm / usage_ledger, background jobs
+- `backend/app/services/llm.py` — `models.generate_content` (Orchestrator/Questions) + `interactions.create` + Live API gateway, injectable Live sessions, call/result helpers
 - `backend/app/services/tools.py` — shared tool dispatcher, outcomes and transport-independent background jobs
-- `backend/migrations/001_init_schema.sql` — Postgres 16 + pgvector schema and SQL functions
+- `backend/migrations/001..025_*.sql` — idempotent append-only Postgres 16 + pgvector schema, functions, ideas/notes, saved places, analytics, screen time, diagnostics, Personal Wallet & bounded turn memory
 - `backend/app/db/migrate.py`, `db/pool.py` — checksummed migrations/legacy adoption and asyncpg vector codec
-- `backend/migrations/002_database_hygiene.sql` — idempotent schema repairs and persona defaults; applied SQL stays immutable
+- `deploy/gcp/` & `deploy/pc/` — GCP Always Free deployment/verification scripts and Windows PC tray supervisor (OpenSSH DB tunnel + Tailscale Funnel)
 - `backend/tests/` — pytest suite (`xfail` tests mark known bugs; flip them when fixing the ticket)
 - `android-app/.../live/GeminiLiveAudioClient.kt` — Live audio transport
 - `android-app/.../config/AppConfig.kt` — variant-specific backend URLs and device token from BuildConfig
@@ -127,4 +139,4 @@ Android tickets: `.\gradlew.bat assembleDebug` from `android-app/` must pass onc
 - `android-app/.../mcp/BaseProactiveMcpAppFunctionService.kt` — AppFunctions entry point; KSP generates the protected service/inventory (see `docs/sdk-reference/android-appfunctions.md`)
 - `android-app/.../escalation/` — separate alarm scheduler, receiver, FGS and `FullScreenLockActivity`; lock UI in `escalation/ui/`
 - `docs/` — `BACKLOG.md` (work queue), `ARCHITECTURE.md`, `DECISIONS.md`, `sdk-reference/`
-- `.agents/skills/` — on-demand skills: `gemini-interactions-api`, `android17-escalation-mcp`, `token-budget-audit`
+- `.agents/skills/*/SKILL.md` — subsystem guides (`gemini-interactions-api`, `android17-escalation-mcp`, `token-budget-audit`); read the relevant skill before editing those subsystems in any harness

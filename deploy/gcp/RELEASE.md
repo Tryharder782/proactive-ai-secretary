@@ -47,3 +47,16 @@ already verified APK and record both its revision and the new API revision expli
 Do not rebuild/reinstall an unchanged client solely for a Git stamp. Preserve the same API rollback,
 auth/health/version checks. Enable consent-gated diagnostics only for the authorized user UUIDs;
 never replace production `.env` with a local credentials file.
+
+## Automated one-command release & verification (Windows PowerShell)
+
+Use the tracked release helpers from repository root after committing and checking `ruff` / `pytest`:
+
+```powershell
+$expected = "<current-live-40-char-sha>"  # from /api/v1/system/status or docs/CHECKPOINT.md
+.\deploy\gcp\deploy_api.ps1 -ExpectedRevision $expected -RollbackTag P62
+backend\.venv\Scripts\python deploy/gcp/verify_live.py --expected-revision (git rev-parse HEAD) --check-commute
+backend\.venv\Scripts\python deploy/gcp/read_diagnostics.py --kind status
+```
+
+`deploy_api.ps1` creates a clean `git archive HEAD`, verifies the live `/app/app/_revision.txt`, saves a full rollback snapshot (`.env` `chmod 600`, `docker-compose.prod.yml`, `backend/`, image ID, `pre_deploy_db.sql.gz`), rebuilds only `api`, waits for `healthy`, and cleans all temporary files on both host and VM. Both `backend/Dockerfile` and `docker-compose.prod.yml` configure a 60s `start_period` (`retries=6`) for `e2-micro` cold startup; if `docker compose up --wait` exits while the container is still `running` with `RestartCount=0` and `Health=starting`, `deploy_api.ps1` logs `STARTUP_SLOW_STILL_STARTING` and polls up to 60s more before failing with `STARTUP_FAILED`, cold-start `entrypoint_*` timings, and the rollback directory path. `verify_live.py` reads existing tokens in memory (never printing secrets) and checks `/healthz`, `/api/v1/system/status`, `/internal/diagnostics/recent`, and optionally `/api/v1/commute/plan`.
