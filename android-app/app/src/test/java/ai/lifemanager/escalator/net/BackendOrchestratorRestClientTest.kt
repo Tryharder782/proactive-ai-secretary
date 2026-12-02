@@ -3,7 +3,10 @@ package ai.lifemanager.escalator.net
 import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
 import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.net.dto.IdeaCreateRequest
+import ai.lifemanager.escalator.net.dto.IdeaUpdateRequest
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
+import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
 import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
@@ -670,5 +673,101 @@ class BackendOrchestratorRestClientTest {
         val snoozeReq = server.takeRequest()
         assertEquals("/prefix/api/v1/tasks/task-hw/snooze", snoozeReq.path)
         assertEquals("15", kotlinx.serialization.json.Json.parseToJsonElement(snoozeReq.body.readUtf8()).jsonObject["minutes"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun ideasCrudEndpointsSendExpectedMethodsHeadersAndPayloads() = runBlocking {
+        val id = java.util.UUID.randomUUID().toString()
+        val ideaJson = """{"id":"$id","title":"Подкаст","body":"Про рынок труда","tag":"Контент","pinned":false,"archived":false,"created_at_iso":"2026-11-27T12:00:00+00:00","updated_at_iso":"2026-11-27T12:00:00+00:00"}"""
+
+        server.enqueue(MockResponse().setBody("""{"items":[$ideaJson]}"""))
+        val listed = client.fetchIdeas(includeArchived = false) as BackendResult.Success
+        assertEquals(1, listed.value.items.size)
+        val listReq = server.takeRequest()
+        assertEquals("GET", listReq.method)
+        assertEquals("/prefix/api/v1/ideas?include_archived=false", listReq.path)
+        assertEquals("Bearer $token", listReq.getHeader("Authorization"))
+
+        server.enqueue(MockResponse().setBody(ideaJson))
+        val created = client.createIdea(IdeaCreateRequest(title = "Подкаст", body = "Про рынок труда", tag = "Контент")) as BackendResult.Success
+        assertEquals(id, created.value.id)
+        val createReq = server.takeRequest()
+        assertEquals("POST", createReq.method)
+        assertEquals("/prefix/api/v1/ideas", createReq.path)
+
+        server.enqueue(MockResponse().setBody(ideaJson.replace("\"pinned\":false", "\"pinned\":true").replace("\"tag\":\"Контент\"", "\"tag\":null")))
+        val updated = client.updateIdea(id, IdeaUpdateRequest(clearTag = true, pinned = true)) as BackendResult.Success
+        assertTrue(updated.value.pinned)
+        assertNull(updated.value.tag)
+        val patchReq = server.takeRequest()
+        assertEquals("PATCH", patchReq.method)
+        assertEquals("/prefix/api/v1/ideas/$id", patchReq.path)
+        val patchJson = BackendJson.format.parseToJsonElement(patchReq.body.readUtf8()).jsonObject
+        assertEquals("true", patchJson["clear_tag"]?.jsonPrimitive?.content)
+        assertEquals("true", patchJson["pinned"]?.jsonPrimitive?.content)
+
+        server.enqueue(MockResponse().setBody("""{"id":"$id","deleted":true}"""))
+        val deleted = client.deleteIdea(id) as BackendResult.Success
+        assertTrue(deleted.value.deleted)
+        val delReq = server.takeRequest()
+        assertEquals("DELETE", delReq.method)
+        assertEquals("/prefix/api/v1/ideas/$id", delReq.path)
+
+        assertTrue(client.updateIdea("not-a-uuid", IdeaUpdateRequest(pinned = true)) is BackendResult.Failure)
+        assertTrue(client.deleteIdea("not-a-uuid") is BackendResult.Failure)
+        server.enqueue(MockResponse().setResponseCode(404))
+        val missing = client.deleteIdea(id) as BackendResult.Failure
+        assertEquals(404, missing.httpStatus)
+    }
+
+    @Test
+    fun updateTaskAndCancelSeriesSendPatchAndSeriesFlags() = runBlocking {
+        val id = java.util.UUID.randomUUID().toString()
+        server.enqueue(
+            MockResponse().setBody(
+                """{
+                    "task_id":"$id",
+                    "title":"Лаба",
+                    "status":"pending",
+                    "scheduled_at_iso":"2026-11-28T16:00:00+09:00",
+                    "escalation_level":"voice_nag",
+                    "alarm_directive":{
+                        "task_id":"$id",
+                        "trigger_at_epoch_ms":1800000000000,
+                        "escalation_level":"voice_nag",
+                        "tts_kick_script":"Пора: Лаба",
+                        "task_status":"pending"
+                    }
+                }"""
+            )
+        )
+        val upd = client.updateTask(
+            id,
+            TaskUpdateRequest(
+                scheduledAtIso = "2026-11-28T16:00:00+09:00",
+                notes = "Моё примечание",
+                clearDeadline = true
+            )
+        ) as BackendResult.Success
+        assertEquals(id, upd.value.alarmDirective?.taskId)
+        val patchReq = server.takeRequest()
+        assertEquals("PATCH", patchReq.method)
+        assertEquals("/prefix/api/v1/tasks/$id", patchReq.path)
+        val patchJson = BackendJson.format.parseToJsonElement(patchReq.body.readUtf8()).jsonObject
+        assertEquals("Моё примечание", patchJson["notes"]?.jsonPrimitive?.content)
+        assertEquals("true", patchJson["clear_deadline"]?.jsonPrimitive?.content)
+
+        assertTrue(client.updateTask("bad-id", TaskUpdateRequest(notes = "x")) is BackendResult.Failure)
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"task_id":"$id","title":"Зал","status":"cancelled","series_cancelled":true,"cancelled_count":3}"""
+            )
+        )
+        val cancelled = client.cancelTask(id, cancelSeries = true) as BackendResult.Success
+        assertTrue(cancelled.value.seriesCancelled)
+        val cancelReq = server.takeRequest()
+        val cancelJson = BackendJson.format.parseToJsonElement(cancelReq.body.readUtf8()).jsonObject
+        assertEquals("true", cancelJson["cancel_series"]?.jsonPrimitive?.content)
     }
 }

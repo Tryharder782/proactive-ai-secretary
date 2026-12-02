@@ -53,6 +53,12 @@ async def test_today_tasks_endpoint_requires_bearer_and_returns_typed_response(
                 "delegatable_to_ai": False,
                 "homework_ready": False,
                 "recurrence_rule": None,
+                "notes": None,
+                "agent_notes": None,
+                "location": None,
+                "created_at_local_iso": None,
+                "completion_note": None,
+                "actual_duration_min": None,
             }
         ],
     }
@@ -271,6 +277,12 @@ async def test_tasks_overview_endpoint_requires_bearer_and_forwards_bounds(
                 "delegatable_to_ai": False,
                 "homework_ready": False,
                 "recurrence_rule": None,
+                "notes": None,
+                "agent_notes": None,
+                "location": None,
+                "created_at_local_iso": None,
+                "completion_note": None,
+                "actual_duration_min": None,
             }
         ],
     }

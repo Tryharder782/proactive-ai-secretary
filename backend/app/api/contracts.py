@@ -205,6 +205,12 @@ class TodayTaskItem(BaseModel):
     delegatable_to_ai: bool = False
     homework_ready: bool = False
     recurrence_rule: Optional[str] = None
+    notes: Optional[str] = None
+    agent_notes: Optional[str] = None
+    location: Optional[str] = None
+    created_at_local_iso: Optional[str] = None
+    completion_note: Optional[str] = None
+    actual_duration_min: Optional[int] = None
 
 
 class OverviewTaskItem(TodayTaskItem):
@@ -287,26 +293,56 @@ class UpdateTaskRequest(BaseModel):
     category: Optional[Literal["study_routine", "study_exam", "project", "life"]] = None
     scheduled_at_iso: Optional[str] = None
     deadline_iso: Optional[str] = None
+    clear_deadline: bool = False
     duration_min: Optional[int] = Field(default=None, ge=1, le=240)
     escalation_level: Optional[EscalationLevelEnum] = None
     fallback_action: Optional[str] = Field(default=None, max_length=300)
+    clear_fallback_action: bool = False
     recurrence_rule: Optional[str] = Field(default=None, max_length=64)
+    notes: Optional[str] = Field(default=None, max_length=4000)
+    clear_notes: bool = False
 
     @model_validator(mode="after")
     def validate_nonempty(self) -> Self:
+        if self.title is not None:
+            clean_title = " ".join(self.title.split())
+            if not clean_title:
+                raise ValueError("title must not be empty")
+            self.title = clean_title
+        if self.notes is not None:
+            clean_notes = self.notes.strip()
+            if clean_notes:
+                self.notes = clean_notes
+                self.clear_notes = False
+            else:
+                self.notes = None
+                self.clear_notes = True
+        if self.fallback_action is not None:
+            clean_fb = self.fallback_action.strip()
+            if clean_fb:
+                self.fallback_action = clean_fb
+                self.clear_fallback_action = False
+            else:
+                self.fallback_action = None
+                self.clear_fallback_action = True
+        if self.clear_deadline:
+            self.deadline_iso = None
         if self.recurrence_rule is not None:
             self.recurrence_rule = normalize_recurrence_rule(self.recurrence_rule)
         if not any(
-            getattr(self, field) is not None
-            for field in (
-                "title",
-                "category",
-                "scheduled_at_iso",
-                "deadline_iso",
-                "duration_min",
-                "escalation_level",
-                "fallback_action",
-                "recurrence_rule",
+            (
+                self.title is not None,
+                self.category is not None,
+                self.scheduled_at_iso is not None,
+                self.deadline_iso is not None,
+                self.clear_deadline,
+                self.duration_min is not None,
+                self.escalation_level is not None,
+                self.fallback_action is not None,
+                self.clear_fallback_action,
+                self.recurrence_rule is not None,
+                self.notes is not None,
+                self.clear_notes,
             )
         ):
             raise ValueError("At least one field to update is required")
@@ -418,5 +454,97 @@ class SeedAnchorsResponse(BaseModel):
     anchors: List[RecurringAnchorItem] = Field(default_factory=list)
 
 
+class IdeaCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=200)
+    body: str = Field(default="", max_length=8000)
+    tag: Optional[str] = Field(default=None, max_length=64)
+    pinned: bool = False
+
+    @model_validator(mode="after")
+    def normalize_fields(self) -> Self:
+        clean_title = " ".join(self.title.split())
+        if not clean_title:
+            raise ValueError("title must not be empty")
+        if len(clean_title) > 200:
+            raise ValueError("title exceeds maximum length of 200 characters")
+        self.title = clean_title
+        self.body = self.body.strip()
+        if len(self.body) > 8000:
+            raise ValueError("body exceeds maximum length of 8000 characters")
+        if isinstance(self.tag, str):
+            clean_tag = " ".join(self.tag.split())
+            if len(clean_tag) > 64:
+                raise ValueError("tag exceeds maximum length of 64 characters")
+            self.tag = clean_tag or None
+        return self
+
+
+class IdeaUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Optional[str] = Field(default=None, max_length=200)
+    body: Optional[str] = Field(default=None, max_length=8000)
+    tag: Optional[str] = Field(default=None, max_length=64)
+    clear_tag: bool = False
+    pinned: Optional[bool] = None
+    archived: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def validate_patch(self) -> Self:
+        if self.title is not None:
+            clean_title = " ".join(self.title.split())
+            if not clean_title:
+                raise ValueError("title must not be empty")
+            if len(clean_title) > 200:
+                raise ValueError("title exceeds maximum length of 200 characters")
+            self.title = clean_title
+        if self.body is not None:
+            self.body = self.body.strip()
+            if len(self.body) > 8000:
+                raise ValueError("body exceeds maximum length of 8000 characters")
+        if self.tag is not None:
+            clean_tag = " ".join(self.tag.split())
+            if len(clean_tag) > 64:
+                raise ValueError("tag exceeds maximum length of 64 characters")
+            if clean_tag:
+                self.tag = clean_tag
+                self.clear_tag = False
+            else:
+                self.tag = None
+                self.clear_tag = True
+        if not any(
+            (
+                self.title is not None,
+                self.body is not None,
+                self.tag is not None,
+                self.clear_tag,
+                self.pinned is not None,
+                self.archived is not None,
+            )
+        ):
+            raise ValueError("At least one field to update is required")
+        return self
+
+
+class IdeaItem(BaseModel):
+    id: str
+    title: str
+    body: str = ""
+    tag: Optional[str] = None
+    pinned: bool = False
+    archived: bool = False
+    created_at_iso: str
+    updated_at_iso: str
+
+
+class IdeasListResponse(BaseModel):
+    items: List[IdeaItem] = Field(default_factory=list)
+
+
+class IdeaDeleteResponse(BaseModel):
+    id: str
+    deleted: bool = True
 
 

@@ -17,6 +17,7 @@ from app.schemas.tools import (
     EscalationLevelEnum,
     PlanScheduleArgs,
     RescheduleTaskArgs,
+    SaveIdeaArgs,
     SearchMemoryArgs,
     SyncAndroidAlarmStateArgs,
     TaskCategoryEnum,
@@ -36,6 +37,7 @@ TOOL_MODELS = (
     PlanScheduleArgs,
     SyncAndroidAlarmStateArgs,
     SearchMemoryArgs,
+    SaveIdeaArgs,
 )
 
 

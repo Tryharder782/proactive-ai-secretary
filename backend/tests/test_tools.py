@@ -61,6 +61,18 @@ def ctx(state: AppState, persona: UserPersonaState) -> ToolContext:
             return_value={"active_tasks": [], "completed_history": [], "delegation_candidates": []}
         ),
         append_episodic_log=AsyncMock(),
+        create_idea_record=AsyncMock(
+            return_value={
+                "id": TASK_ID,
+                "title": "Бот для трекинга расходов",
+                "body": "Через Telegram",
+                "tag": "Проект",
+                "pinned": False,
+                "archived": False,
+                "created_at_iso": "2026-11-27T12:00:00+00:00",
+                "updated_at_iso": "2026-11-27T12:00:00+00:00",
+            }
+        ),
     )
     return ToolContext(USER_ID, persona, repo, state)
 
@@ -111,6 +123,7 @@ ARGS = {
     },
     "spawn_study_subagent": {"task_id": TASK_ID, "topic": "BGP"},
     "search_memory": {"query": "Причины переноса", "category_filter": "task_snoozed", "top_k": 3},
+    "save_idea": {"title": "Бот для трекинга расходов", "body": "Через Telegram", "tag": "Проект"},
 }
 
 
@@ -191,6 +204,11 @@ async def test_each_declared_tool_returns_result_and_side_effects(
         ctx.repo.get_schedule_planning_snapshot.assert_awaited_once()
         assert result.payload["estimated_duration_min"] == 75
         assert result.payload["sleep_window"] == ctx.persona.daily_routine.sleep_window
+    elif name == "save_idea":
+        ctx.repo.create_idea_record.assert_awaited_once()
+        assert result.payload["status"] == "idea_saved"
+        assert result.payload["idea_id"] == TASK_ID
+        assert result.payload["tag"] == "Проект"
     if name not in {"sync_android_alarm_state", "create_task", "update_task", "reschedule_task"}:
         assert result.alarm_directive is None
     if name != "spawn_study_subagent":
@@ -796,3 +814,106 @@ async def test_create_task_normalizes_interval_recurrence_and_cancel_series(ctx:
     )
     assert not cancelled.is_error
     assert ctx.repo.cancel_task_record.await_args.args[1].cancel_series is True
+
+
+async def test_reschedule_task_selector_validation_and_dispatch_by_title(ctx: ToolContext) -> None:
+    from pydantic import ValidationError
+
+    from app.schemas.tools import RescheduleTaskArgs
+
+    with pytest.raises(ValidationError):
+        RescheduleTaskArgs(
+            new_scheduled_at_iso="2026-11-27T18:00:00+09:00",
+            reason="Перенос",
+            mode="shift",
+        )
+
+    parsed = RescheduleTaskArgs(
+        title="  Закончить   заказ  ",
+        new_scheduled_at_iso="2026-11-27T18:00:00+09:00",
+        reason="Сдвигаю из-за звонка",
+        mode="shift",
+        resistance_delta=2,
+    )
+    assert parsed.task_id is None
+    assert parsed.title == "Закончить заказ"
+    assert parsed.resistance_delta == 0
+
+    ctx.repo.reschedule_task_record = AsyncMock(
+        return_value={
+            "id": TASK_ID,
+            "title": "Закончить заказ",
+            "category": "project",
+            "status": "pending",
+            "previous_status": "in_progress",
+            "snooze_count": 0,
+            "duration_min": 60,
+            "deadline": None,
+            "escalation_level": "voice_nag",
+        }
+    )
+    shifted = await dispatch(
+        "reschedule_task",
+        {
+            "title": "Закончить заказ",
+            "new_scheduled_at_iso": "2026-11-27T18:00:00+09:00",
+            "reason": "Уже начал, но продолжу вечером",
+            "mode": "shift",
+        },
+        ctx,
+    )
+    assert not shifted.is_error
+    assert shifted.payload["status"] == "shifted"
+    assert shifted.payload["task_id"] == TASK_ID
+    assert shifted.payload["title"] == "Закончить заказ"
+    assert shifted.payload["previous_status"] == "in_progress"
+    assert shifted.alarm_directive is not None
+    assert shifted.alarm_directive.task_id == TASK_ID
+    assert shifted.alarm_directive.task_status == "pending"
+
+    for err_code in ("task_already_closed", "use_cancel_timer", "task_not_found"):
+        ctx.repo.reschedule_task_record = AsyncMock(return_value={"error": err_code, "message": err_code})
+        failed = await dispatch(
+            "reschedule_task",
+            {
+                "title": "Закончить заказ",
+                "new_scheduled_at_iso": "2026-11-27T19:00:00+09:00",
+                "reason": "Тест ошибки",
+                "mode": "shift",
+            },
+            ctx,
+        )
+        assert failed.is_error
+        assert failed.payload["error"] == err_code
+
+
+async def test_update_task_rescheduling_in_progress_emits_pending_alarm_directive(ctx: ToolContext) -> None:
+    ctx.repo.update_task_record = AsyncMock(
+        return_value={
+            "status": "pending",
+            "task_id": TASK_ID,
+            "title": "Сети: ОСПФ",
+            "category": "project",
+            "scheduled_at_iso": "2026-11-27T18:00:00+09:00",
+            "duration_min": 45,
+            "has_deadline": False,
+            "escalation_level": "soft_push",
+            "delegatable_to_ai": False,
+            "recurrence_rule": None,
+            "changed_fields": ["scheduled_at_iso"],
+            "schedule_changed": True,
+        }
+    )
+    res = await dispatch(
+        "update_task",
+        {
+            "match_title": "Сети: ОСПФ",
+            "scheduled_at_iso": "2026-11-27T18:00:00+09:00",
+        },
+        ctx,
+    )
+    assert not res.is_error
+    assert res.payload["status"] == "pending"
+    assert res.alarm_directive is not None
+    assert res.alarm_directive.task_id == TASK_ID
+    assert res.alarm_directive.task_status == "pending"

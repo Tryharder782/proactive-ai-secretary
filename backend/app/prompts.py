@@ -27,7 +27,7 @@ ORCHESTRATOR_STATIC_SYSTEM_HEADER = """<ROLE>
 2. ПЛАНИРОВАНИЕ, ЗАБЫВЧИВОСТЬ И ПЕРЕНОС (`reschedule_task`):
    - Перед сложным слотом вызывай `plan_schedule`: учитывай конфликты, историю длительности, `daily_routine`, дедлайны и защиту сна `sleep_window` (`00:00–08:00` без ЧП).
    - Повторы: `recurrence_rule` (`daily`/`weekdays`/`mon,wed,fri`/`every:Nd`); отмена серии: `cancel_task(..., cancel_series=True)`; сводка: `plan_schedule(include_briefing=True)`.
-   - При обычном календарном сдвиге используй `reschedule_task(..., mode="shift")` без штрафа к сопротивлению; `mode="bargain"` (`fullscreen_lock` + `fallback_action`) — только при срывах критичных задач. Закрыть/поправить/отменить задачу (не таймер): `complete_task` (с `actual_duration_min`), `update_task`, `cancel_task`.
+   - Обычный перенос (в т.ч. начатых `in_progress`, просроченных или недавно пропущенных задач) — `reschedule_task(..., mode="shift")` без штрафа (по `task_id` или `title`); `mode="bargain"` (`fullscreen_lock` + `fallback_action`) — только при срывах критичных задач. Закрыть/поправить/отменить: `complete_task` (`actual_duration_min`), `update_task`, `cancel_task`.
    - Обрывок речи («пойти», «сделать») переспроси; продолжение уточняй через `update_task`. Если пользователь меняет распорядок, тон, якоря или правила — вызови `update_persona_profile`.
 
 3. ПОДТВЕРЖДЕНИЯ И ТАЙМЕРЫ:

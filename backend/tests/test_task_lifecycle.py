@@ -562,3 +562,165 @@ async def test_start_and_snooze_task_endpoints_return_updated_alarm_directives(
         assert snooze_body["status"] == "snoozed"
         assert snooze_body["alarm_directive"]["task_status"] == "snoozed"
         repo.snooze_task_record.assert_awaited_once_with(USER_ID, task_id, minutes=15, reason=None)
+
+
+@pytest.mark.integration
+async def test_reschedule_and_update_already_started_in_progress_and_missed_tasks(
+    database_repo: DatabaseRepo,
+    state: AppState,  # noqa: F811
+) -> None:
+    from datetime import timedelta
+
+    repo, conn = database_repo
+    owner = uuid4()
+    persona, _ = await repo.get_persona_and_active_slice(owner)
+    ctx = ToolContext(owner, persona, repo, state)
+
+    tomorrow_16 = (datetime.now(persona.timezone_info) + timedelta(days=1)).replace(
+        hour=16, minute=0, second=0, microsecond=0
+    )
+    tomorrow_18 = tomorrow_16.replace(hour=18)
+    tomorrow_20 = tomorrow_16.replace(hour=20)
+    tomorrow_21 = tomorrow_16.replace(hour=21)
+
+    task1 = await _seed_task(repo, owner, "Закончить заказ", category=TaskCategoryEnum.PROJECT, duration_min=60)
+    await repo.start_task_record(owner, task1)
+    started_row = await conn.fetchrow("SELECT status::text, check_in_at FROM tasks_state_machine WHERE id=$1", task1)
+    assert started_row["status"] == "in_progress"
+    assert started_row["check_in_at"] is not None
+
+    shifted = await dispatch(
+        "reschedule_task",
+        {
+            "title": "Закончить заказ",
+            "new_scheduled_at_iso": tomorrow_16.isoformat(),
+            "reason": "Отодвинул уже начатую задачу",
+            "mode": "shift",
+        },
+        ctx,
+    )
+    assert not shifted.is_error
+    assert shifted.payload["task_id"] == task1
+    assert shifted.payload["previous_status"] == "in_progress"
+    assert shifted.alarm_directive is not None
+    assert shifted.alarm_directive.task_status == "pending"
+    shifted_row = await conn.fetchrow(
+        "SELECT status::text, check_in_at, snooze_count, scheduled_at FROM tasks_state_machine WHERE id=$1",
+        task1,
+    )
+    assert shifted_row["status"] == "pending"
+    assert shifted_row["check_in_at"] is None
+    assert shifted_row["snooze_count"] == 0
+    assert shifted_row["scheduled_at"] == tomorrow_16
+
+    await repo.start_task_record(owner, task1)
+    bargained = await dispatch(
+        "reschedule_task",
+        {
+            "title": "Закончить заказ",
+            "new_scheduled_at_iso": tomorrow_18.isoformat(),
+            "reason": "Нужна пауза до вечера",
+            "mode": "bargain",
+            "next_escalation_level": "voice_nag",
+            "fallback_action": "Открыть и написать 10 строк",
+        },
+        ctx,
+    )
+    assert not bargained.is_error
+    assert bargained.alarm_directive is not None
+    assert bargained.alarm_directive.task_status == "snoozed"
+    bargained_row = await conn.fetchrow(
+        "SELECT status::text, check_in_at, snooze_count FROM tasks_state_machine WHERE id=$1",
+        task1,
+    )
+    assert bargained_row["status"] == "snoozed"
+    assert bargained_row["check_in_at"] is None
+    assert bargained_row["snooze_count"] == 1
+
+    task2 = await _seed_task(repo, owner, "Ревью PR", category=TaskCategoryEnum.PROJECT, duration_min=45)
+    await repo.start_task_record(owner, task2)
+    orig_checkin = await conn.fetchval("SELECT check_in_at FROM tasks_state_machine WHERE id=$1", task2)
+    assert orig_checkin is not None
+
+    title_only = await dispatch(
+        "update_task",
+        {"match_title": "Ревью PR", "title": "Ревью PR #2"},
+        ctx,
+    )
+    assert not title_only.is_error
+    title_only_row = await conn.fetchrow("SELECT status::text, check_in_at FROM tasks_state_machine WHERE id=$1", task2)
+    assert title_only_row["status"] == "in_progress"
+    assert title_only_row["check_in_at"] == orig_checkin
+
+    time_move = await dispatch(
+        "update_task",
+        {"match_title": "Ревью PR #2", "scheduled_at_iso": tomorrow_20.isoformat()},
+        ctx,
+    )
+    assert not time_move.is_error
+    assert time_move.payload["status"] == "pending"
+    assert time_move.alarm_directive is not None
+    assert time_move.alarm_directive.task_status == "pending"
+    moved_row = await conn.fetchrow("SELECT status::text, check_in_at FROM tasks_state_machine WHERE id=$1", task2)
+    assert moved_row["status"] == "pending"
+    assert moved_row["check_in_at"] is None
+
+    task3 = await _seed_task(repo, owner, "Старая задача", category=TaskCategoryEnum.LIFE, duration_min=30)
+    await conn.execute(
+        """
+        UPDATE tasks_state_machine
+        SET status = 'failed_abandoned'::task_status,
+            check_in_at = NOW() - INTERVAL '3 hours',
+            updated_at = NOW() - INTERVAL '2 hours'
+        WHERE id = $1
+        """,
+        task3,
+    )
+    revived = await dispatch(
+        "reschedule_task",
+        {
+            "title": "Старая задача",
+            "new_scheduled_at_iso": tomorrow_21.isoformat(),
+            "reason": "Переношу на завтрашний вечер",
+            "mode": "shift",
+        },
+        ctx,
+    )
+    assert not revived.is_error
+    assert revived.payload["task_id"] == task3
+    assert revived.payload["previous_status"] == "failed_abandoned"
+    revived_row = await conn.fetchrow(
+        "SELECT status::text, check_in_at, scheduled_at FROM tasks_state_machine WHERE id=$1",
+        task3,
+    )
+    assert revived_row["status"] == "pending"
+    assert revived_row["check_in_at"] is None
+    assert revived_row["scheduled_at"] == tomorrow_21
+
+    await dispatch("complete_task", {"task_id": task3}, ctx)
+    closed_err = await dispatch(
+        "reschedule_task",
+        {
+            "task_id": task3,
+            "new_scheduled_at_iso": tomorrow_21.isoformat(),
+            "reason": "Уже сделано",
+            "mode": "shift",
+        },
+        ctx,
+    )
+    assert closed_err.is_error
+    assert closed_err.payload["error"] == "task_already_closed"
+
+    timer_id = await _seed_task(repo, owner, "Таймер 5м", kind="timer", timer_seconds=300, duration_min=5)
+    timer_err = await dispatch(
+        "reschedule_task",
+        {
+            "task_id": timer_id,
+            "new_scheduled_at_iso": tomorrow_21.isoformat(),
+            "reason": "Таймер нельзя",
+            "mode": "shift",
+        },
+        ctx,
+    )
+    assert timer_err.is_error
+    assert timer_err.payload["error"] == "use_cancel_timer"

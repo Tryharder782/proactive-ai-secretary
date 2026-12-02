@@ -197,6 +197,20 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert anchors_route["security"] == [{"HTTPBearer": []}]
     seed_anchors_route = actual["paths"].pop("/api/v1/schedule/anchors/seed-default")["post"]
     assert seed_anchors_route["security"] == [{"HTTPBearer": []}]
+    ideas_route = actual["paths"].pop("/api/v1/ideas")
+    assert ideas_route["get"]["security"] == [{"HTTPBearer": []}]
+    assert ideas_route["post"]["security"] == [{"HTTPBearer": []}]
+    idea_item_route = actual["paths"].pop("/api/v1/ideas/{idea_id}")
+    assert idea_item_route["patch"]["security"] == [{"HTTPBearer": []}]
+    assert idea_item_route["delete"]["security"] == [{"HTTPBearer": []}]
+    for schema_name in (
+        "IdeaCreateRequest",
+        "IdeaUpdateRequest",
+        "IdeaItem",
+        "IdeasListResponse",
+        "IdeaDeleteResponse",
+    ):
+        actual["components"]["schemas"].pop(schema_name)
     subagent_model_prop = actual["components"]["schemas"]["ActiveSubagentSession"]["properties"]["model"]
     assert subagent_model_prop["default"] == "gemini-4-hydrogen"
     subagent_model_prop["default"] = "gemini-4-argon"

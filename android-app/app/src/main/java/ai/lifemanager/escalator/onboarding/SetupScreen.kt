@@ -5,7 +5,6 @@ import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AppNavDestination
 import ai.lifemanager.escalator.ui.theme.AppUiStyle
-import ai.lifemanager.escalator.ui.theme.AppUiStyleStore
 import ai.lifemanager.escalator.ui.theme.AssistantPalette
 import ai.lifemanager.escalator.ui.theme.AssistantTheme
 import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
@@ -13,7 +12,6 @@ import ai.lifemanager.escalator.ui.theme.LocalAppUiStyle
 import ai.lifemanager.escalator.ui.theme.LocalAssistantTokens
 import ai.lifemanager.escalator.ui.theme.ObsidianCard
 import ai.lifemanager.escalator.ui.theme.StyleNavigationBar
-import ai.lifemanager.escalator.ui.theme.UiStylePickerSection
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -76,6 +74,7 @@ fun SetupScreen(
     onDismissRationale: () -> Unit,
     onOpenMaterials: (() -> Unit)? = null,
     onOpenTodayTasks: (() -> Unit)? = null,
+    onOpenIdeas: (() -> Unit)? = null,
     onOpenAssistantHome: (() -> Unit)? = null,
     buildDescription: String? = null,
     onCheckServer: (() -> Unit)? = null,
@@ -110,6 +109,7 @@ fun SetupScreen(
                             when (dest) {
                                 AppNavDestination.HOME -> onOpenAssistantHome?.invoke()
                                 AppNavDestination.TASKS -> onOpenTodayTasks?.invoke()
+                                AppNavDestination.IDEAS -> onOpenIdeas?.invoke()
                                 AppNavDestination.SETTINGS -> Unit
                             }
                         }
@@ -219,14 +219,7 @@ fun SetupScreen(
                         }
                     }
 
-                    item {
-                        UiStylePickerSection(
-                            selected = style,
-                            onSelect = { AppUiStyleStore.select(context, it) }
-                        )
-                    }
-
-                    if (!showBottomNav && (onOpenAssistantHome != null || onOpenTodayTasks != null || onOpenMaterials != null)) {
+                    if (!showBottomNav && (onOpenAssistantHome != null || onOpenTodayTasks != null || onOpenIdeas != null || onOpenMaterials != null)) {
                         item {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -246,6 +239,14 @@ fun SetupScreen(
                                     SetupNavChip(
                                         icon = AppIcons.Tasks,
                                         label = "Задачи",
+                                        accent = tokens.textSecondary,
+                                        onClick = it
+                                    )
+                                }
+                                onOpenIdeas?.let {
+                                    SetupNavChip(
+                                        icon = AppIcons.Lightbulb,
+                                        label = "Идеи",
                                         accent = tokens.textSecondary,
                                         onClick = it
                                     )

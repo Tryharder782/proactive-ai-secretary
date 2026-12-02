@@ -36,6 +36,7 @@ sealed interface LiveToolAction {
     data class AlarmSynced(val directive: AndroidAlarmDirective, val generation: String? = null) : LiveToolAction
     data class TimerCancelled(val cancellation: TimerCancellation) : LiveToolAction
     data class StudyStarted(val session: ActiveSubagentSession) : LiveToolAction
+    data class IdeaSaved(val ideaId: String, val title: String) : LiveToolAction
     data class QuestionAnswered(val answer: String, val hasImage: Boolean = false) : LiveToolAction
     data object ReadOnlyCancelled : LiveToolAction
     data class Other(val name: String) : LiveToolAction
@@ -171,6 +172,14 @@ sealed interface LiveToolAction {
                         } else {
                             Other(event.name)
                         }
+                    }
+                    "save_idea" -> {
+                        strings(event.result, "status", "idea_id", "title")
+                        require(event.result["status"]?.jsonPrimitive?.content == "idea_saved")
+                        val ideaId = event.result.getValue("idea_id").jsonPrimitive.content
+                        val title = event.result.getValue("title").jsonPrimitive.content
+                        require(ideaId.isNotBlank() && title.isNotBlank())
+                        IdeaSaved(ideaId = ideaId, title = title)
                     }
                     else -> Other(event.name)
                 }

@@ -127,6 +127,9 @@ object AssistantTurnCoordinator {
         val toolNames = response.executedActions.mapNotNull { entry ->
             (entry["tool"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         }.toSet()
+        if ("save_idea" in toolNames && toolNames.size == 1) {
+            return "Идея сохранена"
+        }
         if ("reschedule_task" in toolNames && (response.alarmDirective != null || response.alarmDirectives.isNotEmpty())) {
             return "Задача перенесена и будильник обновлён"
         }

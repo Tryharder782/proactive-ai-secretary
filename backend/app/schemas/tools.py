@@ -67,12 +67,19 @@ class CreateTaskArgs(BaseModel):
         max_length=64,
         description="Optional recurrence: daily, weekdays, weekends, weekly, 'mon,wed,fri', or 'every:Nd' (e.g. 'every:3d')."
     )
+    notes: Optional[str] = Field(
+        default=None,
+        max_length=1500,
+        description="Optional concise agent note for task details."
+    )
 
     @model_validator(mode="after")
     def validate_intent(self) -> Self:
         if not self.title.strip():
             raise ValueError("A title is required")
         self.recurrence_rule = normalize_recurrence_rule(self.recurrence_rule)
+        if isinstance(self.notes, str):
+            self.notes = self.notes.strip() or None
         if self.kind == "timer":
             if self.timer_seconds is None:
                 raise ValueError("timer_seconds is required for a timer")
@@ -91,8 +98,25 @@ class CancelTimerArgs(BaseModel):
     title: Optional[str] = Field(default=None, min_length=1, max_length=255, description="Spoken timer name; server checks exact match, never guesses.")
 
 
+def _validate_optional_task_selector(task_id: Optional[str], title: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    clean_id = task_id.strip() if isinstance(task_id, str) and task_id.strip() else None
+    clean_title = " ".join(title.split()) if isinstance(title, str) and title.strip() else None
+    if clean_id is None and clean_title is None:
+        raise ValueError("Provide either task_id or task title")
+    return clean_id, clean_title
+
+
 class RescheduleTaskArgs(BaseModel):
-    task_id: str = Field(..., description="UUID of the active task from tasks_state_machine slice.")
+    task_id: Optional[str] = Field(
+        default=None,
+        description="Task UUID from active slice, or omit for exact title lookup.",
+    )
+    title: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Exact title when task_id omitted (matches active, in_progress, or recently missed tasks).",
+    )
     new_scheduled_at_iso: str = Field(
         ...,
         description="New ISO-8601 timestamp calculated from user's freeform voice request (e.g., +2 hours)."
@@ -126,6 +150,9 @@ class RescheduleTaskArgs(BaseModel):
 
     @model_validator(mode="after")
     def validate_mode_fields(self) -> Self:
+        clean_id, clean_title = _validate_optional_task_selector(self.task_id, self.title)
+        self.task_id = clean_id
+        self.title = clean_title
         if self.mode == "shift":
             self.resistance_delta = 0
             return self
@@ -256,14 +283,6 @@ class UpdatePersonaProfileArgs(BaseModel):
         return self
 
 
-def _validate_optional_task_selector(task_id: Optional[str], title: Optional[str]) -> tuple[Optional[str], Optional[str]]:
-    clean_id = task_id.strip() if isinstance(task_id, str) and task_id.strip() else None
-    clean_title = " ".join(title.split()) if isinstance(title, str) and title.strip() else None
-    if clean_id is None and clean_title is None:
-        raise ValueError("Provide either task_id or task title")
-    return clean_id, clean_title
-
-
 class CompleteTaskArgs(BaseModel):
     task_id: Optional[str] = Field(default=None, description="Task UUID, or omit for exact title lookup.")
     title: Optional[str] = Field(default=None, min_length=1, max_length=255, description="Exact title when task_id omitted.")
@@ -291,6 +310,7 @@ class UpdateTaskArgs(BaseModel):
     escalation_level: Optional[EscalationLevelEnum] = Field(default=None)
     fallback_action: Optional[str] = Field(default=None, max_length=300)
     recurrence_rule: Optional[str] = Field(default=None, max_length=64, description="Recurrence: daily, weekdays, mon,wed,fri, or every:Nd.")
+    notes: Optional[str] = Field(default=None, max_length=1500, description="Optional concise agent note.")
     allow_sleep_window: bool = Field(default=False, description="Allow sleep_window only on explicit emergency.")
 
     @model_validator(mode="after")
@@ -302,6 +322,8 @@ class UpdateTaskArgs(BaseModel):
             self.title = " ".join(self.title.split())
             if not self.title:
                 raise ValueError("title must not be blank")
+        if isinstance(self.notes, str):
+            self.notes = self.notes.strip() or None
         if isinstance(self.recurrence_rule, str):
             self.recurrence_rule = normalize_recurrence_rule(self.recurrence_rule)
         if not any(
@@ -315,6 +337,7 @@ class UpdateTaskArgs(BaseModel):
                 "escalation_level",
                 "fallback_action",
                 "recurrence_rule",
+                "notes",
             )
         ):
             raise ValueError("At least one field to update is required")
@@ -348,6 +371,26 @@ class PlanScheduleArgs(BaseModel):
     include_briefing: bool = Field(default=False, description="Include current task, next up, free window & briefing.")
 
 
+class SaveIdeaArgs(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200, description="Concise idea title.")
+    body: str = Field(default="", max_length=4000, description="Optional details or notes.")
+    tag: Optional[str] = Field(default=None, max_length=64, description="Optional category/tag, e.g. 'Проект', 'Учёба', 'Контент'.")
+
+    @model_validator(mode="after")
+    def normalize_fields(self) -> Self:
+        clean_title = " ".join(self.title.split())
+        if not clean_title:
+            raise ValueError("title must not be empty")
+        if len(clean_title) > 200:
+            raise ValueError("title exceeds 200 characters")
+        self.title = clean_title
+        self.body = self.body.strip()
+        if isinstance(self.tag, str):
+            clean_tag = " ".join(self.tag.split())
+            self.tag = clean_tag[:64] if clean_tag else None
+        return self
+
+
 ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {"type": "function", "name": "answer_question",
      "description": "Answer factual/general questions, fresh weather, or questions about an attached screen screenshot/image through Flash (Flash receives the attached image automatically). No actions, exams or homework; preserve explicit location.",
@@ -378,9 +421,9 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
         "type": "function",
         "name": "reschedule_task",
         "description": (
-            "Reschedules an existing task based on the user's freeform voice negotiation or excuse. "
-            "Logs the excuse into excuse_history, increments snooze_count, raises next_escalation_level "
-            "(up to 'fullscreen_lock'), and locks in a mandatory fallback_action if the user tries to bail again."
+            "Reschedules a non-timer task (including pending, already started in_progress, overdue, or recently missed) "
+            "by task_id or title; clears check_in_at and re-arms alarm. Use mode='shift' for normal moves and mode='bargain' "
+            "only for critical procrastinations."
         ),
         "parameters": to_function_parameters(RescheduleTaskArgs)
     },
@@ -423,7 +466,13 @@ ORCHESTRATOR_TOOL_DECLARATIONS: List[Dict[str, Any]] = [
             "Searches cold episodic_logs (pgvector) when past context outside active tasks is needed."
         ),
         "parameters": to_function_parameters(SearchMemoryArgs)
-    }
+    },
+    {
+        "type": "function",
+        "name": "save_idea",
+        "description": "Saves a freeform idea or thought to the owner's Ideas inbox without scheduling a task.",
+        "parameters": to_function_parameters(SaveIdeaArgs),
+    },
 ]
 
 

@@ -28,6 +28,7 @@ from app.schemas.tools import (
     EscalationLevelEnum,
     PlanScheduleArgs,
     RescheduleTaskArgs,
+    SaveIdeaArgs,
     SearchMemoryArgs,
     SpawnStudySubagentArgs,
     SyncAndroidAlarmStateArgs,
@@ -423,6 +424,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         "sync_android_alarm_state",
         "spawn_study_subagent",
         "search_memory",
+        "save_idea",
     }
     if name not in known:
         return ToolOutcome({"error": "unknown_tool", "message": "Неизвестная команда.", "name": name}, is_error=True)
@@ -648,7 +650,7 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         new_dt = datetime.fromisoformat(parsed.new_scheduled_at_iso)
         plan, sleep_err = await _evaluate_task_slot(
             ctx,
-            title=None,
+            title=parsed.title,
             category="project",
             start_dt=new_dt,
             duration_min=None,
@@ -658,6 +660,12 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         if sleep_err is not None:
             return sleep_err
         updated = await ctx.repo.reschedule_task_record(ctx.user_id, parsed)
+        if isinstance(updated, dict) and "error" in updated:
+            return ToolOutcome(
+                {**updated, "message": updated.get("message", "Уточните задачу для переноса.")},
+                is_error=True,
+            )
+        resolved_task_id = str(updated.get("id") or parsed.task_id or "")
         next_level = (
             parsed.next_escalation_level.value
             if parsed.next_escalation_level is not None
@@ -666,15 +674,17 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         outcome.payload = {
             "status": "shifted" if parsed.mode == "shift" else "rescheduled",
             "mode": parsed.mode,
-            "task_id": parsed.task_id,
+            "task_id": resolved_task_id,
             "new_scheduled_at": parsed.new_scheduled_at_iso,
             "snooze_count": updated["snooze_count"],
             "next_escalation_level": next_level,
             "fallback_action": parsed.fallback_action,
+            **({"title": updated["title"]} if updated.get("title") else {}),
+            **({"previous_status": updated["previous_status"]} if updated.get("previous_status") else {}),
         }
         if next_level is not None:
             outcome.alarm_directive = AndroidAlarmDirective(
-                task_id=parsed.task_id,
+                task_id=resolved_task_id,
                 trigger_at_epoch_ms=int(new_dt.timestamp() * 1000),
                 escalation_level=EscalationLevelEnum(next_level),
                 tts_kick_script="Пора: " + str(updated.get("title") or "задача"),
@@ -795,6 +805,21 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         memories = await ctx.repo.search_episodic_memory(ctx.user_id, embedding, parsed.top_k, parsed.category_filter)
         outcome.payload = {"matches": memories}
         outcome.action = {"tool": name, "matches_count": len(memories)}
+
+    elif name == "save_idea":
+        parsed = SaveIdeaArgs.model_validate(args)
+        saved = await ctx.repo.create_idea_record(
+            ctx.user_id,
+            title=parsed.title,
+            body=parsed.body,
+            tag=parsed.tag,
+        )
+        outcome.payload = {
+            "status": "idea_saved",
+            "idea_id": saved["id"],
+            "title": saved["title"],
+            **({"tag": saved["tag"]} if saved.get("tag") else {}),
+        }
 
     if outcome.action is None:
         outcome.action = {"tool": name, "result": outcome.payload}

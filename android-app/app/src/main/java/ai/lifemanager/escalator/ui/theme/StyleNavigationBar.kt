@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * Thumb-zone bottom navigation rendered for Focus (docked tactical command bar) and
@@ -98,6 +99,21 @@ fun StyleNavigationBar(
                         modifier = Modifier.weight(1f)
                     )
                     FocusNavItem(
+                        icon = AppIcons.Lightbulb,
+                        label = "Идеи",
+                        selected = current == AppNavDestination.IDEAS,
+                        badgeText = null,
+                        showAttentionDot = false,
+                        tokens = tokens,
+                        onClick = {
+                            if (current != AppNavDestination.IDEAS) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(AppNavDestination.IDEAS)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FocusNavItem(
                         icon = AppIcons.Settings,
                         label = "Пульт",
                         selected = current == AppNavDestination.SETTINGS,
@@ -121,7 +137,7 @@ fun StyleNavigationBar(
                 modifier = modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
@@ -135,13 +151,14 @@ fun StyleNavigationBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 6.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PaperNavItem(
                             icon = AppIcons.Sparkle,
                             label = "Секретарь",
                             selected = current == AppNavDestination.HOME,
+                            badgeText = null,
                             showDot = false,
                             dotColor = tokens.accentPrimary,
                             tokens = tokens,
@@ -155,8 +172,9 @@ fun StyleNavigationBar(
                         )
                         PaperNavItem(
                             icon = AppIcons.Tasks,
-                            label = if (activeTaskCount > 0) "Задачи ($activeTaskCount)" else "Задачи",
+                            label = "Задачи",
                             selected = current == AppNavDestination.TASKS,
+                            badgeText = if (activeTaskCount > 0) activeTaskCount.toString() else null,
                             showDot = false,
                             dotColor = tokens.accentPrimary,
                             tokens = tokens,
@@ -169,9 +187,26 @@ fun StyleNavigationBar(
                             modifier = Modifier.weight(1f)
                         )
                         PaperNavItem(
+                            icon = AppIcons.Lightbulb,
+                            label = "Идеи",
+                            selected = current == AppNavDestination.IDEAS,
+                            badgeText = null,
+                            showDot = false,
+                            dotColor = tokens.accentPrimary,
+                            tokens = tokens,
+                            onClick = {
+                                if (current != AppNavDestination.IDEAS) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelect(AppNavDestination.IDEAS)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        PaperNavItem(
                             icon = AppIcons.Settings,
                             label = "Настройки",
                             selected = current == AppNavDestination.SETTINGS,
+                            badgeText = null,
                             showDot = setupNeedsAttention,
                             dotColor = tokens.warning,
                             tokens = tokens,
@@ -268,6 +303,7 @@ private fun PaperNavItem(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    badgeText: String?,
     showDot: Boolean,
     dotColor: Color,
     tokens: AssistantThemeTokens,
@@ -280,22 +316,41 @@ private fun PaperNavItem(
         shape = RoundedCornerShape(999.dp),
         color = containerColor,
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = 50.dp)
             .clip(RoundedCornerShape(999.dp))
             .clickable(role = Role.Tab, onClick = onClick)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
         ) {
             Box(contentAlignment = Alignment.TopEnd) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(16.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (badgeText != null) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = tokens.accentPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
                 if (showDot) {
                     Box(
                         modifier = Modifier
@@ -307,14 +362,16 @@ private fun PaperNavItem(
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    letterSpacing = 0.sp
                 ),
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                softWrap = false,
-                modifier = Modifier.padding(start = 5.dp)
+                softWrap = false
             )
         }
     }

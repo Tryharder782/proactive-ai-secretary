@@ -22,7 +22,7 @@ class AssistantThemeTokensTest {
         }
 
         AppUiStyleStore.resetForTest()
-        assertEquals(AppUiStyle.OBSIDIAN, AppUiStyleStore.style.value)
+        assertEquals(AppUiStyle.FOCUS, AppUiStyleStore.style.value)
         AppUiStyleStore.resetForTest(AppUiStyle.PAPER)
         assertEquals(AppUiStyle.PAPER, AppUiStyleStore.style.value)
         AppUiStyleStore.resetForTest()

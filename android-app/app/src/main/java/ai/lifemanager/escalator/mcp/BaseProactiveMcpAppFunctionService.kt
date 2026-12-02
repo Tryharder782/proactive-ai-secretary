@@ -1,6 +1,7 @@
 package ai.lifemanager.escalator.mcp
 
 import ai.lifemanager.escalator.net.AndroidVoiceTurnClient
+import ai.lifemanager.escalator.net.dto.IdeaCreateRequest
 import ai.lifemanager.escalator.net.dto.TriggerSource
 import ai.lifemanager.escalator.net.userMessage
 import androidx.annotation.RequiresApi
@@ -287,6 +288,31 @@ abstract class BaseProactiveMcpAppFunctionService : AppFunctionService() {
         catch (_: IllegalArgumentException) { invalid("Некорректный идентификатор задачи.") }
         return when (val res = backendRestClient.cancelTask(taskId, reason)) {
             is ai.lifemanager.escalator.net.BackendResult.Success -> "Задача «${res.value.title}» отменена."
+            is ai.lifemanager.escalator.net.BackendResult.Failure -> res.message
+        }
+    }
+
+    /**
+     * Saves a freeform idea or thought to the owner's Ideas inbox without scheduling a task.
+     * @param title Concise idea title, up to 200 characters.
+     * @param body Optional details or notes for the idea.
+     * @param tag Optional category tag such as Проект, Учёба, or Контент.
+     * @return Russian confirmation or failure message.
+     */
+    @AppFunctionDeclaration(isEnabled = true, isDescribedByKDoc = true)
+    suspend fun save_idea(title: String, body: String? = null, tag: String? = null): String {
+        nonblank(title, "Название идеи")
+        val cleanTitle = " ".let { title.trim().replace(Regex("\\s+"), it) }
+        if (cleanTitle.length > 200) invalid("Название идеи должно быть не длиннее 200 символов.")
+        val cleanTag = tag?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }
+        if (cleanTag != null && cleanTag.length > 64) invalid("Тег должен быть не длиннее 64 символов.")
+        val request = IdeaCreateRequest(
+            title = cleanTitle,
+            body = body?.trim().orEmpty(),
+            tag = cleanTag
+        )
+        return when (val res = backendRestClient.createIdea(request)) {
+            is ai.lifemanager.escalator.net.BackendResult.Success -> "Идея «${res.value.title}» сохранена."
             is ai.lifemanager.escalator.net.BackendResult.Failure -> res.message
         }
     }

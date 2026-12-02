@@ -11,13 +11,18 @@ import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.escalation.FullScreenLockActivity
 import ai.lifemanager.escalator.escalation.TodayTaskAlarmSync
+import ai.lifemanager.escalator.ideas.IdeasScreen
 import ai.lifemanager.escalator.materials.SharedStudyMaterialDraft
 import ai.lifemanager.escalator.materials.StudyMaterialsScreen
 import ai.lifemanager.escalator.net.BackendOrchestratorRestClient
 import ai.lifemanager.escalator.net.BackendResult
 import ai.lifemanager.escalator.net.ClientDiagnosticsReporter
+import ai.lifemanager.escalator.net.dto.IdeaCreateRequest
+import ai.lifemanager.escalator.net.dto.IdeaItem
+import ai.lifemanager.escalator.net.dto.IdeaUpdateRequest
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
+import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.TasksOverviewResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.net.dto.TriggerSource
@@ -69,7 +74,10 @@ class MainActivity : ComponentActivity() {
     private val userOpenedSetup = mutableStateOf(false)
     private val showMaterials = mutableStateOf(false)
     private val showTodayTasks = mutableStateOf(false)
+    private val showIdeas = mutableStateOf(false)
     private val tasksOverview = mutableStateOf<TasksOverviewResponse?>(null)
+    private val ideas = mutableStateOf<List<IdeaItem>>(emptyList())
+    private val ideasBusy = mutableStateOf(false)
     private val materialSubject = mutableStateOf("")
     private val materialTitle = mutableStateOf("")
     private val materialContent = mutableStateOf("")
@@ -129,6 +137,7 @@ class MainActivity : ComponentActivity() {
             userOpenedSetup.value = savedInstanceState.getBoolean(KEY_USER_OPENED_SETUP, false)
             showMaterials.value = savedInstanceState.getBoolean(KEY_SHOW_MATERIALS, false)
             showTodayTasks.value = savedInstanceState.getBoolean(KEY_SHOW_TODAY_TASKS, false)
+            showIdeas.value = savedInstanceState.getBoolean(KEY_SHOW_IDEAS, false)
             materialSubject.value = savedInstanceState.getString(KEY_MATERIAL_SUBJECT).orEmpty()
             materialTitle.value = savedInstanceState.getString(KEY_MATERIAL_TITLE).orEmpty()
             materialContent.value = savedInstanceState.getString(KEY_MATERIAL_CONTENT).orEmpty()
@@ -137,6 +146,7 @@ class MainActivity : ComponentActivity() {
             previousInteractionId.value = savedInstanceState.getString(KEY_PREVIOUS_INTERACTION_ID)
             if (showMaterials.value) refreshMaterials()
             if (showTodayTasks.value) refreshTodayTasks()
+            if (showIdeas.value) refreshIdeas()
         } else {
             consumeShareIntent(intent)
         }
@@ -157,12 +167,14 @@ class MainActivity : ComponentActivity() {
             BackHandler(
                 enabled = showMaterials.value ||
                     showTodayTasks.value ||
+                    showIdeas.value ||
                     (showSetup.value && userOpenedSetup.value)
             ) {
                 message.value = null
                 when {
                     showMaterials.value -> showMaterials.value = false
                     showTodayTasks.value -> showTodayTasks.value = false
+                    showIdeas.value -> showIdeas.value = false
                     showSetup.value && userOpenedSetup.value -> enterAssistantHome()
                 }
             }
@@ -197,11 +209,33 @@ class MainActivity : ComponentActivity() {
                     onRefresh = ::refreshTodayTasks,
                     onStartTask = ::startTodayTask,
                     onCompleteTask = ::completeTodayTask,
+                    onUpdateTask = ::updateTodayTask,
                     onCancelTask = ::cancelTodayTask,
                     onBack = {
                         message.value = null
                         showTodayTasks.value = false
                     },
+                    onOpenIdeas = ::openIdeasFromNav,
+                    onOpenSetup = ::openSetupFromNav,
+                    setupNeedsAttention = !coreCompleteNow
+                )
+            } else if (showIdeas.value) {
+                IdeasScreen(
+                    ideas = ideas.value,
+                    busy = ideasBusy.value,
+                    message = message.value,
+                    activeTaskCount = activeTasksCount,
+                    onRefresh = ::refreshIdeas,
+                    onCreateIdea = ::createIdea,
+                    onUpdateIdea = ::updateIdea,
+                    onTogglePin = ::togglePinIdea,
+                    onToggleArchive = ::toggleArchiveIdea,
+                    onDeleteIdea = ::deleteIdea,
+                    onBack = {
+                        message.value = null
+                        showIdeas.value = false
+                    },
+                    onOpenTodayTasks = ::openTasksFromNav,
                     onOpenSetup = ::openSetupFromNav,
                     setupNeedsAttention = !coreCompleteNow
                 )
@@ -220,6 +254,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onDismissRationale = { rationale.value = null },
                     onOpenTodayTasks = ::openTasksFromNav,
+                    onOpenIdeas = ::openIdeasFromNav,
                     onOpenAssistantHome = ::enterAssistantHome,
                     buildDescription = "APK ${BuildConfig.VERSION_NAME} / ${BuildConfig.BUILD_TYPE}\n" +
                         "${BuildConfig.SOURCE_REVISION}" +
@@ -266,12 +301,15 @@ class MainActivity : ComponentActivity() {
                     onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
                     onOpenStudySprint = ::openStudySprint,
                     onOpenTodayTasks = ::openTasksFromNav,
+                    onOpenIdeas = ::openIdeasFromNav,
                     onOpenSetup = ::openSetupFromNav,
                     onSnackbarConsumed = { message.value = null },
                     tasksOverview = tasksOverview.value,
                     taskActionBusy = busy.value,
                     onStartTask = ::startTodayTask,
                     onCompleteTask = ::completeTodayTask,
+                    onUpdateTask = ::updateTodayTask,
+                    onCancelTask = ::cancelTodayTask,
                     onQuickPrompt = { submitAssistantText(overrideText = it) }
                 )
             }
@@ -290,6 +328,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean(KEY_USER_OPENED_SETUP, userOpenedSetup.value)
         outState.putBoolean(KEY_SHOW_MATERIALS, showMaterials.value)
         outState.putBoolean(KEY_SHOW_TODAY_TASKS, showTodayTasks.value)
+        outState.putBoolean(KEY_SHOW_IDEAS, showIdeas.value)
         outState.putString(KEY_MATERIAL_SUBJECT, materialSubject.value)
         outState.putString(KEY_MATERIAL_TITLE, materialTitle.value)
         outState.putString(KEY_MATERIAL_CONTENT, materialContent.value)
@@ -309,6 +348,7 @@ class MainActivity : ComponentActivity() {
                 EscalationAlarmScheduler.restore(applicationContext)
                 if (!showSetup.value && settings.isCoreSetupComplete(items.value)) {
                     reloadTasksOverview(reportError = false)
+                    if (showIdeas.value) reloadIdeas(reportError = false)
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -336,6 +376,7 @@ class MainActivity : ComponentActivity() {
         requestedPermissions.edit().putBoolean(KEY_ENTERED_HOME, true).apply()
         userOpenedSetup.value = false
         showSetup.value = false
+        showIdeas.value = false
     }
 
     private fun openTasksFromNav() {
@@ -343,10 +384,23 @@ class MainActivity : ComponentActivity() {
         replySpeaker.stop()
         message.value = null
         showMaterials.value = false
+        showIdeas.value = false
         userOpenedSetup.value = false
         showSetup.value = false
         showTodayTasks.value = true
         refreshTodayTasks()
+    }
+
+    private fun openIdeasFromNav() {
+        closeDictation()
+        replySpeaker.stop()
+        message.value = null
+        showMaterials.value = false
+        showTodayTasks.value = false
+        userOpenedSetup.value = false
+        showSetup.value = false
+        showIdeas.value = true
+        refreshIdeas()
     }
 
     private fun openSetupFromNav() {
@@ -355,6 +409,7 @@ class MainActivity : ComponentActivity() {
         message.value = null
         showMaterials.value = false
         showTodayTasks.value = false
+        showIdeas.value = false
         userOpenedSetup.value = true
         showSetup.value = true
     }
@@ -438,7 +493,9 @@ class MainActivity : ComponentActivity() {
                         textToolError.value = outcome.warningMessage != null
                         if (outcome.studyTaskId != null) activeStudyTaskId.value = outcome.studyTaskId
                         clearAttachedImage()
-                        if (outcome.toolBadge != null) {
+                        if (outcome.toolBadge == "Идея сохранена") {
+                            lifecycleScope.launch { reloadIdeas(reportError = false) }
+                        } else if (outcome.toolBadge != null) {
                             lifecycleScope.launch { reloadTasksOverview(reportError = false) }
                         }
                     }
@@ -540,6 +597,7 @@ class MainActivity : ComponentActivity() {
         materialTitle.value = draft.title
         materialContent.value = draft.content
         message.value = null
+        showIdeas.value = false
         showMaterials.value = true
         refreshMaterials()
     }
@@ -607,6 +665,139 @@ class MainActivity : ComponentActivity() {
                 reloadTasksOverview(reportError = true)
             } finally {
                 busy.value = false
+            }
+        }
+    }
+
+    private suspend fun reloadIdeas(reportError: Boolean = true): Boolean {
+        return when (val res = restClient().fetchIdeas(includeArchived = true)) {
+            is BackendResult.Success -> {
+                ideas.value = res.value.items
+                true
+            }
+            is BackendResult.Failure -> {
+                if (reportError) message.value = res.message
+                false
+            }
+        }
+    }
+
+    private fun refreshIdeas() {
+        if (ideasBusy.value) return
+        ideasBusy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                reloadIdeas(reportError = true)
+            } finally {
+                ideasBusy.value = false
+            }
+        }
+    }
+
+    private fun createIdea(title: String, body: String, tag: String?, pinned: Boolean) {
+        if (ideasBusy.value) return
+        ideasBusy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().createIdea(IdeaCreateRequest(title = title, body = body, tag = tag, pinned = pinned))) {
+                    is BackendResult.Success -> {
+                        val saved = res.value
+                        ideas.value = listOf(saved) + ideas.value.filterNot { it.id == saved.id }
+                        message.value = "Идея сохранена"
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                ideasBusy.value = false
+            }
+        }
+    }
+
+    private fun updateIdea(idea: IdeaItem, title: String, body: String, tag: String?, pinned: Boolean) {
+        if (ideasBusy.value) return
+        ideasBusy.value = true
+        message.value = null
+        val clearTag = tag == null && !idea.tag.isNullOrBlank()
+        val req = IdeaUpdateRequest(
+            title = title,
+            body = body,
+            tag = tag,
+            clearTag = clearTag,
+            pinned = pinned
+        )
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().updateIdea(idea.id, req)) {
+                    is BackendResult.Success -> {
+                        val updated = res.value
+                        ideas.value = listOf(updated) + ideas.value.filterNot { it.id == updated.id }
+                        message.value = "Идея обновлена"
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                ideasBusy.value = false
+            }
+        }
+    }
+
+    private fun togglePinIdea(idea: IdeaItem) {
+        if (ideasBusy.value) return
+        ideasBusy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().updateIdea(idea.id, IdeaUpdateRequest(pinned = !idea.pinned))) {
+                    is BackendResult.Success -> {
+                        val updated = res.value
+                        ideas.value = listOf(updated) + ideas.value.filterNot { it.id == updated.id }
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                ideasBusy.value = false
+            }
+        }
+    }
+
+    private fun toggleArchiveIdea(idea: IdeaItem) {
+        if (ideasBusy.value) return
+        ideasBusy.value = true
+        message.value = null
+        val targetArchived = !idea.archived
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().updateIdea(idea.id, IdeaUpdateRequest(archived = targetArchived))) {
+                    is BackendResult.Success -> {
+                        val updated = res.value
+                        ideas.value = listOf(updated) + ideas.value.filterNot { it.id == updated.id }
+                        message.value = if (targetArchived) "Идея убрана в архив" else "Идея возвращена из архива"
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                ideasBusy.value = false
+            }
+        }
+    }
+
+    private fun deleteIdea(idea: IdeaItem) {
+        if (ideasBusy.value) return
+        ideasBusy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().deleteIdea(idea.id)) {
+                    is BackendResult.Success -> {
+                        ideas.value = ideas.value.filterNot { it.id == idea.id }
+                        message.value = "Идея удалена"
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                ideasBusy.value = false
             }
         }
     }
@@ -679,13 +870,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun cancelTodayTask(task: TodayTaskItem) {
+    private fun updateTodayTask(task: TodayTaskItem, request: TaskUpdateRequest) {
         if (busy.value) return
         busy.value = true
         message.value = null
         lifecycleScope.launch {
             try {
-                when (val res = restClient().cancelTask(task.id)) {
+                when (val res = restClient().updateTask(task.id, request)) {
+                    is BackendResult.Success -> {
+                        res.value.alarmDirective?.let {
+                            EscalationAlarmScheduler.scheduleFromDirective(applicationContext, it)
+                        }
+                        reloadTasksOverview(reportError = false)
+                        message.value = if (request.scheduledAtIso != null) {
+                            "Перенесено: ${res.value.title}"
+                        } else {
+                            "Обновлено: ${res.value.title}"
+                        }
+                    }
+                    is BackendResult.Failure -> message.value = res.message
+                }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    private fun cancelTodayTask(task: TodayTaskItem, cancelSeries: Boolean = false) {
+        if (busy.value) return
+        busy.value = true
+        message.value = null
+        lifecycleScope.launch {
+            try {
+                when (val res = restClient().cancelTask(task.id, cancelSeries = cancelSeries)) {
                     is BackendResult.Success -> {
                         runCatching { EscalationAlarmScheduler.cancelForTask(applicationContext, task.id) }
                         if (!reloadTasksOverview(reportError = false)) {
@@ -693,7 +910,11 @@ class MainActivity : ComponentActivity() {
                                 cur.copy(tasks = cur.tasks.filterNot { it.id == task.id })
                             }
                         }
-                        message.value = "Отменено: ${task.title}"
+                        message.value = if (res.value.seriesCancelled) {
+                            "Серия отменена: ${task.title}"
+                        } else {
+                            "Отменено: ${task.title}"
+                        }
                     }
                     is BackendResult.Failure -> message.value = res.message
                 }
@@ -797,6 +1018,7 @@ class MainActivity : ComponentActivity() {
         private const val KEY_USER_OPENED_SETUP = "user_opened_setup"
         private const val KEY_SHOW_MATERIALS = "show_materials"
         private const val KEY_SHOW_TODAY_TASKS = "show_today_tasks"
+        private const val KEY_SHOW_IDEAS = "show_ideas"
         private const val KEY_MATERIAL_SUBJECT = "material_subject"
         private const val KEY_MATERIAL_TITLE = "material_title"
         private const val KEY_MATERIAL_CONTENT = "material_content"

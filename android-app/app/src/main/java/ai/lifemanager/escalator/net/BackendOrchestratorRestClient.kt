@@ -6,6 +6,11 @@ import ai.lifemanager.escalator.assist.AttachedImagePayload
 import ai.lifemanager.escalator.net.dto.AndroidAlarmDirective
 import ai.lifemanager.escalator.net.dto.TimerCancellation
 import ai.lifemanager.escalator.net.dto.HomeworkReviewResponse
+import ai.lifemanager.escalator.net.dto.IdeaCreateRequest
+import ai.lifemanager.escalator.net.dto.IdeaDeleteResponse
+import ai.lifemanager.escalator.net.dto.IdeaItem
+import ai.lifemanager.escalator.net.dto.IdeaUpdateRequest
+import ai.lifemanager.escalator.net.dto.IdeasListResponse
 import ai.lifemanager.escalator.net.dto.ScheduleBriefingResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialListResponse
 import ai.lifemanager.escalator.net.dto.StudyMaterialResponse
@@ -14,6 +19,7 @@ import ai.lifemanager.escalator.net.dto.StudyRecoveryResponse
 import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
 import ai.lifemanager.escalator.net.dto.SubagentTurnResponse
 import ai.lifemanager.escalator.net.dto.TaskLifecycleResponse
+import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
 import ai.lifemanager.escalator.net.dto.SystemStatusResponse
 import ai.lifemanager.escalator.net.dto.TriggerSource
@@ -140,6 +146,24 @@ class BackendOrchestratorRestClient(
     suspend fun fetchStudyMaterials(): BackendResult<StudyMaterialListResponse> =
         get("/api/v1/study-materials")
 
+    suspend fun fetchIdeas(includeArchived: Boolean = true): BackendResult<IdeasListResponse> =
+        get("/api/v1/ideas?include_archived=$includeArchived")
+
+    suspend fun createIdea(request: IdeaCreateRequest): BackendResult<IdeaItem> =
+        post("/api/v1/ideas", BackendJson.format.encodeToString(request))
+
+    suspend fun updateIdea(ideaId: String, request: IdeaUpdateRequest): BackendResult<IdeaItem> {
+        val id = runCatching { java.util.UUID.fromString(ideaId.trim()).toString() }.getOrNull()
+            ?: return invalidResponse()
+        return patch("/api/v1/ideas/$id", BackendJson.format.encodeToString(request))
+    }
+
+    suspend fun deleteIdea(ideaId: String): BackendResult<IdeaDeleteResponse> {
+        val id = runCatching { java.util.UUID.fromString(ideaId.trim()).toString() }.getOrNull()
+            ?: return invalidResponse()
+        return delete("/api/v1/ideas/$id")
+    }
+
     suspend fun fetchTodayTasks(): BackendResult<TodayTasksResponse> =
         get("/api/v1/tasks/today")
 
@@ -212,14 +236,25 @@ class BackendOrchestratorRestClient(
         return post("/api/v1/tasks/$trimmed/snooze", payload)
     }
 
+    suspend fun updateTask(
+        taskId: String,
+        request: TaskUpdateRequest
+    ): BackendResult<TaskLifecycleResponse> {
+        val id = runCatching { java.util.UUID.fromString(taskId.trim()).toString() }.getOrNull()
+            ?: return invalidResponse()
+        return patch("/api/v1/tasks/$id", BackendJson.format.encodeToString(request))
+    }
+
     suspend fun cancelTask(
         taskId: String,
-        reason: String? = null
+        reason: String? = null,
+        cancelSeries: Boolean = false
     ): BackendResult<TaskLifecycleResponse> {
         val trimmed = taskId.trim()
         if (trimmed.isEmpty()) return invalidResponse()
         val payload = buildJsonObject {
             reason?.trim()?.takeIf { it.isNotEmpty() }?.let { put("reason", it) }
+            if (cancelSeries) put("cancel_series", true)
         }.toString()
         return post("/api/v1/tasks/$trimmed/cancel", payload)
     }
@@ -255,6 +290,27 @@ class BackendOrchestratorRestClient(
         path,
         MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())),
         method = "POST",
+        validate = validate
+    )
+
+    private suspend inline fun <reified T> patch(
+        path: String,
+        payload: String,
+        crossinline validate: (String) -> Unit = {}
+    ): BackendResult<T> = executeRequest(
+        path,
+        MutationBody(payload.toRequestBody("application/json; charset=utf-8".toMediaType())),
+        method = "PATCH",
+        validate = validate
+    )
+
+    private suspend inline fun <reified T> delete(
+        path: String,
+        crossinline validate: (String) -> Unit = {}
+    ): BackendResult<T> = executeRequest(
+        path,
+        body = null,
+        method = "DELETE",
         validate = validate
     )
 

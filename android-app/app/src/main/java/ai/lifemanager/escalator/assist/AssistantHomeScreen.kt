@@ -1,10 +1,12 @@
 package ai.lifemanager.escalator.assist
 
 import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.TasksOverviewResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.onboarding.SetupItem
 import ai.lifemanager.escalator.tasks.TaskCompletionConfirmDialog
+import ai.lifemanager.escalator.tasks.TaskDetailSheet
 import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
@@ -104,12 +106,15 @@ fun AssistantHomeScreen(
     onToggleSpeakReply: () -> Unit,
     onOpenStudySprint: (String) -> Unit,
     onOpenTodayTasks: () -> Unit,
+    onOpenIdeas: () -> Unit = {},
     onOpenSetup: () -> Unit,
     onSnackbarConsumed: () -> Unit,
     tasksOverview: TasksOverviewResponse? = null,
     taskActionBusy: Boolean = false,
     onStartTask: (TodayTaskItem) -> Unit = {},
     onCompleteTask: (TodayTaskItem, String?) -> Unit = { _, _ -> },
+    onUpdateTask: (TodayTaskItem, TaskUpdateRequest) -> Unit = { _, _ -> },
+    onCancelTask: (TodayTaskItem, Boolean) -> Unit = { _, _ -> },
     onQuickPrompt: (String) -> Unit = {}
 ) {
     val missingCount = setupItems.count { it.status != SetupItem.Status.GRANTED }
@@ -129,6 +134,11 @@ fun AssistantHomeScreen(
         val summary = remember(tasksOverview) { HomeTaskSpotlight.build(tasksOverview) }
         var confirmingTask by remember { mutableStateOf<TodayTaskItem?>(null) }
         var confirmNote by remember { mutableStateOf("") }
+        var detailTaskId by remember { mutableStateOf<String?>(null) }
+        val detailTask = remember(tasksOverview, detailTaskId) {
+            val targetId = detailTaskId ?: return@remember null
+            tasksOverview?.tasks?.firstOrNull { it.id == targetId }
+        }
 
         fun requestSpotlightComplete(task: TodayTaskItem) {
             if (task.deadlineLocalIso != null || (task.status != "in_progress" && task.durationMin >= 20)) {
@@ -179,6 +189,7 @@ fun AssistantHomeScreen(
                             AppUiStyle.OBSIDIAN -> ObsidianHomeHeader(
                                 coreSetupComplete = coreSetupComplete,
                                 onOpenTodayTasks = onOpenTodayTasks,
+                                onOpenIdeas = onOpenIdeas,
                                 onOpenSetup = onOpenSetup
                             )
 
@@ -221,6 +232,10 @@ fun AssistantHomeScreen(
                                         onStartTask(task)
                                     },
                                     onCompleteTask = ::requestSpotlightComplete,
+                                    onOpenDetails = { task ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        detailTaskId = task.id
+                                    },
                                     onQuickPrompt = { prompt ->
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onQuickPrompt(prompt)
@@ -300,6 +315,7 @@ fun AssistantHomeScreen(
                             when (dest) {
                                 AppNavDestination.HOME -> Unit
                                 AppNavDestination.TASKS -> onOpenTodayTasks()
+                                AppNavDestination.IDEAS -> onOpenIdeas()
                                 AppNavDestination.SETTINGS -> onOpenSetup()
                             }
                         }
@@ -325,6 +341,22 @@ fun AssistantHomeScreen(
                 onDismiss = { confirmingTask = null }
             )
         }
+
+        detailTask?.let { task ->
+            TaskDetailSheet(
+                tokens = tokens,
+                task = task,
+                busy = taskActionBusy,
+                onStartTask = onStartTask,
+                onCompleteTask = { target ->
+                    detailTaskId = null
+                    requestSpotlightComplete(target)
+                },
+                onUpdateTask = onUpdateTask,
+                onCancelTask = onCancelTask,
+                onDismiss = { detailTaskId = null }
+            )
+        }
     }
 }
 
@@ -332,6 +364,7 @@ fun AssistantHomeScreen(
 private fun ObsidianHomeHeader(
     coreSetupComplete: Boolean,
     onOpenTodayTasks: () -> Unit,
+    onOpenIdeas: () -> Unit,
     onOpenSetup: () -> Unit
 ) {
     Row(
@@ -364,6 +397,11 @@ private fun ObsidianHomeHeader(
                 icon = AppIcons.Tasks,
                 label = "Задачи",
                 onClick = onOpenTodayTasks
+            )
+            NavCircleIcon(
+                icon = AppIcons.Lightbulb,
+                label = "Идеи",
+                onClick = onOpenIdeas
             )
             NavCircleIcon(
                 icon = AppIcons.Settings,
@@ -576,6 +614,7 @@ private fun FocusHomeDashboard(
     busy: Boolean,
     onStartTask: (TodayTaskItem) -> Unit,
     onCompleteTask: (TodayTaskItem) -> Unit,
+    onOpenDetails: (TodayTaskItem) -> Unit,
     onQuickPrompt: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -602,7 +641,9 @@ private fun FocusHomeDashboard(
                 ObsidianCard(
                     borderColor = stripeColor.copy(alpha = 0.55f),
                     containerColor = tokens.surface,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onOpenDetails(task) }
                 ) {
                     Column(
                         modifier = Modifier

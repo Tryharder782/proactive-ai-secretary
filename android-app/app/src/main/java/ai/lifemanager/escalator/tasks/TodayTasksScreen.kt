@@ -1,6 +1,7 @@
 package ai.lifemanager.escalator.tasks
 
 import ai.lifemanager.escalator.net.dto.EscalationLevel
+import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.TasksOverviewResponse
 import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.tasks.TaskOverviewOrganizer.MainTab
@@ -99,8 +100,10 @@ fun TodayTasksScreen(
     onRefresh: () -> Unit,
     onStartTask: (TodayTaskItem) -> Unit = {},
     onCompleteTask: (TodayTaskItem, String?) -> Unit = { _, _ -> },
-    onCancelTask: (TodayTaskItem) -> Unit = {},
+    onUpdateTask: (TodayTaskItem, TaskUpdateRequest) -> Unit = { _, _ -> },
+    onCancelTask: (TodayTaskItem, Boolean) -> Unit = { _, _ -> },
     onBack: () -> Unit,
+    onOpenIdeas: (() -> Unit)? = null,
     onOpenSetup: (() -> Unit)? = null,
     setupNeedsAttention: Boolean = false
 ) {
@@ -113,6 +116,11 @@ fun TodayTasksScreen(
     var planScopeFilter by remember { mutableStateOf(PlanScopeFilter.ALL) }
     var confirmingTask by remember { mutableStateOf<TodayTaskItem?>(null) }
     var confirmNote by remember { mutableStateOf("") }
+    var selectedDetailTaskId by remember { mutableStateOf<String?>(null) }
+    val selectedDetailTask = remember(overview, selectedDetailTaskId) {
+        val targetId = selectedDetailTaskId ?: return@remember null
+        overview?.tasks?.firstOrNull { it.id == targetId }
+    }
     val persistedBeaconSnapshot = remember { TimelineBeaconStore.read(context) }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it) } }
     LaunchedEffect(busy) {
@@ -144,6 +152,7 @@ fun TodayTasksScreen(
                             when (dest) {
                                 AppNavDestination.HOME -> onBack()
                                 AppNavDestination.TASKS -> Unit
+                                AppNavDestination.IDEAS -> onOpenIdeas?.invoke()
                                 AppNavDestination.SETTINGS -> onOpenSetup?.invoke()
                             }
                         }
@@ -321,7 +330,11 @@ fun TodayTasksScreen(
                                                         if (style != AppUiStyle.OBSIDIAN) {
                                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         }
-                                                        onCancelTask(entry.task)
+                                                        onCancelTask(entry.task, false)
+                                                    },
+                                                    onOpenDetails = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        selectedDetailTaskId = entry.task.id
                                                     }
                                                 )
                                             }
@@ -361,7 +374,11 @@ fun TodayTasksScreen(
                                                     if (style != AppUiStyle.OBSIDIAN) {
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     }
-                                                    onCancelTask(entry.task)
+                                                    onCancelTask(entry.task, false)
+                                                },
+                                                onOpenDetails = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    selectedDetailTaskId = entry.task.id
                                                 }
                                             )
                                         }
@@ -411,9 +428,39 @@ fun TodayTasksScreen(
                         }
                         onCompleteTask(task, null)
                     },
-                    onCancel = {}
+                    onCancel = {},
+                    onOpenDetails = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedDetailTaskId = task.id
+                    }
                 )
             }
+        }
+
+        selectedDetailTask?.let { detailTask ->
+            TaskDetailSheet(
+                tokens = tokens,
+                task = detailTask,
+                busy = busy,
+                onStartTask = onStartTask,
+                onCompleteTask = { target ->
+                    requestComplete(
+                        task = target,
+                        onNeedsConfirm = {
+                            selectedDetailTaskId = null
+                            confirmNote = ""
+                            confirmingTask = it
+                        },
+                        onDirectComplete = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCompleteTask(it, null)
+                        }
+                    )
+                },
+                onUpdateTask = onUpdateTask,
+                onCancelTask = onCancelTask,
+                onDismiss = { selectedDetailTaskId = null }
+            )
         }
 
         confirmingTask?.let { pending ->
@@ -874,7 +921,8 @@ private fun StaticTimelineEntryRow(
     totalCount: Int,
     busy: Boolean,
     onComplete: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onOpenDetails: () -> Unit = {}
 ) {
     val gutterWidth = when (style) {
         AppUiStyle.FOCUS -> 26.dp
@@ -959,7 +1007,8 @@ private fun StaticTimelineEntryRow(
                 dimProgress = 0f,
                 busy = busy,
                 onComplete = onComplete,
-                onCancel = onCancel
+                onCancel = onCancel,
+                onOpenDetails = onOpenDetails
             )
         }
     }
@@ -974,7 +1023,8 @@ private fun StyledPlanTimelineCard(
     dimProgress: Float,
     busy: Boolean,
     onComplete: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onOpenDetails: () -> Unit = {}
 ) {
     val task = entry.task
     val isDone = entry.isCompletedToday
@@ -1014,6 +1064,9 @@ private fun StyledPlanTimelineCard(
             }
             if (!isDone && (task.status == "snoozed" || task.snoozeCount > 0)) {
                 add(TaskBadge("Перенесено", tokens.textMuted))
+            }
+            if (!task.notes.isNullOrBlank()) {
+                add(TaskBadge("Заметка", tokens.accentSecondary))
             }
             if (isDone) {
                 val doneTime = entry.completedTimeLabel ?: entry.scheduledTimeLabel
@@ -1061,7 +1114,8 @@ private fun StyledPlanTimelineCard(
             durationLabel = entry.durationLabel,
             badges = badges,
             onComplete = onComplete,
-            onCancel = onCancel
+            onCancel = onCancel,
+            onOpenDetails = onOpenDetails
         )
 
         AppUiStyle.PAPER -> PaperChecklistTaskCard(
@@ -1093,7 +1147,8 @@ private fun StyledTaskRow(
     tab: MainTab,
     busy: Boolean,
     onComplete: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onOpenDetails: () -> Unit = {}
 ) {
     val isRoutine = TaskOverviewOrganizer.isRoutine(task)
     val barColor = when {
@@ -1143,6 +1198,9 @@ private fun StyledTaskRow(
             if (tab == MainTab.PLAN && (task.status == "snoozed" || task.snoozeCount > 0)) {
                 add(TaskBadge("Перенесено", tokens.textMuted))
             }
+            if (!task.notes.isNullOrBlank()) {
+                add(TaskBadge("Заметка", tokens.accentSecondary))
+            }
         }
     }
 
@@ -1182,7 +1240,8 @@ private fun StyledTaskRow(
             durationLabel = durationLabel,
             badges = badges,
             onComplete = onComplete,
-            onCancel = onCancel
+            onCancel = onCancel,
+            onOpenDetails = onOpenDetails
         )
 
         AppUiStyle.PAPER -> PaperChecklistTaskCard(
@@ -1370,11 +1429,16 @@ private fun FocusTimelineTaskCard(
     durationLabel: String,
     badges: List<TaskBadge>,
     onComplete: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onOpenDetails: () -> Unit = {}
 ) {
     val actionShape = RoundedCornerShape(tokens.controlCorner)
 
-    ObsidianCard(borderColor = cardBorder, containerColor = containerColor) {
+    ObsidianCard(
+        borderColor = cardBorder,
+        containerColor = containerColor,
+        modifier = Modifier.clickable(role = Role.Button, onClick = onOpenDetails)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

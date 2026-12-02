@@ -8,6 +8,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
 from app.api.auth import get_user_id
 from app.api.contracts import (
+    AndroidAlarmDirective,
     CancelTaskRequest,
     CompleteTaskRequest,
     RecurringAnchorItem,
@@ -23,7 +24,13 @@ from app.api.contracts import (
 )
 from app.db.repository import MemoryRepository
 from app.runtime import get_db
-from app.schemas.tools import CancelTaskArgs, CompleteTaskArgs, TaskCategoryEnum, UpdateTaskArgs
+from app.schemas.tools import (
+    CancelTaskArgs,
+    CompleteTaskArgs,
+    EscalationLevelEnum,
+    TaskCategoryEnum,
+    UpdateTaskArgs,
+)
 from app.services.briefing import build_proactive_briefing
 from app.services.scheduler import evaluate_schedule_plan
 from app.services.task_schedule import normalize_task_time
@@ -137,12 +144,42 @@ async def handle_update_task(
     repo = MemoryRepository(pool)
     persona, _ = await repo.get_persona_and_active_slice(user_id)
     try:
-        args = UpdateTaskArgs(task_id=str(task_id), **request.model_dump())
-        result = await repo.update_task_record(user_id, args, persona.timezone_info)
+        tool_fields = request.model_dump(
+            exclude={"notes", "clear_notes", "clear_deadline", "clear_fallback_action"}
+        )
+        args = (
+            UpdateTaskArgs(task_id=str(task_id), **tool_fields)
+            if any(value is not None for value in tool_fields.values())
+            else None
+        )
+        result = await repo.update_task_record(
+            user_id,
+            args,
+            persona.timezone_info,
+            task_id_override=str(task_id),
+            user_notes=request.notes,
+            clear_user_notes=request.clear_notes,
+            clear_deadline=request.clear_deadline,
+            clear_fallback_action=request.clear_fallback_action,
+        )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     if "error" in result:
         _raise_task_error(result)
+    if result.get("schedule_changed") and result.get("scheduled_at_iso"):
+        scheduled_dt = datetime.fromisoformat(result["scheduled_at_iso"])
+        result["alarm_directive"] = AndroidAlarmDirective(
+            task_id=result["task_id"],
+            trigger_at_epoch_ms=int(scheduled_dt.timestamp() * 1000),
+            escalation_level=EscalationLevelEnum(result["escalation_level"]),
+            tts_kick_script="Пора: " + result["title"],
+            auto_open_live_mic=True,
+            timer_seconds=None,
+            category=result.get("category"),
+            duration_min=int(result.get("duration_min") or 45),
+            has_deadline=bool(result.get("has_deadline", False)),
+            task_status=str(result.get("status") or "pending"),
+        )
     return TaskLifecycleResponse.model_validate(result)
 
 
@@ -234,7 +271,7 @@ async def handle_seed_default_anchors(
     pool: asyncpg.Pool = Depends(get_db),
     user_id: UUID = Depends(get_user_id),
 ) -> SeedAnchorsResponse:
-    """Idempotently seeds the owner's weekly university & gym schedule anchors and materializes 36h tasks."""
+    """Idempotently seeds the demo owner's weekly university & gym schedule anchors and materializes 36h tasks."""
     repo = MemoryRepository(pool)
     res = await repo.seed_default_weekly_anchors(user_id)
     return SeedAnchorsResponse.model_validate(res)

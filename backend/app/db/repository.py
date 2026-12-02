@@ -100,6 +100,16 @@ def _extract_zone_and_resistance(persona_raw: Any) -> tuple[ZoneInfo, int]:
     return zone, max(1, min(5, resistance))
 
 
+def _merge_agent_notes(task_agent_notes: Any, anchor_notes: Any) -> str | None:
+    parts: list[str] = []
+    for raw in (task_agent_notes, anchor_notes):
+        if isinstance(raw, str):
+            cleaned = raw.strip()
+            if cleaned and cleaned not in parts:
+                parts.append(cleaned)
+    return "\n".join(parts) if parts else None
+
+
 def _serialize_task_list_rows(rows: Sequence[Any], *, include_completed_at: bool = False) -> list[dict[str, Any]]:
     tasks: list[dict[str, Any]] = []
     for row in rows:
@@ -114,6 +124,15 @@ def _serialize_task_list_rows(rows: Sequence[Any], *, include_completed_at: bool
             for entry in parsed_history
             if isinstance(entry, dict)
         ]
+        raw_notes = row.get("notes")
+        clean_notes = raw_notes.strip() if isinstance(raw_notes, str) and raw_notes.strip() else None
+        raw_location = row.get("location")
+        clean_location = raw_location.strip() if isinstance(raw_location, str) and raw_location.strip() else None
+        raw_completion = row.get("completion_note")
+        clean_completion = (
+            raw_completion.strip() if isinstance(raw_completion, str) and raw_completion.strip() else None
+        )
+        raw_actual = row.get("actual_duration_min")
         item: dict[str, Any] = {
             "id": row["id"],
             "title": row["title"],
@@ -130,6 +149,12 @@ def _serialize_task_list_rows(rows: Sequence[Any], *, include_completed_at: bool
             "delegatable_to_ai": bool(row["delegatable_to_ai"]),
             "homework_ready": bool(row["homework_ready"]),
             "recurrence_rule": row["recurrence_rule"],
+            "notes": clean_notes,
+            "agent_notes": _merge_agent_notes(row.get("agent_notes"), row.get("anchor_notes")),
+            "location": clean_location,
+            "created_at_local_iso": row.get("created_at_local_iso"),
+            "completion_note": clean_completion,
+            "actual_duration_min": int(raw_actual) if raw_actual is not None else None,
         }
         if include_completed_at:
             item["completed_at_local_iso"] = row["completed_at_local_iso"]
@@ -732,8 +757,16 @@ class MemoryRepository:
                     t.fallback_action,
                     t.delegatable_to_ai,
                     (t.ai_worker_artifact_url IS NOT NULL) AS homework_ready,
-                    t.recurrence_rule
+                    t.recurrence_rule,
+                    t.description AS notes,
+                    t.agent_notes,
+                    rs.notes AS anchor_notes,
+                    rs.location AS location,
+                    format_local_iso_minute(t.created_at, $2) AS created_at_local_iso,
+                    t.completion_note,
+                    t.actual_duration_min
                 FROM tasks_state_machine t
+                LEFT JOIN recurring_schedules rs ON rs.id = t.recurring_anchor_id
                 WHERE t.user_id = $1
                   AND t.timer_seconds IS NULL
                   AND t.status IN ('pending', 'in_progress', 'snoozed', 'delegated')
@@ -817,8 +850,16 @@ class MemoryRepository:
                     t.fallback_action,
                     t.delegatable_to_ai,
                     (t.ai_worker_artifact_url IS NOT NULL) AS homework_ready,
-                    t.recurrence_rule
+                    t.recurrence_rule,
+                    t.description AS notes,
+                    t.agent_notes,
+                    rs.notes AS anchor_notes,
+                    rs.location AS location,
+                    format_local_iso_minute(t.created_at, $2) AS created_at_local_iso,
+                    t.completion_note,
+                    t.actual_duration_min
                 FROM tasks_state_machine t
+                LEFT JOIN recurring_schedules rs ON rs.id = t.recurring_anchor_id
                 WHERE t.user_id = $1
                   AND t.timer_seconds IS NULL
                   AND t.status <> 'cancelled'
@@ -1003,9 +1044,9 @@ class MemoryRepository:
                     INSERT INTO tasks_state_machine (
                         user_id, title, category, status, scheduled_at, deadline,
                         duration_min, escalation_level, delegatable_to_ai, fallback_action, timer_seconds,
-                        recurrence_rule, recurring_anchor_id, occurrence_date
+                        recurrence_rule, recurring_anchor_id, occurrence_date, agent_notes
                     )
-                    VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, NULL, $11, $12, $13)
+                    VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, NULL, $11, $12, $13, $14)
                     ON CONFLICT (user_id, recurring_anchor_id, occurrence_date)
                     WHERE recurring_anchor_id IS NOT NULL AND occurrence_date IS NOT NULL
                     DO UPDATE SET
@@ -1019,6 +1060,7 @@ class MemoryRepository:
                         delegatable_to_ai = EXCLUDED.delegatable_to_ai,
                         fallback_action = EXCLUDED.fallback_action,
                         recurrence_rule = EXCLUDED.recurrence_rule,
+                        agent_notes = COALESCE(EXCLUDED.agent_notes, tasks_state_machine.agent_notes),
                         cancelled_at = NULL,
                         cancellation_reason = NULL,
                         updated_at = NOW()
@@ -1037,6 +1079,7 @@ class MemoryRepository:
                     canonical_rule,
                     anchor_id,
                     anchor_d,
+                    args.notes,
                 )
                 await self.ensure_recurring_tasks(
                     user_id,
@@ -1051,9 +1094,9 @@ class MemoryRepository:
                 INSERT INTO tasks_state_machine (
                     user_id, title, category, status, scheduled_at, deadline,
                     duration_min, escalation_level, delegatable_to_ai, fallback_action, timer_seconds,
-                    recurrence_rule
+                    recurrence_rule, agent_notes
                 )
-                VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, $11, $12)
+                VALUES ($1, $2, $3::task_category, $4::task_status, $5, $6, $7, $8::escalation_level, $9, $10, $11, $12, $13)
                 RETURNING id::text
                 """,
                 user_id,
@@ -1068,6 +1111,7 @@ class MemoryRepository:
                 args.fallback_action,
                 args.timer_seconds,
                 args.recurrence_rule,
+                args.notes,
             )
             return task_id
 
@@ -1134,11 +1178,55 @@ class MemoryRepository:
         async with self.pool.acquire() as conn:
             async with conn.transaction():
                 new_dt = datetime.fromisoformat(args.new_scheduled_at_iso)
-                if args.mode == "shift":
+                if args.task_id is not None:
+                    identifier = UUID(args.task_id)
                     row = await conn.fetchrow(
+                        """
+                        SELECT id, id::text AS task_id_text, title, status::text AS status, timer_seconds
+                        FROM tasks_state_machine
+                        WHERE id = $1 AND user_id = $2
+                        FOR UPDATE
+                        """,
+                        identifier,
+                        user_id,
+                    )
+                    if not row:
+                        raise ValueError(f"Task {args.task_id} not found for user {user_id}")
+                    if row["timer_seconds"] is not None:
+                        return {"error": "use_cancel_timer", "message": "Для таймера используйте cancel_timer."}
+                    if (
+                        args.title is not None
+                        and " ".join(row["title"].split()).casefold() != args.title.casefold()
+                    ):
+                        return {
+                            "error": "task_selector_mismatch",
+                            "candidates": [{"task_id": row["task_id_text"], "title": row["title"]}],
+                        }
+                else:
+                    row, err = await self._resolve_non_timer_task(
+                        conn,
+                        user_id,
+                        None,
+                        args.title,
+                        allow_recent_missed=True,
+                    )
+                    if err:
+                        return err
+                assert row is not None
+                if row["status"] in {"completed", "cancelled"}:
+                    return {
+                        "error": "task_already_closed",
+                        "message": "Нельзя переносить уже завершённую или отменённую задачу.",
+                    }
+                target_id = row["id"]
+                previous_status = row["status"]
+
+                if args.mode == "shift":
+                    updated_row = await conn.fetchrow(
                         """
                         UPDATE tasks_state_machine
                         SET scheduled_at = $1,
+                            check_in_at = NULL,
                             status = CASE
                                 WHEN status = 'delegated'::task_status THEN 'delegated'::task_status
                                 ELSE 'pending'::task_status
@@ -1146,36 +1234,35 @@ class MemoryRepository:
                             escalation_level = COALESCE($2::escalation_level, escalation_level),
                             fallback_action = COALESCE($3, fallback_action),
                             updated_at = NOW()
-                        WHERE id = $4::uuid AND user_id = $5
+                        WHERE id = $4 AND user_id = $5
                         RETURNING id::text, title, category::text AS category, status::text AS status, snooze_count,
-                            scheduled_at, deadline, duration_min, escalation_level::text AS escalation_level
+                            scheduled_at, check_in_at, deadline, duration_min, escalation_level::text AS escalation_level
                         """,
                         new_dt,
                         args.next_escalation_level.value if args.next_escalation_level is not None else None,
                         args.fallback_action,
-                        args.task_id,
+                        target_id,
                         user_id,
                     )
-                    if not row:
-                        raise ValueError(f"Task {args.task_id} not found for user {user_id}")
                     await conn.execute(
                         """
                         INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
-                        VALUES ($1, $2::uuid, 'task_shifted', $3, $4::jsonb)
+                        VALUES ($1, $2, 'task_shifted', $3, $4::jsonb)
                         """,
                         user_id,
-                        args.task_id,
+                        target_id,
                         args.reason,
                         json.dumps(
                             {
                                 "tool": "reschedule_task",
                                 "mode": "shift",
+                                "previous_status": previous_status,
                                 "new_scheduled_at": args.new_scheduled_at_iso,
                             },
                             ensure_ascii=False,
                         ),
                     )
-                    return dict(row)
+                    return {**dict(updated_row), "previous_status": previous_status}
 
                 assert args.next_escalation_level is not None and args.fallback_action is not None
                 excuse_entry = json.dumps(
@@ -1187,28 +1274,28 @@ class MemoryRepository:
                     ensure_ascii=False,
                 )
 
-                row = await conn.fetchrow(
+                updated_row = await conn.fetchrow(
                     """
                     UPDATE tasks_state_machine
                     SET scheduled_at = $1,
-                        status = 'snoozed',
+                        check_in_at = NULL,
+                        status = 'snoozed'::task_status,
                         snooze_count = snooze_count + 1,
                         escalation_level = $2::escalation_level,
                         fallback_action = $3,
-                        excuse_history = excuse_history || $4::jsonb
-                    WHERE id = $5::uuid AND user_id = $6
+                        excuse_history = excuse_history || $4::jsonb,
+                        updated_at = NOW()
+                    WHERE id = $5 AND user_id = $6
                     RETURNING id::text, title, category::text AS category, status::text AS status, snooze_count,
-                        scheduled_at, deadline, duration_min, escalation_level::text AS escalation_level
+                        scheduled_at, check_in_at, deadline, duration_min, escalation_level::text AS escalation_level
                     """,
                     new_dt,
                     args.next_escalation_level.value,
                     args.fallback_action,
                     f"[{excuse_entry}]",
-                    args.task_id,
+                    target_id,
                     user_id,
                 )
-                if not row:
-                    raise ValueError(f"Task {args.task_id} not found for user {user_id}")
 
                 if args.resistance_delta > 0:
                     await conn.execute(
@@ -1225,7 +1312,7 @@ class MemoryRepository:
                         user_id,
                     )
 
-                return dict(row)
+                return {**dict(updated_row), "previous_status": previous_status}
 
     async def _resolve_non_timer_task(
         self,
@@ -1233,13 +1320,16 @@ class MemoryRepository:
         user_id: UUID,
         task_id: str | None,
         title: str | None,
+        *,
+        allow_recent_missed: bool = False,
     ) -> tuple[asyncpg.Record | None, dict[str, Any] | None]:
         """Resolve one owner non-timer task row under FOR UPDATE by UUID or exact title."""
         columns = """
             id, id::text AS task_id_text, title, category::text AS category, status::text AS status,
             duration_min, snooze_count, scheduled_at, deadline, escalation_level::text AS escalation_level,
             delegatable_to_ai, fallback_action, recurrence_rule, timer_seconds,
-            completed_at, cancelled_at, actual_duration_min, check_in_at, recurring_anchor_id
+            completed_at, cancelled_at, actual_duration_min, check_in_at, recurring_anchor_id,
+            description, agent_notes
         """
         if task_id is not None:
             identifier = UUID(task_id)
@@ -1260,34 +1350,50 @@ class MemoryRepository:
             return row, None
 
         assert title is not None
-        matches = await conn.fetch(
-            rf"""
-            SELECT {columns} FROM tasks_state_machine
-            WHERE user_id=$1 AND timer_seconds IS NULL
-              AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
-              AND lower(regexp_replace(btrim(title), '\s+', ' ', 'g')) = lower($2)
-            ORDER BY scheduled_at ASC, id ASC LIMIT 2 FOR UPDATE
-            """,
-            user_id,
-            title,
-        )
-        if len(matches) == 2 and (
-            matches[0]["recurring_anchor_id"] is not None
-            and matches[0]["recurring_anchor_id"] == matches[1]["recurring_anchor_id"]
-        ):
-            distinct_anchors = await conn.fetchval(
-                r"""
-                SELECT COUNT(DISTINCT COALESCE(recurring_anchor_id::text, id::text))
-                FROM tasks_state_machine
+        status_phases: list[tuple[str, str]] = [
+            ("status IN ('pending', 'in_progress', 'snoozed', 'delegated')", "scheduled_at ASC, id ASC"),
+        ]
+        if allow_recent_missed:
+            status_phases.append(
+                (
+                    "status = 'failed_abandoned'::task_status AND COALESCE(updated_at, scheduled_at) >= NOW() - INTERVAL '48 hours'",
+                    "scheduled_at DESC, id DESC",
+                )
+            )
+
+        matches: list[asyncpg.Record] = []
+        for status_cond, order_by in status_phases:
+            matches = await conn.fetch(
+                rf"""
+                SELECT {columns} FROM tasks_state_machine
                 WHERE user_id=$1 AND timer_seconds IS NULL
-                  AND status IN ('pending', 'in_progress', 'snoozed', 'delegated')
+                  AND {status_cond}
                   AND lower(regexp_replace(btrim(title), '\s+', ' ', 'g')) = lower($2)
+                ORDER BY {order_by} LIMIT 2 FOR UPDATE
                 """,
                 user_id,
                 title,
             )
-            if distinct_anchors == 1:
-                return matches[0], None
+            if not matches:
+                continue
+            if len(matches) == 2 and (
+                matches[0]["recurring_anchor_id"] is not None
+                and matches[0]["recurring_anchor_id"] == matches[1]["recurring_anchor_id"]
+            ):
+                distinct_anchors = await conn.fetchval(
+                    rf"""
+                    SELECT COUNT(DISTINCT COALESCE(recurring_anchor_id::text, id::text))
+                    FROM tasks_state_machine
+                    WHERE user_id=$1 AND timer_seconds IS NULL
+                      AND {status_cond}
+                      AND lower(regexp_replace(btrim(title), '\s+', ' ', 'g')) = lower($2)
+                    """,
+                    user_id,
+                    title,
+                )
+                if distinct_anchors == 1:
+                    return matches[0], None
+            break
         if len(matches) != 1:
             candidates = (
                 matches
@@ -1489,35 +1595,77 @@ class MemoryRepository:
         ]
 
     async def update_task_record(
-        self, user_id: UUID, args: UpdateTaskArgs, owner_timezone: ZoneInfo
+        self,
+        user_id: UUID,
+        args: UpdateTaskArgs | None,
+        owner_timezone: ZoneInfo,
+        *,
+        task_id_override: str | None = None,
+        user_notes: str | None = None,
+        clear_user_notes: bool = False,
+        clear_deadline: bool = False,
+        clear_fallback_action: bool = False,
     ) -> dict[str, Any]:
         """Updates mutable attributes of an active non-timer task without excuse penalties."""
+        target_id = args.task_id if args is not None else task_id_override
+        match_title = args.match_title if args is not None else None
+        allow_missed = bool(args is not None and args.scheduled_at_iso is not None)
         async with self.pool.acquire() as conn, conn.transaction():
-            row, err = await self._resolve_non_timer_task(conn, user_id, args.task_id, args.match_title)
+            row, err = await self._resolve_non_timer_task(
+                conn,
+                user_id,
+                target_id,
+                match_title,
+                allow_recent_missed=allow_missed,
+            )
             if err:
                 return err
             assert row is not None
-            if row["status"] in {"completed", "cancelled", "failed_abandoned"}:
+            if row["status"] in {"completed", "cancelled"}:
                 return {"error": "task_already_closed", "message": "Нельзя редактировать уже завершённую или отменённую задачу."}
+            if row["status"] == "failed_abandoned" and not allow_missed:
+                return {"error": "task_already_closed", "message": "Чтобы вернуть пропущенную задачу в план, укажите новое время."}
 
             new_scheduled_iso = (
                 normalize_task_time(args.scheduled_at_iso, owner_timezone)
-                if args.scheduled_at_iso is not None
+                if args is not None and args.scheduled_at_iso is not None
                 else None
             )
             new_deadline_iso = (
                 normalize_task_time(args.deadline_iso, owner_timezone)
-                if args.deadline_iso is not None
+                if args is not None and args.deadline_iso is not None and not clear_deadline
                 else None
             )
             new_scheduled_dt = datetime.fromisoformat(new_scheduled_iso) if new_scheduled_iso else None
             new_deadline_dt = datetime.fromisoformat(new_deadline_iso) if new_deadline_iso else None
-            new_title = args.title if args.title is not None else row["title"]
-            new_category = args.category.value if args.category is not None else row["category"]
-            new_duration = args.duration_min if args.duration_min is not None else row["duration_min"]
-            new_esc = args.escalation_level.value if args.escalation_level is not None else row["escalation_level"]
-            new_fallback = args.fallback_action if args.fallback_action is not None else row["fallback_action"]
-            new_recurrence = args.recurrence_rule if args.recurrence_rule is not None else row["recurrence_rule"]
+            new_title = args.title if args is not None and args.title is not None else row["title"]
+            new_category = args.category.value if args is not None and args.category is not None else row["category"]
+            new_duration = args.duration_min if args is not None and args.duration_min is not None else row["duration_min"]
+            new_esc = (
+                args.escalation_level.value
+                if args is not None and args.escalation_level is not None
+                else row["escalation_level"]
+            )
+            new_fallback = (
+                None
+                if clear_fallback_action
+                else (args.fallback_action if args is not None and args.fallback_action is not None else row["fallback_action"])
+            )
+            new_recurrence = (
+                args.recurrence_rule
+                if args is not None and args.recurrence_rule is not None
+                else row["recurrence_rule"]
+            )
+            new_description = (
+                None
+                if clear_user_notes
+                else (user_notes.strip() if user_notes is not None and user_notes.strip() else row["description"])
+            )
+            new_agent_notes = (
+                args.notes
+                if args is not None and args.notes is not None
+                else row["agent_notes"]
+            )
 
             updated = await conn.fetchrow(
                 """
@@ -1525,12 +1673,19 @@ class MemoryRepository:
                 SET title = $3,
                     category = $4::task_category,
                     scheduled_at = COALESCE($5, scheduled_at),
+                    status = CASE
+                        WHEN $5::timestamptz IS NOT NULL AND status IN ('in_progress'::task_status, 'failed_abandoned'::task_status)
+                        THEN 'pending'::task_status
+                        ELSE status
+                    END,
                     check_in_at = CASE WHEN $5::timestamptz IS NOT NULL THEN NULL ELSE check_in_at END,
-                    deadline = COALESCE($6, deadline),
+                    deadline = CASE WHEN $11 THEN NULL ELSE COALESCE($6, deadline) END,
                     duration_min = $7,
                     escalation_level = $8::escalation_level,
                     fallback_action = $9,
                     recurrence_rule = $10,
+                    description = $12,
+                    agent_notes = $13,
                     updated_at = NOW()
                 WHERE id = $1 AND user_id = $2
                 RETURNING title, category::text AS category, status::text AS status, scheduled_at,
@@ -1547,8 +1702,11 @@ class MemoryRepository:
                 new_esc,
                 new_fallback,
                 new_recurrence,
+                clear_deadline,
+                new_description,
+                new_agent_notes,
             )
-            if args.recurrence_rule is not None and updated["recurrence_rule"]:
+            if args is not None and args.recurrence_rule is not None and updated["recurrence_rule"]:
                 updated_local = updated["scheduled_at"].astimezone(owner_timezone)
                 anchor_d = updated_local.date()
                 canonical_rule = normalize_recurrence_rule(updated["recurrence_rule"]) or updated["recurrence_rule"]
@@ -1590,7 +1748,17 @@ class MemoryRepository:
                     horizon_hours=7 * 24,
                     now_utc=updated["scheduled_at"].astimezone(timezone.utc),
                 )
-            changed = args.model_dump(exclude_none=True, exclude={"task_id", "match_title", "allow_sleep_window"})
+            changed = (
+                args.model_dump(exclude_none=True, exclude={"task_id", "match_title", "allow_sleep_window"})
+                if args is not None
+                else {}
+            )
+            if clear_user_notes or user_notes is not None:
+                changed["notes"] = new_description
+            if clear_deadline:
+                changed["deadline_iso"] = None
+            if clear_fallback_action:
+                changed["fallback_action"] = None
             await conn.execute(
                 """
                 INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken)
@@ -1613,7 +1781,10 @@ class MemoryRepository:
                 "delegatable_to_ai": bool(updated["delegatable_to_ai"]),
                 "recurrence_rule": updated["recurrence_rule"],
                 "changed_fields": sorted(changed.keys()),
-                "schedule_changed": new_scheduled_dt is not None or args.escalation_level is not None,
+                "schedule_changed": (
+                    new_scheduled_dt is not None
+                    or (args is not None and args.escalation_level is not None)
+                ),
             }
 
     @staticmethod
@@ -2195,7 +2366,7 @@ class MemoryRepository:
         *,
         horizon_hours: int = 36,
     ) -> dict[str, Any]:
-        """Idempotently seed demo owner's university Mon-Thu + Mon/Wed/Fri gym weekly anchors for `user_id`."""
+        """Idempotently seed demo owner's Mon-Thu university + Mon/Wed/Fri gym weekly anchors for `user_id`."""
         async with self.pool.acquire() as conn, conn.transaction():
             await conn.execute(
                 "INSERT INTO user_persona_state (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
@@ -2533,10 +2704,161 @@ class MemoryRepository:
                 INSERT INTO episodic_logs (user_id, task_id, event_type, raw_transcript, system_action_taken, embedding)
                 VALUES ($1, $2::uuid, $3, $4, $5::jsonb, $6::vector)
                 """,
+            user_id,
+            raw_transcript,
+            json.dumps(system_action, ensure_ascii=False),
+            embedding,
+        )
+
+    @staticmethod
+    def _serialize_idea_row(row: asyncpg.Record | dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": str(row["id"]),
+            "title": row["title"],
+            "body": row["body"] or "",
+            "tag": row["tag"],
+            "pinned": bool(row["pinned"]),
+            "archived": bool(row["archived"]),
+            "created_at_iso": row["created_at"].isoformat(),
+            "updated_at_iso": row["updated_at"].isoformat(),
+        }
+
+    async def create_idea_record(
+        self,
+        user_id: UUID,
+        *,
+        title: str,
+        body: str = "",
+        tag: str | None = None,
+        pinned: bool = False,
+    ) -> dict[str, Any]:
+        """Creates an idea entry scoped to the authenticated user."""
+        clean_title = " ".join(title.split())
+        if not clean_title:
+            raise ValueError("title must not be empty")
+        if len(clean_title) > 200:
+            raise ValueError("title exceeds maximum length of 200 characters")
+        clean_body = body.strip()
+        if len(clean_body) > 8000:
+            raise ValueError("body exceeds maximum length of 8000 characters")
+        clean_tag: str | None = None
+        if tag is not None:
+            normalized_tag = " ".join(tag.split())
+            if len(normalized_tag) > 64:
+                raise ValueError("tag exceeds maximum length of 64 characters")
+            clean_tag = normalized_tag or None
+
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "INSERT INTO user_persona_state (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
                 user_id,
-                task_id,
-                event_type,
-                raw_transcript,
-                json.dumps(system_action, ensure_ascii=False),
-                embedding,
             )
+            row = await conn.fetchrow(
+                """
+                INSERT INTO ideas_inbox (user_id, title, body, tag, pinned)
+                VALUES ($1, $2, $3, $4, $5)
+                RETURNING id, title, body, tag, pinned, archived, created_at, updated_at
+                """,
+                user_id,
+                clean_title,
+                clean_body,
+                clean_tag,
+                bool(pinned),
+            )
+        return self._serialize_idea_row(row)
+
+    async def list_ideas(
+        self,
+        user_id: UUID,
+        *,
+        include_archived: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Lists ideas belonging to the authenticated user, pinned first then newest."""
+        where_archived = "" if include_archived else "AND archived = FALSE"
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT id, title, body, tag, pinned, archived, created_at, updated_at
+                FROM ideas_inbox
+                WHERE user_id = $1
+                  {where_archived}
+                ORDER BY archived ASC, pinned DESC, updated_at DESC, id DESC
+                """,
+                user_id,
+            )
+        return [self._serialize_idea_row(row) for row in rows]
+
+    async def update_idea_record(
+        self,
+        user_id: UUID,
+        idea_id: UUID,
+        *,
+        title: str | None = None,
+        body: str | None = None,
+        tag: str | None = None,
+        clear_tag: bool = False,
+        pinned: bool | None = None,
+        archived: bool | None = None,
+    ) -> dict[str, Any] | None:
+        """Partially updates one owner-scoped idea; returns None if not found."""
+        assignments: list[str] = []
+        params: list[Any] = [idea_id, user_id]
+
+        def add_param(column: str, value: Any) -> None:
+            params.append(value)
+            assignments.append(f"{column} = ${len(params)}")
+
+        if title is not None:
+            clean_title = " ".join(title.split())
+            if not clean_title:
+                raise ValueError("title must not be empty")
+            if len(clean_title) > 200:
+                raise ValueError("title exceeds maximum length of 200 characters")
+            add_param("title", clean_title)
+        if body is not None:
+            clean_body = body.strip()
+            if len(clean_body) > 8000:
+                raise ValueError("body exceeds maximum length of 8000 characters")
+            add_param("body", clean_body)
+        if clear_tag:
+            assignments.append("tag = NULL")
+        elif tag is not None:
+            clean_tag = " ".join(tag.split())
+            if len(clean_tag) > 64:
+                raise ValueError("tag exceeds maximum length of 64 characters")
+            if clean_tag:
+                add_param("tag", clean_tag)
+            else:
+                assignments.append("tag = NULL")
+        if pinned is not None:
+            add_param("pinned", bool(pinned))
+        if archived is not None:
+            add_param("archived", bool(archived))
+
+        if not assignments:
+            raise ValueError("At least one field to update is required")
+        assignments.append("updated_at = NOW()")
+        set_clause = ", ".join(assignments)
+
+        async with self.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                f"""
+                UPDATE ideas_inbox
+                SET {set_clause}
+                WHERE id = $1 AND user_id = $2
+                RETURNING id, title, body, tag, pinned, archived, created_at, updated_at
+                """,
+                *params,
+            )
+        return self._serialize_idea_row(row) if row is not None else None
+
+    async def delete_idea_record(self, user_id: UUID, idea_id: UUID) -> bool:
+        """Deletes one owner-scoped idea; returns False if missing or owned by another user."""
+        async with self.pool.acquire() as conn, conn.transaction():
+            deleted_id = await conn.fetchval(
+                "DELETE FROM ideas_inbox WHERE id = $1 AND user_id = $2 RETURNING id",
+                idea_id,
+                user_id,
+            )
+        return deleted_id is not None
+
