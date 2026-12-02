@@ -64,6 +64,38 @@ class AppUsageAggregatorTest {
     }
 
     @Test
+    fun aggregateSkipsMiuiAndPocoLaunchersAndRespectsClampStartMs() {
+        val hourStart = Instant.parse("2026-11-30T02:00:00Z").toEpochMilli()
+        val clampStart = hourStart + 10 * 60_000L
+        val events = listOf(
+            // Global Xiaomi/POCO launchers must be excluded cleanly
+            RawAppSessionEvent("com.mi.android.globallauncher", hourStart + 1 * 60_000L, AppUsageEventKind.MOVE_TO_FOREGROUND),
+            RawAppSessionEvent("com.mi.android.globallauncher", hourStart + 2 * 60_000L, AppUsageEventKind.MOVE_TO_BACKGROUND),
+            RawAppSessionEvent("com.poco.launcher", hourStart + 2 * 60_000L, AppUsageEventKind.MOVE_TO_FOREGROUND),
+            RawAppSessionEvent("com.poco.launcher", hourStart + 3 * 60_000L, AppUsageEventKind.MOVE_TO_BACKGROUND),
+            // YouTube opened 5m before clampStart, stays open until 20m after hourStart -> 10m within clamp window, 0 launches counted in window
+            RawAppSessionEvent("com.google.android.youtube", hourStart + 5 * 60_000L, AppUsageEventKind.MOVE_TO_FOREGROUND),
+            RawAppSessionEvent("com.google.android.youtube", hourStart + 20 * 60_000L, AppUsageEventKind.MOVE_TO_BACKGROUND)
+        )
+
+        val buckets = AppUsageAggregator.aggregateHourlyBuckets(
+            events = events,
+            sinceMs = hourStart,
+            untilMs = hourStart + 30 * 60_000L,
+            clampStartMs = clampStart,
+            metadataProvider = { pkg ->
+                AppMetadata(label = pkg, category = AppUsageAggregator.resolveCategory(pkg))
+            }
+        )
+
+        assertEquals(1, buckets.size)
+        val yt = buckets.single()
+        assertEquals("com.google.android.youtube", yt.packageName)
+        assertEquals(600_000, yt.foregroundMs)
+        assertEquals(0, yt.launchCount)
+    }
+
+    @Test
     fun durationFormatterAndCategoryHeuristicsProduceExpectedRussianStrings() {
         assertEquals("0 мин", AppUsageFormatter.formatDurationRu(0L))
         assertEquals("< 1 мин", AppUsageFormatter.formatDurationRu(25_000L))

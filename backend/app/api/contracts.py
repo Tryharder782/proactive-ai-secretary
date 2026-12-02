@@ -905,4 +905,23 @@ class AppUsageSummaryResponse(BaseModel):
     by_category: List[AppUsageCategoryBreakdown]
 
 
+class TesterReportResponse(BaseModel):
+    user_id: str
+    range: str
+    timezone: str
+    generated_at_iso: str
+    build: BuildInfo
+    persona_name: str
+    persona_location: str
+    persona_timezone: str
+    usage_summary: UsageAnalyticsSummaryResponse
+    recent_turns: List[UsageTurnItem] = Field(default_factory=list)
+    app_usage_summary: AppUsageSummaryResponse
+    client_event_counts: Dict[str, int] = Field(default_factory=dict)
+    client_events: List[Dict[str, Any]] = Field(default_factory=list)
+    recent_server_logs: List[Dict[str, Any]] = Field(default_factory=list)
+    voice_recognitions: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+
 

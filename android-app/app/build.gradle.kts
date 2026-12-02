@@ -15,8 +15,15 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val devicePropertiesOverride = providers.gradleProperty("devicePropertiesFile").orNull?.trim().orEmpty()
 val deviceProperties = Properties().apply {
-    val source = rootProject.file("local.properties")
+    val source = if (devicePropertiesOverride.isNotEmpty()) {
+        rootProject.file(devicePropertiesOverride).also {
+            require(it.exists()) { "devicePropertiesFile not found: ${it.absolutePath}" }
+        }
+    } else {
+        rootProject.file("local.properties")
+    }
     if (source.exists()) source.inputStream().use { load(it) }
 }
 val deviceApiToken = deviceProperties.getProperty("DEVICE_API_TOKEN", "")

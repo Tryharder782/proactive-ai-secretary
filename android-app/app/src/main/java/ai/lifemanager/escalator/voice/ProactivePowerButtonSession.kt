@@ -145,6 +145,12 @@ class ProactivePowerButtonSession(
         }
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        ClientDiagnosticsReporter.init(context.applicationContext)
+        ClientDiagnosticsReporter.installCrashHandler()
+    }
+
     override fun onCreateContentView(): View {
         check(viewLifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED)
         contentView?.disposeComposition()

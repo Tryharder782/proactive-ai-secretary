@@ -52,6 +52,7 @@ async def test_fresh_migration_repeat_and_pool_vector_roundtrip(database: tuple[
         "020_llm_usage_ledger.sql",
         "021_llm_usage_turn_details.sql",
         "022_app_usage_activity.sql",
+        "023_client_diagnostic_events.sql",
     ]
     assert await apply_migrations(conn) == []
     user_id = await conn.fetchval("INSERT INTO user_persona_state DEFAULT VALUES RETURNING user_id")
@@ -117,6 +118,7 @@ async def test_legacy_baseline_repairs_rows_and_fix_sql_is_idempotent(database: 
         "020_llm_usage_ledger.sql",
         "021_llm_usage_turn_details.sql",
         "022_app_usage_activity.sql",
+        "023_client_diagnostic_events.sql",
     ]
     for _ in range(2):
         await conn.execute((MIGRATIONS_DIR / "002_database_hygiene.sql").read_text(encoding="utf-8"))

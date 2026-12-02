@@ -90,6 +90,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         runCatching { window.setDecorFitsSystemWindows(false) }
+        ClientDiagnosticsReporter.init(applicationContext)
         ClientDiagnosticsReporter.installCrashHandler()
         refreshSetupStatus(intent)
         if (shouldAutoStartDictation(intent)) {

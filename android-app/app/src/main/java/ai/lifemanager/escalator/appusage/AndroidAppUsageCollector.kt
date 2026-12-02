@@ -70,7 +70,8 @@ object AndroidAppUsageCollector {
                 UsageEvents.Event.ACTIVITY_RESUMED -> AppUsageEventKind.MOVE_TO_FOREGROUND
                 UsageEvents.Event.ACTIVITY_PAUSED,
                 UsageEvents.Event.ACTIVITY_STOPPED -> AppUsageEventKind.MOVE_TO_BACKGROUND
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> AppUsageEventKind.SCREEN_NON_INTERACTIVE
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.DEVICE_SHUTDOWN -> AppUsageEventKind.SCREEN_NON_INTERACTIVE
                 else -> null
             } ?: continue
             rawEvents.add(
@@ -88,6 +89,7 @@ object AndroidAppUsageCollector {
             events = rawEvents,
             sinceMs = queryStart,
             untilMs = untilMs,
+            clampStartMs = sinceMs,
             metadataProvider = { pkg ->
                 metaCache.getOrPut(pkg) {
                     runCatching {

@@ -6,7 +6,13 @@ import ai.lifemanager.escalator.net.dto.TodayTaskItem
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AssistantThemeTokens
 import ai.lifemanager.escalator.ui.theme.ObsidianCard
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +23,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -25,11 +33,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -49,16 +59,22 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +83,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.OffsetDateTime
 
@@ -95,6 +116,10 @@ fun TaskDetailSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val attachmentStore = remember(context) { TaskAttachmentStore.forContext(context) }
+
     val isRoutine = TaskOverviewOrganizer.isRoutine(task)
     val isCompleted = task.status == "completed"
     val isCancelled = task.status == "cancelled"
@@ -103,6 +128,93 @@ fun TaskDetailSheet(
     var editMode by remember(task.id) { mutableStateOf(false) }
     var confirmCancelRoutine by remember(task.id) { mutableStateOf(false) }
     var pickerTarget by remember(task.id, editMode) { mutableStateOf(PickerTarget.NONE) }
+    var attachments by remember(task.id) { mutableStateOf<List<TaskAttachmentItem>>(emptyList()) }
+    var attachmentBusy by remember(task.id) { mutableStateOf(false) }
+    var attachmentError by remember(task.id) { mutableStateOf<String?>(null) }
+    var previewImageAttachment by remember(task.id) { mutableStateOf<TaskAttachmentItem?>(null) }
+
+    LaunchedEffect(task.id, attachmentStore) {
+        attachments = withContext(Dispatchers.IO) { attachmentStore.listForTask(task.id) }
+    }
+
+    fun importPickedUris(uris: List<Uri>) {
+        if (uris.isEmpty() || attachmentBusy) return
+        attachmentBusy = true
+        attachmentError = null
+        scope.launch {
+            try {
+                var firstErr: String? = null
+                for (uri in uris) {
+                    val res = attachmentStore.importFromUri(context, task.id, uri)
+                    if (res.isFailure && firstErr == null) {
+                        firstErr = res.exceptionOrNull()?.message ?: "Не удалось добавить вложение."
+                    }
+                }
+                attachments = withContext(Dispatchers.IO) { attachmentStore.listForTask(task.id) }
+                attachmentError = firstErr
+            } finally {
+                attachmentBusy = false
+            }
+        }
+    }
+
+    val mediaPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(TaskAttachmentStore.MAX_ATTACHMENTS_PER_TASK)
+    ) { uris -> importPickedUris(uris) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> importPickedUris(uris) }
+
+    val launchMediaPicker = {
+        attachmentError = null
+        runCatching {
+            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        }.onFailure {
+            attachmentError = "Не удалось открыть галерею на устройстве."
+        }
+        Unit
+    }
+
+    val launchFilePicker = {
+        attachmentError = null
+        runCatching {
+            filePicker.launch(arrayOf("*/*"))
+        }.onFailure {
+            attachmentError = "Не удалось открыть выбор файлов."
+        }
+        Unit
+    }
+
+    val openAttachment: (TaskAttachmentItem) -> Unit = { item ->
+        attachmentError = null
+        val file = attachmentStore.resolveFile(item)
+        if (file == null) {
+            attachmentError = "Локальный файл вложения не найден."
+            scope.launch {
+                attachments = withContext(Dispatchers.IO) { attachmentStore.listForTask(task.id) }
+            }
+        } else if (item.kind == TaskAttachmentKind.IMAGE) {
+            previewImageAttachment = item
+        } else if (!TaskAttachmentMedia.openExternally(context, file, item.mimeType)) {
+            attachmentError = "На устройстве не найдено приложение для открытия «${item.displayName}»."
+        }
+    }
+
+    val deleteAttachment: (TaskAttachmentItem) -> Unit = { item ->
+        if (!attachmentBusy) {
+            attachmentError = null
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    attachmentStore.deleteAttachment(task.id, item.id)
+                }
+                if (previewImageAttachment?.id == item.id) {
+                    previewImageAttachment = null
+                }
+                attachments = withContext(Dispatchers.IO) { attachmentStore.listForTask(task.id) }
+            }
+        }
+    }
 
     var draftTitle by remember(task.id, editMode, task.title) { mutableStateOf(task.title) }
     var draftCategory by remember(task.id, editMode, task.category) { mutableStateOf(task.category) }
@@ -162,6 +274,14 @@ fun TaskDetailSheet(
                         isRoutine = isRoutine,
                         isEditable = isEditable,
                         busy = busy,
+                        attachments = attachments,
+                        attachmentStore = attachmentStore,
+                        attachmentBusy = attachmentBusy,
+                        attachmentError = attachmentError,
+                        onPickMedia = launchMediaPicker,
+                        onPickFiles = launchFilePicker,
+                        onOpenAttachment = openAttachment,
+                        onDeleteAttachment = deleteAttachment,
                         onOpenEdit = {
                             confirmCancelRoutine = false
                             editMode = true
@@ -193,6 +313,14 @@ fun TaskDetailSheet(
                         onNotesChange = { if (it.length <= 4000) draftNotes = it },
                         fallbackAction = draftFallback,
                         onFallbackChange = { if (it.length <= 300) draftFallback = it },
+                        attachments = attachments,
+                        attachmentStore = attachmentStore,
+                        attachmentBusy = attachmentBusy,
+                        attachmentError = attachmentError,
+                        onPickMedia = launchMediaPicker,
+                        onPickFiles = launchFilePicker,
+                        onOpenAttachment = openAttachment,
+                        onDeleteAttachment = deleteAttachment,
                         onOpenPicker = { pickerTarget = it }
                     )
                 }
@@ -476,6 +604,23 @@ fun TaskDetailSheet(
             )
         }
     }
+
+    previewImageAttachment?.let { targetItem ->
+        AttachmentImageViewerDialog(
+            tokens = tokens,
+            item = targetItem,
+            attachmentStore = attachmentStore,
+            canDelete = isEditable,
+            onOpenExternal = {
+                val file = attachmentStore.resolveFile(targetItem)
+                if (file == null || !TaskAttachmentMedia.openExternally(context, file, targetItem.mimeType)) {
+                    attachmentError = "Не удалось открыть изображение во внешнем приложении."
+                }
+            },
+            onDelete = { deleteAttachment(targetItem) },
+            onDismiss = { previewImageAttachment = null }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -554,6 +699,14 @@ private fun TaskDetailsOverviewContent(
     isRoutine: Boolean,
     isEditable: Boolean,
     busy: Boolean,
+    attachments: List<TaskAttachmentItem>,
+    attachmentStore: TaskAttachmentStore,
+    attachmentBusy: Boolean,
+    attachmentError: String?,
+    onPickMedia: () -> Unit,
+    onPickFiles: () -> Unit,
+    onOpenAttachment: (TaskAttachmentItem) -> Unit,
+    onDeleteAttachment: (TaskAttachmentItem) -> Unit,
     onOpenEdit: () -> Unit,
     onQuickReschedule: (String) -> Unit
 ) {
@@ -701,47 +854,65 @@ private fun TaskDetailsOverviewContent(
     }
 
     val userNote = task.notes?.takeIf { it.isNotBlank() }
-    if (userNote != null || isEditable) {
-        ObsidianCard(
-            borderColor = tokens.borderSubtle,
-            modifier = Modifier
-                .then(
-                    if (isEditable) {
-                        Modifier.clickable(enabled = !busy, role = Role.Button, onClick = onOpenEdit)
-                    } else {
-                        Modifier
-                    }
-                )
-        ) {
+    if (userNote != null || attachments.isNotEmpty() || isEditable) {
+        ObsidianCard(borderColor = tokens.borderSubtle) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isEditable) {
+                                Modifier.clickable(enabled = !busy, role = Role.Button, onClick = onOpenEdit)
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text(
-                        text = "Мои примечания",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = tokens.textSecondary
-                    )
-                    if (isEditable) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = if (userNote == null) "Добавить" else "Изм.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = tokens.accentPrimary
+                            text = "Мои примечания",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = tokens.textSecondary
                         )
+                        if (isEditable) {
+                            Text(
+                                text = if (userNote == null) "Добавить" else "Изм.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = tokens.accentPrimary
+                            )
+                        }
                     }
+                    Text(
+                        text = userNote ?: "Нажмите, чтобы добавить свои заметки по этой задаче…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (userNote != null) tokens.textPrimary else tokens.textMuted
+                    )
                 }
-                Text(
-                    text = userNote ?: "Нажмите, чтобы добавить свои заметки по этой задаче…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (userNote != null) tokens.textPrimary else tokens.textMuted
-                )
+
+                if (attachments.isNotEmpty() || isEditable) {
+                    TaskAttachmentsSection(
+                        tokens = tokens,
+                        attachments = attachments,
+                        attachmentStore = attachmentStore,
+                        canEdit = isEditable,
+                        busy = busy || attachmentBusy,
+                        errorMessage = attachmentError,
+                        onPickMedia = onPickMedia,
+                        onPickFiles = onPickFiles,
+                        onOpenAttachment = onOpenAttachment,
+                        onDeleteAttachment = onDeleteAttachment
+                    )
+                }
             }
         }
     }
@@ -849,6 +1020,14 @@ private fun TaskDetailsEditContent(
     onNotesChange: (String) -> Unit,
     fallbackAction: String,
     onFallbackChange: (String) -> Unit,
+    attachments: List<TaskAttachmentItem>,
+    attachmentStore: TaskAttachmentStore,
+    attachmentBusy: Boolean,
+    attachmentError: String?,
+    onPickMedia: () -> Unit,
+    onPickFiles: () -> Unit,
+    onOpenAttachment: (TaskAttachmentItem) -> Unit,
+    onDeleteAttachment: (TaskAttachmentItem) -> Unit,
     onOpenPicker: (PickerTarget) -> Unit
 ) {
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -1099,6 +1278,33 @@ private fun TaskDetailsEditContent(
         shape = RoundedCornerShape(tokens.controlCorner),
         modifier = Modifier.fillMaxWidth()
     )
+
+    ObsidianCard(borderColor = tokens.borderSubtle) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Вложения к заметке",
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.textSecondary
+            )
+            TaskAttachmentsSection(
+                tokens = tokens,
+                attachments = attachments,
+                attachmentStore = attachmentStore,
+                canEdit = true,
+                busy = busy || attachmentBusy,
+                errorMessage = attachmentError,
+                onPickMedia = onPickMedia,
+                onPickFiles = onPickFiles,
+                onOpenAttachment = onOpenAttachment,
+                onDeleteAttachment = onDeleteAttachment
+            )
+        }
+    }
 
     if (!isRoutine || !task.fallbackAction.isNullOrBlank()) {
         OutlinedTextField(
@@ -1373,4 +1579,513 @@ private fun FocusTimePickerDialog(
             }
         }
     )
+}
+
+@Composable
+private fun TaskAttachmentsSection(
+    tokens: AssistantThemeTokens,
+    attachments: List<TaskAttachmentItem>,
+    attachmentStore: TaskAttachmentStore,
+    canEdit: Boolean,
+    busy: Boolean,
+    errorMessage: String?,
+    onPickMedia: () -> Unit,
+    onPickFiles: () -> Unit,
+    onOpenAttachment: (TaskAttachmentItem) -> Unit,
+    onDeleteAttachment: (TaskAttachmentItem) -> Unit
+) {
+    val visualItems = remember(attachments) { attachments.filter { it.isVisualMedia } }
+    val otherItems = remember(attachments) { attachments.filterNot { it.isVisualMedia } }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (visualItems.isNotEmpty()) {
+            if (visualItems.size == 1) {
+                MediaAttachmentThumbnailCard(
+                    tokens = tokens,
+                    item = visualItems.first(),
+                    attachmentStore = attachmentStore,
+                    canDelete = canEdit && !busy,
+                    fullWidth = true,
+                    onClick = { onOpenAttachment(visualItems.first()) },
+                    onDelete = { onDeleteAttachment(visualItems.first()) }
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    visualItems.forEach { item ->
+                        MediaAttachmentThumbnailCard(
+                            tokens = tokens,
+                            item = item,
+                            attachmentStore = attachmentStore,
+                            canDelete = canEdit && !busy,
+                            fullWidth = false,
+                            onClick = { onOpenAttachment(item) },
+                            onDelete = { onDeleteAttachment(item) }
+                        )
+                    }
+                }
+            }
+        }
+
+        otherItems.forEach { item ->
+            DocumentAttachmentRow(
+                tokens = tokens,
+                item = item,
+                canDelete = canEdit && !busy,
+                onClick = { onOpenAttachment(item) },
+                onDelete = { onDeleteAttachment(item) }
+            )
+        }
+
+        if (canEdit) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AttachmentActionButton(
+                    tokens = tokens,
+                    icon = AppIcons.ImageAttach,
+                    label = "Медиа",
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    onClick = onPickMedia
+                )
+                AttachmentActionButton(
+                    tokens = tokens,
+                    icon = AppIcons.Paperclip,
+                    label = "Файл",
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    onClick = onPickFiles
+                )
+            }
+        }
+
+        if (busy) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = tokens.accentPrimary
+                )
+                Text(
+                    text = "Сохраняем вложение…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tokens.textMuted
+                )
+            }
+        } else if (attachments.isNotEmpty()) {
+            Text(
+                text = "Вложения (${attachments.size}) хранятся локально на устройстве",
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.textMuted
+            )
+        }
+
+        if (!errorMessage.isNullOrBlank()) {
+            Text(
+                text = errorMessage,
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.danger
+            )
+        }
+    }
+}
+
+@Composable
+private fun MediaAttachmentThumbnailCard(
+    tokens: AssistantThemeTokens,
+    item: TaskAttachmentItem,
+    attachmentStore: TaskAttachmentStore,
+    canDelete: Boolean,
+    fullWidth: Boolean,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val preview by produceState<TaskAttachmentMedia.MediaPreview?>(initialValue = null, item.id, item.relativePath) {
+        val file = withContext(Dispatchers.IO) { attachmentStore.resolveFile(item) }
+        value = if (file != null) {
+            TaskAttachmentMedia.loadPreview(file, item.kind, maxDimensionPx = if (fullWidth) 900 else 480)
+        } else {
+            null
+        }
+    }
+
+    val shape = RoundedCornerShape(tokens.controlCorner)
+    val cardModifier = if (fullWidth) {
+        Modifier
+            .fillMaxWidth()
+            .height(172.dp)
+    } else {
+        Modifier
+            .width(148.dp)
+            .height(114.dp)
+    }
+
+    Surface(
+        shape = shape,
+        color = tokens.surfaceInteractive,
+        border = BorderStroke(1.dp, tokens.borderSubtle),
+        modifier = cardModifier
+            .clip(shape)
+            .clickable(role = Role.Button, onClick = onClick)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val bmp = preview?.bitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = item.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (item.kind == TaskAttachmentKind.VIDEO) AppIcons.Play else AppIcons.ImageAttach,
+                        contentDescription = null,
+                        tint = tokens.textMuted,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                        )
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = item.displayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (item.kind == TaskAttachmentKind.VIDEO) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.Black.copy(alpha = 0.58f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Play,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = preview?.durationLabel ?: "Видео",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (canDelete) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .semantics { contentDescription = "Удалить вложение ${item.displayName}" }
+                        .clickable(role = Role.Button, onClick = onDelete)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DocumentAttachmentRow(
+    tokens: AssistantThemeTokens,
+    item: TaskAttachmentItem,
+    canDelete: Boolean,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val icon = when (item.kind) {
+        TaskAttachmentKind.AUDIO -> AppIcons.Volume
+        TaskAttachmentKind.DOCUMENT -> AppIcons.FileDoc
+        else -> AppIcons.Paperclip
+    }
+    val meta = "${TaskAttachmentStore.extensionLabel(item.displayName, item.mimeType)} · ${TaskAttachmentStore.formatFileSizeRu(item.sizeBytes)}"
+
+    Surface(
+        shape = RoundedCornerShape(tokens.controlCorner),
+        color = tokens.surfaceInteractive,
+        border = BorderStroke(1.dp, tokens.borderSubtle),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(tokens.controlCorner))
+            .clickable(role = Role.Button, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tokens.accentPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = tokens.textMuted
+                )
+            }
+            if (canDelete) {
+                Surface(
+                    shape = CircleShape,
+                    color = tokens.surface,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .semantics { contentDescription = "Удалить вложение ${item.displayName}" }
+                        .clickable(role = Role.Button, onClick = onDelete)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = null,
+                            tint = tokens.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentActionButton(
+    tokens: AssistantThemeTokens,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(tokens.controlCorner),
+        color = tokens.surfaceInteractive,
+        border = BorderStroke(1.dp, tokens.borderSubtle),
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(tokens.controlCorner))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) tokens.accentPrimary else tokens.textMuted,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (enabled) tokens.textPrimary else tokens.textMuted,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachmentImageViewerDialog(
+    tokens: AssistantThemeTokens,
+    item: TaskAttachmentItem,
+    attachmentStore: TaskAttachmentStore,
+    canDelete: Boolean,
+    onOpenExternal: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val preview by produceState<TaskAttachmentMedia.MediaPreview?>(initialValue = null, item.id, item.relativePath) {
+        val file = withContext(Dispatchers.IO) { attachmentStore.resolveFile(item) }
+        value = if (file != null) {
+            TaskAttachmentMedia.loadPreview(file, TaskAttachmentKind.IMAGE, maxDimensionPx = 1800)
+        } else {
+            null
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            shape = RoundedCornerShape(tokens.cardCorner),
+            color = tokens.surface,
+            border = BorderStroke(1.dp, tokens.borderSubtle)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = item.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = tokens.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = TaskAttachmentStore.formatFileSizeRu(item.sizeBytes),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = tokens.textMuted
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(tokens.controlCorner),
+                        color = tokens.surfaceInteractive,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(tokens.controlCorner))
+                            .semantics { contentDescription = "Закрыть просмотр" }
+                            .clickable(role = Role.Button, onClick = onDismiss)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.Close,
+                                contentDescription = null,
+                                tint = tokens.textSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(tokens.controlCorner))
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bmp = preview?.bitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = item.displayName,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        CircularProgressIndicator(color = tokens.accentPrimary)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenExternal,
+                        shape = RoundedCornerShape(tokens.controlCorner),
+                        border = BorderStroke(1.dp, tokens.borderStrong),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = tokens.textPrimary),
+                        modifier = Modifier.weight(1f).heightIn(min = 46.dp)
+                    ) {
+                        Text("Открыть")
+                    }
+                    if (canDelete) {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            shape = RoundedCornerShape(tokens.controlCorner),
+                            border = BorderStroke(1.dp, tokens.danger.copy(alpha = 0.55f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = tokens.danger),
+                            modifier = Modifier.weight(1f).heightIn(min = 46.dp)
+                        ) {
+                            Text("Удалить")
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -25,6 +25,7 @@ from app.schemas.tools import (
     UpdatePersonaProfileArgs,
     UpdateTaskArgs,
 )
+from app.services.diagnostics import redact_secrets
 from app.services.recurrence import (
     DEFAULT_OWNER_WEEKLY_ANCHORS,
     materialize_window_occurrences,
@@ -3465,5 +3466,131 @@ class MemoryRepository:
             return max(0, int(str(res).split()[-1]))
         except (ValueError, IndexError):
             return 0
+
+    async def insert_client_diagnostic_event(
+        self,
+        user_id: UUID,
+        *,
+        source: str,
+        level: str,
+        code: str,
+        message: str,
+        details: str | None = None,
+        device_info: str | None = None,
+    ) -> int:
+        """Persist a redacted Android client error/crash or diagnostic event in Postgres."""
+        clean_source = (source or "android").strip()[:64] or "android"
+        clean_level = level.lower().strip()
+        if clean_level not in {"info", "warning", "error"}:
+            clean_level = "error"
+        clean_code = (code or "unknown").strip()[:64] or "unknown"
+        clean_message = (redact_secrets(message.strip()) or "Ошибка клиента")[:1000]
+        clean_details = (redact_secrets(details.strip()) or None) if details and details.strip() else None
+        if clean_details is not None:
+            clean_details = clean_details[:4000]
+        clean_device = device_info.strip()[:256] if device_info and device_info.strip() else None
+
+        async with self.pool.acquire() as conn:
+            row_id = await conn.fetchval(
+                """
+                INSERT INTO client_diagnostic_events (
+                    user_id, source, level, code, message, details, device_info
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
+                RETURNING id
+                """,
+                user_id,
+                clean_source,
+                clean_level,
+                clean_code,
+                clean_message,
+                clean_details,
+                clean_device,
+            )
+        return int(row_id or 0)
+
+    async def list_client_diagnostic_events(
+        self,
+        user_id: UUID | None = None,
+        *,
+        level: str | None = None,
+        since_utc: datetime | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """List persisted client diagnostic/crash events ordered newest-first."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if user_id is not None:
+            params.append(user_id)
+            clauses.append(f"user_id = ${len(params)}")
+        if level is not None and level.lower() in {"info", "warning", "error"}:
+            params.append(level.lower())
+            clauses.append(f"level = ${len(params)}")
+        if since_utc is not None:
+            params.append(since_utc)
+            clauses.append(f"created_at >= ${len(params)}")
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(500, int(limit))))
+        limit_param = f"${len(params)}"
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT id, user_id::text AS user_id, source, level, code, message, details, device_info, created_at
+                FROM client_diagnostic_events
+                {where_sql}
+                ORDER BY created_at DESC, id DESC
+                LIMIT {limit_param}
+                """,
+                *params,
+            )
+        return [
+            {
+                "id": int(row["id"]),
+                "user_id": str(row["user_id"]),
+                "source": str(row["source"]),
+                "level": str(row["level"]),
+                "code": str(row["code"]),
+                "message": str(row["message"]),
+                "details": str(row["details"]) if row["details"] is not None else None,
+                "device_info": str(row["device_info"]) if row["device_info"] is not None else None,
+                "created_at_iso": (
+                    row["created_at"].astimezone(timezone.utc).isoformat()
+                    if hasattr(row["created_at"], "astimezone")
+                    else str(row["created_at"])
+                ),
+            }
+            for row in rows
+        ]
+
+    async def count_client_diagnostic_events_by_level(
+        self,
+        user_id: UUID,
+        *,
+        since_utc: datetime | None = None,
+    ) -> dict[str, int]:
+        """Count stored client diagnostic events grouped by severity level for one user."""
+        clauses = ["user_id = $1"]
+        params: list[Any] = [user_id]
+        if since_utc is not None:
+            params.append(since_utc)
+            clauses.append(f"created_at >= ${len(params)}")
+        where_sql = " AND ".join(clauses)
+        counts = {"error": 0, "warning": 0, "info": 0}
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT level, COUNT(*) AS cnt
+                FROM client_diagnostic_events
+                WHERE {where_sql}
+                GROUP BY level
+                """,
+                *params,
+            )
+        for row in rows:
+            lvl = str(row["level"]).lower()
+            if lvl in counts:
+                counts[lvl] = int(row["cnt"])
+        return counts
+
 
 

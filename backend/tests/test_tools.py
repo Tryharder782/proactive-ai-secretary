@@ -976,3 +976,121 @@ async def test_update_task_rescheduling_in_progress_emits_pending_alarm_directiv
     assert res.alarm_directive is not None
     assert res.alarm_directive.task_id == TASK_ID
     assert res.alarm_directive.task_status == "pending"
+
+
+async def test_locked_task_reschedule_shift_promotes_to_bargain_and_blocks_update_task(ctx: ToolContext) -> None:
+    other_task_id = "22222222-2222-2222-2222-222222222222"
+    ctx.locked_task_id = TASK_ID
+    ctx.repo.reschedule_task_record = AsyncMock(
+        return_value={
+            "id": TASK_ID,
+            "title": "Подготовка к экзамену",
+            "category": "study_exam",
+            "status": "snoozed",
+            "snooze_count": 1,
+            "duration_min": 60,
+            "deadline": "2026-12-01T14:00:00+09:00",
+            "escalation_level": "fullscreen_lock",
+        }
+    )
+
+    promoted = await dispatch(
+        "reschedule_task",
+        {
+            "task_id": TASK_ID,
+            "new_scheduled_at_iso": "2026-11-30T18:30:00+09:00",
+            "reason": "Перенос подготовки на вечер после пар",
+            "mode": "shift",
+        },
+        ctx,
+    )
+    assert not promoted.is_error
+    assert promoted.payload["status"] == "rescheduled"
+    assert promoted.payload["mode"] == "bargain"
+    assert promoted.payload["next_escalation_level"] == "fullscreen_lock"
+    assert isinstance(promoted.payload["fallback_action"], str) and promoted.payload["fallback_action"].strip()
+    assert promoted.alarm_directive is not None
+    assert promoted.alarm_directive.escalation_level.value == "fullscreen_lock"
+    promoted_args = ctx.repo.reschedule_task_record.await_args.args[1]
+    assert promoted_args.mode == "bargain"
+    assert promoted_args.resistance_delta == 0
+    assert promoted_args.next_escalation_level.value == "fullscreen_lock"
+    assert promoted_args.fallback_action
+
+    # Title-only selector matching the locked task promotes cleanly on fallback check.
+    ctx.repo.reschedule_task_record = AsyncMock(
+        side_effect=[
+            {
+                "id": TASK_ID,
+                "title": "Подготовка к экзамену",
+                "category": "study_exam",
+                "status": "pending",
+                "snooze_count": 0,
+                "duration_min": 60,
+                "deadline": None,
+                "escalation_level": "fullscreen_lock",
+            },
+            {
+                "id": TASK_ID,
+                "title": "Подготовка к экзамену",
+                "category": "study_exam",
+                "status": "snoozed",
+                "snooze_count": 1,
+                "duration_min": 60,
+                "deadline": None,
+                "escalation_level": "fullscreen_lock",
+            },
+        ]
+    )
+    by_title = await dispatch(
+        "reschedule_task",
+        {
+            "title": "Подготовка к экзамену",
+            "new_scheduled_at_iso": "2026-11-30T19:00:00+09:00",
+            "reason": "Вечером",
+            "mode": "shift",
+        },
+        ctx,
+    )
+    assert not by_title.is_error
+    assert by_title.payload["status"] == "rescheduled"
+    assert by_title.payload["mode"] == "bargain"
+    assert by_title.payload["fallback_action"]
+
+    # Non-locked task still supports ordinary shift even while lock context is present.
+    ctx.repo.reschedule_task_record = AsyncMock(
+        return_value={
+            "id": other_task_id,
+            "title": "Почта",
+            "category": "life",
+            "status": "pending",
+            "snooze_count": 0,
+            "duration_min": 15,
+            "deadline": None,
+            "escalation_level": "soft_push",
+        }
+    )
+    other = await dispatch(
+        "reschedule_task",
+        {
+            "task_id": other_task_id,
+            "new_scheduled_at_iso": "2026-11-30T20:00:00+09:00",
+            "reason": "Сдвиг другой задачи",
+            "mode": "shift",
+        },
+        ctx,
+    )
+    assert not other.is_error
+    assert other.payload["status"] == "shifted"
+    assert other.payload["fallback_action"] is None
+
+    # update_task cannot silently reschedule the locked task.
+    ctx.repo.update_task_record = AsyncMock()
+    blocked_update = await dispatch(
+        "update_task",
+        {"task_id": TASK_ID, "scheduled_at_iso": "2026-11-30T18:30:00+09:00"},
+        ctx,
+    )
+    assert blocked_update.is_error
+    assert blocked_update.payload["error"] == "use_reschedule_task_for_lock"
+    ctx.repo.update_task_record.assert_not_called()

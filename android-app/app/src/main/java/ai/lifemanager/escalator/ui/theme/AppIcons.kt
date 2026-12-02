@@ -571,6 +571,54 @@ object AppIcons {
         }
     }
 
+    val Paperclip: ImageVector by lazy {
+        strokeIcon("Paperclip") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(16.5f, 6.5f)
+                verticalLineTo(15.5f)
+                curveTo(16.5f, 18.2f, 14.4f, 20.3f, 11.7f, 20.3f)
+                curveTo(9.0f, 20.3f, 6.9f, 18.2f, 6.9f, 15.5f)
+                verticalLineTo(7.2f)
+                curveTo(6.9f, 5.2f, 8.5f, 3.6f, 10.5f, 3.6f)
+                curveTo(12.5f, 3.6f, 14.1f, 5.2f, 14.1f, 7.2f)
+                verticalLineTo(14.8f)
+                curveTo(14.1f, 15.9f, 13.2f, 16.8f, 12.1f, 16.8f)
+                curveTo(11.0f, 16.8f, 10.1f, 15.9f, 10.1f, 14.8f)
+                verticalLineTo(7.8f)
+            }
+        }
+    }
+
+    val FileDoc: ImageVector by lazy {
+        strokeIcon("FileDoc") {
+            path(
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6.5f, 3.5f)
+                horizontalLineTo(14f)
+                lineTo(18f, 7.5f)
+                verticalLineTo(20.5f)
+                horizontalLineTo(6.5f)
+                close()
+                moveTo(14f, 3.5f)
+                verticalLineTo(7.5f)
+                horizontalLineTo(18f)
+                moveTo(9.5f, 12f)
+                horizontalLineTo(15f)
+                moveTo(9.5f, 15.8f)
+                horizontalLineTo(15f)
+            }
+        }
+    }
+
     private fun strokeIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

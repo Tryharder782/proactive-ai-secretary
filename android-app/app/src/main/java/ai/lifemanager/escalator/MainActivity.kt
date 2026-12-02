@@ -6,6 +6,7 @@ import ai.lifemanager.escalator.appusage.AndroidAppUsageCollector
 import ai.lifemanager.escalator.appusage.AppUsageConsentStore
 import ai.lifemanager.escalator.appusage.AppUsageRangeOption
 import ai.lifemanager.escalator.appusage.AppUsageScreen
+import ai.lifemanager.escalator.appusage.AppUsageSyncPolicy
 import ai.lifemanager.escalator.assist.AssistantHomeScreen
 import ai.lifemanager.escalator.assist.AssistantTurnCoordinator
 import ai.lifemanager.escalator.assist.AssistantTurnOutcome
@@ -163,6 +164,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        ClientDiagnosticsReporter.init(applicationContext)
         ClientDiagnosticsReporter.installCrashHandler()
         AppUiStyleStore.init(applicationContext)
         refresh()
@@ -464,15 +466,15 @@ class MainActivity : ComponentActivity() {
                 if (showAnalytics.value && !analyticsBusy.value) {
                     reloadAnalytics(reportError = false)
                 }
-                if (showAppUsage.value && !appUsageBusy.value) {
-                    reloadAppUsage(forceSync = true, reportError = false)
-                } else if (!appUsageBusy.value && shouldAutoSyncAppUsage()) {
-                    syncAppUsageBucketsIfEligible()
-                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 message.value = getString(R.string.setup_alarm_recovery_failed)
+            }
+            if (showAppUsage.value && !appUsageBusy.value) {
+                refreshAppUsage(forceSync = true)
+            } else if (!appUsageBusy.value && shouldAutoSyncAppUsage()) {
+                runCatching { syncAppUsageBucketsIfEligible() }
             }
         }
     }
@@ -994,8 +996,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshAppUsagePrivacyState() {
+        val osGranted = AndroidAppUsageCollector.hasUsageStatsPermission(this)
+        appUsageConsentStore.ensureConsentIfOsGranted(osGranted)
         appUsageConsentEnabled.value = appUsageConsentStore.isConsentEnabled()
-        appUsageOsGranted.value = AndroidAppUsageCollector.hasUsageStatsPermission(this)
+        appUsageOsGranted.value = osGranted
     }
 
     private fun shouldAutoSyncAppUsage(nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -1024,6 +1028,11 @@ class MainActivity : ComponentActivity() {
 
     private fun openAppUsageSettings() {
         appUsageError.value = null
+        if (!appUsageOsGranted.value && !appUsageConsentStore.isConsentEnabled()) {
+            appUsageConsentStore.setConsentEnabled(true)
+            refreshAppUsagePrivacyState()
+            appUsageStatus.value = "После выдачи доступа вернитесь в приложение — статистика синхронизируется автоматически."
+        }
         if (!AndroidAppUsageCollector.openUsageAccessSettings(this)) {
             appUsageError.value = "Не удалось открыть системный экран доступа к статистике использования."
         }
@@ -1102,25 +1111,38 @@ class MainActivity : ComponentActivity() {
         if (!AndroidAppUsageCollector.hasUsageStatsPermission(applicationContext)) return null
         val floorMs = appUsageConsentStore.collectionFloorMs()
         val lastSyncMs = appUsageConsentStore.lastSyncedAtMs()
-        val sinceMs = when {
-            lastSyncMs > 0L -> maxOf(floorMs, (lastSyncMs - 2 * 3_600_000L).coerceAtLeast(0L))
-            floorMs > 0L -> floorMs
-            else -> (nowMs - 24 * 3_600_000L).coerceAtLeast(0L)
-        }
-        val buckets = AndroidAppUsageCollector.collectHourlyBuckets(
-            context = applicationContext,
-            sinceMs = sinceMs,
-            untilMs = nowMs
+        val sinceMs = AppUsageSyncPolicy.computeSyncWindowStartMs(
+            nowMs = nowMs,
+            collectionFloorMs = floorMs,
+            lastSyncedAtMs = lastSyncMs
         )
+        val buckets = try {
+            AndroidAppUsageCollector.collectHourlyBuckets(
+                context = applicationContext,
+                sinceMs = sinceMs,
+                untilMs = nowMs
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val detail = error.message?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
+            ClientDiagnosticsReporter.report("app_usage", "collect_failed", detail, level = "error")
+            return "Не удалось прочитать статистику использования Android: $detail"
+        }
         if (buckets.isNotEmpty()) {
             for (chunk in buckets.chunked(500)) {
                 when (val syncRes = restClient().syncAppUsage(AppUsageSyncRequest(buckets = chunk))) {
                     is BackendResult.Success -> Unit
-                    is BackendResult.Failure -> return syncRes.message
+                    is BackendResult.Failure -> {
+                        ClientDiagnosticsReporter.report("app_usage", "sync_failed", syncRes.message, level = "error")
+                        return syncRes.message
+                    }
                 }
             }
         }
-        appUsageConsentStore.markSynced(nowMs)
+        if (AppUsageSyncPolicy.shouldAdvanceLastSynced(buckets.size, lastSyncMs)) {
+            appUsageConsentStore.markSynced(nowMs)
+        }
         return null
     }
 

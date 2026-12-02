@@ -315,6 +315,18 @@ fun AppUsageScreen(
                                 }
                             }
                         } else if (summary != null) {
+                            if (consentEnabled && osPermissionGranted && summary.summary.totalForegroundMs == 0L && !busy) {
+                                item(key = "app-usage-empty-hint") {
+                                    ObsidianCard(borderColor = tokens.borderSubtle) {
+                                        Text(
+                                            text = "Доступ и сбор включены. Данные за выбранный период появятся по мере использования приложений или после нажатия кнопки обновления справа вверху.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = tokens.textSecondary,
+                                            modifier = Modifier.fillMaxWidth().padding(13.dp)
+                                        )
+                                    }
+                                }
+                            }
                             item(key = "app-usage-quick-cards") {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -650,17 +662,36 @@ private fun PrivacyConsentCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
-                    onClick = onOpenUsageSettings,
-                    enabled = !busy,
-                    shape = RoundedCornerShape(tokens.controlCorner),
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
-                ) {
-                    Text(
-                        text = if (osPermissionGranted) "Доступ в ОС" else "Выдать доступ",
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                if (osPermissionGranted) {
+                    OutlinedButton(
+                        onClick = onOpenUsageSettings,
+                        enabled = !busy,
+                        shape = RoundedCornerShape(tokens.controlCorner),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                    ) {
+                        Text(
+                            text = "Доступ в ОС",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onOpenUsageSettings,
+                        enabled = !busy,
+                        shape = RoundedCornerShape(tokens.controlCorner),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = tokens.accentPrimary,
+                            contentColor = tokens.onAccent
+                        ),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                    ) {
+                        Text(
+                            text = "Выдать доступ",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
                 Button(
                     onClick = onRequestErase,

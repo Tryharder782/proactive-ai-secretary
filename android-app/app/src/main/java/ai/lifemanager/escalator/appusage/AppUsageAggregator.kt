@@ -39,6 +39,9 @@ object AppUsageAggregator {
     val EXCLUDED_SYSTEM_PACKAGES: Set<String> = setOf(
         "com.android.systemui",
         "com.miui.home",
+        "com.mi.android.globallauncher",
+        "com.mi.android.globallauncher.dev",
+        "com.poco.launcher",
         "com.google.android.apps.nexuslauncher",
         "com.android.launcher",
         "com.android.launcher3",
@@ -58,9 +61,11 @@ object AppUsageAggregator {
         events: List<RawAppSessionEvent>,
         sinceMs: Long,
         untilMs: Long,
-        metadataProvider: (String) -> AppMetadata
+        metadataProvider: (String) -> AppMetadata,
+        clampStartMs: Long = sinceMs
     ): List<AppUsageBucketInput> {
         if (untilMs <= sinceMs || events.isEmpty()) return emptyList()
+        val effectiveClampStart = maxOf(sinceMs, clampStartMs)
 
         val sorted = events
             .filter { it.timestampMs in sinceMs..untilMs }
@@ -85,7 +90,7 @@ object AppUsageAggregator {
 
         fun recordInterval(pkg: String, rawStartMs: Long, rawEndMs: Long) {
             if (pkg in EXCLUDED_SYSTEM_PACKAGES) return
-            val clampedStart = maxOf(sinceMs, rawStartMs)
+            val clampedStart = maxOf(effectiveClampStart, rawStartMs)
             val clampedEnd = minOf(untilMs, rawEndMs, rawStartMs + MAX_OPEN_SESSION_MS)
             if (clampedEnd - clampedStart < MIN_MEANINGFUL_SEGMENT_MS) return
 
@@ -120,9 +125,11 @@ object AppUsageAggregator {
                         activePackage = pkg
                         activeStartMs = event.timestampMs
                     }
-                    val hourStart = (event.timestampMs / HOUR_MS) * HOUR_MS
-                    val b = getOrCreateBucket(hourStart, pkg)
-                    b.launchCount = (b.launchCount + 1).coerceAtMost(5_000)
+                    if (event.timestampMs >= effectiveClampStart) {
+                        val hourStart = (event.timestampMs / HOUR_MS) * HOUR_MS
+                        val b = getOrCreateBucket(hourStart, pkg)
+                        b.launchCount = (b.launchCount + 1).coerceAtMost(5_000)
+                    }
                 }
                 AppUsageEventKind.MOVE_TO_BACKGROUND -> {
                     if (activePackage == pkg) {

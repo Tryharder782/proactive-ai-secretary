@@ -95,6 +95,7 @@ class FullScreenLockActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ClientDiagnosticsReporter.init(applicationContext)
         ClientDiagnosticsReporter.installCrashHandler()
 
         val restoredQueue = savedInstanceState?.getString(STATE_INTERVENTION_QUEUE)?.let { value ->

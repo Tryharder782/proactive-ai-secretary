@@ -77,6 +77,42 @@ class ToolContext:
     create_task_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     attached_image: tuple[str, str] | None = None
     request_id: str | None = None
+    locked_task_id: str | None = None
+
+
+def _default_lock_fallback_action(new_dt: datetime, reason: str | None) -> str:
+    hhmm = new_dt.strftime("%H:%M")
+    clean_reason = " ".join((reason or "").split()).strip()
+    if clean_reason:
+        return f"Минимум 15 минут фокуса в {hhmm} ({clean_reason[:60]})"
+    return f"Минимум 15 минут фокуса в {hhmm}"
+
+
+def _prepare_lock_reschedule_args(args: Any, ctx: ToolContext) -> Any:
+    if not isinstance(args, dict) or not ctx.locked_task_id:
+        return args
+    raw_args = dict(args)
+    if not raw_args.get("task_id") and not raw_args.get("title"):
+        raw_args["task_id"] = ctx.locked_task_id
+    if raw_args.get("task_id") != ctx.locked_task_id:
+        return raw_args
+    if raw_args.get("mode") == "shift":
+        raw_args["mode"] = "bargain"
+        raw_args["resistance_delta"] = 0
+    if raw_args.get("next_escalation_level") is None:
+        raw_args["next_escalation_level"] = EscalationLevelEnum.FULLSCREEN_LOCK.value
+    fallback = raw_args.get("fallback_action")
+    if not isinstance(fallback, str) or not fallback.strip():
+        preview_dt = datetime.now(ctx.persona.timezone_info)
+        raw_iso = raw_args.get("new_scheduled_at_iso")
+        if isinstance(raw_iso, str) and raw_iso.strip():
+            try:
+                norm_iso = normalize_task_time(raw_iso, ctx.persona.timezone_info)
+                preview_dt = datetime.fromisoformat(norm_iso)
+            except (ValueError, TypeError):
+                pass
+        raw_args["fallback_action"] = _default_lock_fallback_action(preview_dt, raw_args.get("reason"))
+    return raw_args
 
 
 def _optional_repo_method(repo: Any, name: str) -> Any | None:
@@ -661,7 +697,8 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
         outcome.payload = {"status": "worker_queued", "task_id": parsed.task_id, "ready_by": parsed.target_ready_by_iso}
 
     elif name == "reschedule_task":
-        parsed = RescheduleTaskArgs.model_validate(args)
+        prepared_args = _prepare_lock_reschedule_args(args, ctx)
+        parsed = RescheduleTaskArgs.model_validate(prepared_args)
         if datetime.fromisoformat(parsed.new_scheduled_at_iso).tzinfo is None:
             parsed = parsed.model_copy(
                 update={"new_scheduled_at_iso": normalize_task_time(parsed.new_scheduled_at_iso, ctx.persona.timezone_info)}
@@ -685,6 +722,25 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 is_error=True,
             )
         resolved_task_id = str(updated.get("id") or parsed.task_id or "")
+        if ctx.locked_task_id and resolved_task_id == ctx.locked_task_id and parsed.mode == "shift":
+            raw_fallback = parsed.fallback_action.strip() if isinstance(parsed.fallback_action, str) else ""
+            promoted = parsed.model_copy(
+                update={
+                    "task_id": resolved_task_id,
+                    "mode": "bargain",
+                    "next_escalation_level": parsed.next_escalation_level or EscalationLevelEnum.FULLSCREEN_LOCK,
+                    "fallback_action": raw_fallback or _default_lock_fallback_action(new_dt, parsed.reason),
+                    "resistance_delta": 0,
+                }
+            )
+            re_updated = await ctx.repo.reschedule_task_record(ctx.user_id, promoted)
+            if isinstance(re_updated, dict) and "error" in re_updated:
+                return ToolOutcome(
+                    {**re_updated, "message": re_updated.get("message", "Уточните задачу для переноса.")},
+                    is_error=True,
+                )
+            parsed = promoted
+            updated = re_updated
         next_level = (
             parsed.next_escalation_level.value
             if parsed.next_escalation_level is not None
@@ -729,6 +785,20 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 
     elif name == "update_task":
         parsed = UpdateTaskArgs.model_validate(args)
+        if ctx.locked_task_id and parsed.scheduled_at_iso is not None and parsed.task_id == ctx.locked_task_id:
+            return ToolOutcome(
+                {
+                    "error": "use_reschedule_task_for_lock",
+                    "task_id": ctx.locked_task_id,
+                    "message": (
+                        f"Задача {ctx.locked_task_id} на экране блокировки. "
+                        f"Для переноса времени вызови reschedule_task(task_id='{ctx.locked_task_id}', "
+                        "new_scheduled_at_iso=..., mode='bargain', next_escalation_level='fullscreen_lock', "
+                        "fallback_action='...')."
+                    ),
+                },
+                is_error=True,
+            )
         plan: dict[str, Any] | None = None
         deadline_dt = (
             datetime.fromisoformat(normalize_task_time(parsed.deadline_iso, ctx.persona.timezone_info))
@@ -906,7 +976,14 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
 
     elif name == "lookup_place_info":
         parsed = LookupPlaceInfoArgs.model_validate(args)
-        lat, lon, hint = 35.664, 138.575, "Кофу, Яманаси"
+        persona_loc = (ctx.persona.identity_summary.location or "").strip()
+        hint = persona_loc or "Кофу, Яманаси"
+        hint_lower = hint.lower()
+        if any(token in hint_lower for token in ("кофу", "kofu", "яманаси", "yamanashi")):
+            lat: float | None = 35.664
+            lon: float | None = 138.575
+        else:
+            lat, lon = None, None
         if parsed.near:
             places_fn = _optional_repo_method(ctx.repo, "list_saved_places")
             saved_places = await places_fn(ctx.user_id) if places_fn is not None else []

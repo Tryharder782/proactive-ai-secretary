@@ -7,16 +7,22 @@ class AppUsageConsentStore(context: Context) {
 
     fun isConsentEnabled(): Boolean = prefs.getBoolean(KEY_CONSENT_ENABLED, false)
 
+    fun hasExplicitPreference(): Boolean = prefs.contains(KEY_CONSENT_ENABLED)
+
     fun collectionFloorMs(): Long = prefs.getLong(KEY_COLLECTION_FLOOR_MS, 0L)
 
     fun lastSyncedAtMs(): Long = prefs.getLong(KEY_LAST_SYNCED_AT_MS, 0L)
 
     fun setConsentEnabled(enabled: Boolean, nowMs: Long = System.currentTimeMillis()) {
-        val editor = prefs.edit().putBoolean(KEY_CONSENT_ENABLED, enabled)
-        if (enabled && prefs.getLong(KEY_COLLECTION_FLOOR_MS, 0L) <= 0L) {
-            editor.putLong(KEY_COLLECTION_FLOOR_MS, nowMs)
+        prefs.edit().putBoolean(KEY_CONSENT_ENABLED, enabled).apply()
+    }
+
+    fun ensureConsentIfOsGranted(osPermissionGranted: Boolean): Boolean {
+        if (!AppUsageSyncPolicy.shouldAutoEnableConsent(osPermissionGranted, hasExplicitPreference())) {
+            return false
         }
-        editor.apply()
+        setConsentEnabled(true)
+        return true
     }
 
     fun markSynced(nowMs: Long = System.currentTimeMillis()) {

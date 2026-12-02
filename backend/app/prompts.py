@@ -67,8 +67,10 @@ def build_orchestrator_turn_input(
     lock_block = (
         f'\n<ACTIVE_LOCK_INTERVENTION task_id="{locked_task_id}">'
         "Пользователь на экране блокировки договаривается об этой задаче. "
-        f'Для переноса вызови reschedule_task(task_id="{locked_task_id}", new_scheduled_at_iso=..., '
-        'mode="bargain", fallback_action="...", allow_sleep_window=True если перенос на ближайшее время/ночь).'
+        f'Для переноса обязательно вызови reschedule_task(task_id="{locked_task_id}", new_scheduled_at_iso=..., '
+        'mode="bargain", next_escalation_level="fullscreen_lock", fallback_action="...", '
+        'allow_sleep_window=True если перенос на ближайшее время/ночь). '
+        'Никогда не используй mode="shift" и не переноси эту задачу через update_task.'
         "</ACTIVE_LOCK_INTERVENTION>"
         if locked_task_id
         else ""

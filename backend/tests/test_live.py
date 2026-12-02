@@ -840,3 +840,56 @@ async def test_live_websocket_end_to_end_answer_question_uses_attached_image(
     assert tool_res["result"]["has_image"] is True
     assert "has_image=True" in caplog.text
     assert state.live_sessions == {}
+
+
+@pytest.mark.asyncio
+async def test_live_voice_lock_screen_promotes_shift_reschedule_to_bargain(setup_live: tuple) -> None:
+    state, phone, repo, events = setup_live
+    repo.reschedule_task_record = AsyncMock(
+        return_value={
+            "id": TASK_ID,
+            "title": "Подготовка к экзамену",
+            "category": "study_exam",
+            "status": "snoozed",
+            "snooze_count": 1,
+            "duration_min": 60,
+            "deadline": "2026-12-01T14:00:00+09:00",
+            "escalation_level": "fullscreen_lock",
+        }
+    )
+
+    class LockRescheduleSession(FakeLiveSession):
+        async def receive(self):
+            yield types.LiveServerMessage.model_validate(
+                tool_message(
+                    "reschedule_task",
+                    "lock-shift-1",
+                    {
+                        "task_id": TASK_ID,
+                        "new_scheduled_at_iso": "2026-11-30T18:30:00+09:00",
+                        "reason": "После пар",
+                        "mode": "shift",
+                    },
+                )
+            )
+            yield types.LiveServerMessage.model_validate({"server_content": {"turn_complete": True}})
+            await asyncio.Event().wait()
+
+        async def send_tool_response(self, *, function_responses: list[types.FunctionResponse]) -> None:
+            await super().send_tool_response(function_responses=function_responses)
+            phone.incoming.put_nowait({"type": "websocket.receive", "text": '{"type":"session_end"}'})
+
+    session = LockRescheduleSession([], events)
+    state.genai_client = FakeLiveClient(session)
+    await asyncio.wait_for(
+        live.live_voice_negotiation_ws(phone, USER_ID, state, locked_task_id=TASK_ID),
+        timeout=2,
+    )
+
+    tool_res = next(m for m in phone.json if m.get("type") == "tool_result")
+    assert tool_res["ok"] is True
+    assert tool_res["name"] == "reschedule_task"
+    assert tool_res["result"]["status"] == "rescheduled"
+    assert tool_res["result"]["mode"] == "bargain"
+    assert tool_res["result"]["next_escalation_level"] == "fullscreen_lock"
+    assert tool_res["result"]["fallback_action"]

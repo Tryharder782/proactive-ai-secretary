@@ -238,6 +238,8 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert app_usage_summary_route["security"] == [{"HTTPBearer": []}]
     app_usage_delete_route = actual["paths"].pop("/api/v1/analytics/app-usage")["delete"]
     assert app_usage_delete_route["security"] == [{"HTTPBearer": []}]
+    tester_report_route = actual["paths"].pop("/internal/testers/{user_id}/report")["get"]
+    assert tester_report_route["security"] == [{"HTTPBearer": []}]
     for schema_name in (
         "UsageKpiSummary",
         "UsagePeriodTotal",
@@ -260,6 +262,7 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
         "AppUsageAppBreakdown",
         "AppUsageCategoryBreakdown",
         "AppUsageSummaryResponse",
+        "TesterReportResponse",
     ):
         actual["components"]["schemas"].pop(schema_name)
     subagent_model_prop = actual["components"]["schemas"]["ActiveSubagentSession"]["properties"]["model"]

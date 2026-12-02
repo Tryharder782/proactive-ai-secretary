@@ -493,6 +493,7 @@ async def live_voice_negotiation_ws(
                 scope="live", user_id=user_id, request_id=initial_turn_req_id, endpoint="/ws/v1/live-voice"
             ),
             request_id=initial_turn_req_id,
+            locked_task_id=valid_locked_task_id,
         )
         config = live_config(
             build_orchestrator_system_prompt(persona.to_compact_prompt_block()),
