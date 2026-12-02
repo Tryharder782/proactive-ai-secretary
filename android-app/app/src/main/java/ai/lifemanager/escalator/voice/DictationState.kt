@@ -6,7 +6,8 @@ data class DictationState(
     val rmsDb: Float = 0f,
     val message: String? = null
 ) {
-    enum class Phase { IDLE, LISTENING, ERROR }
+    enum class Phase { IDLE, LISTENING, PAUSED, ERROR }
 
     val isListening: Boolean get() = phase == Phase.LISTENING
+    val isPaused: Boolean get() = phase == Phase.PAUSED
 }

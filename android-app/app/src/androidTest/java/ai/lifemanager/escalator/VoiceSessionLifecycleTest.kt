@@ -120,10 +120,10 @@ class VoiceSessionLifecycleTest {
                 }
                 waitUntil { callbacks.get() != null && startCount.get() == 1 }
                 waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Слушаю…") }
-                waitUntil { clickContentDescription(instrumentation.uiAutomation.rootInActiveWindow, "Завершить и отправить голос") }
+                waitUntil { clickContentDescription(instrumentation.uiAutomation.rootInActiveWindow, "Пауза голосового ввода") }
                 assertEquals(1, stopCount.get())
-                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Ассистент") }
-                waitUntil { clickContentDescription(instrumentation.uiAutomation.rootInActiveWindow, "Голосовой ввод") }
+                waitUntil { textVisible(instrumentation.uiAutomation.rootInActiveWindow, "На паузе") }
+                waitUntil { clickContentDescription(instrumentation.uiAutomation.rootInActiveWindow, "Продолжить голосом") }
                 waitUntil { startCount.get() == 2 && textVisible(instrumentation.uiAutomation.rootInActiveWindow, "Слушаю…") }
             }
         } finally { instrumentation.runOnMainSync { session?.onDestroy(); session?.window?.dismiss() } }

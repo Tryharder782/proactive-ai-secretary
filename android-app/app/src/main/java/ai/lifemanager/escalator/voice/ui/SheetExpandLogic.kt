@@ -7,6 +7,35 @@ object SheetExpandLogic {
         DISMISS
     }
 
+    data class OverlayBottomInsetsPx(
+        val imePaddingPx: Int,
+        val navBarPaddingPx: Int
+    )
+
+    fun computeOverlayBottomInsetsPx(
+        imeBottomPx: Int,
+        navBarBottomPx: Int,
+        rootHeightPx: Int,
+        viewBottomInRootPx: Int
+    ): OverlayBottomInsetsPx {
+        val hostConsumedBottom = if (rootHeightPx > 0 && viewBottomInRootPx in 1..rootHeightPx) {
+            (rootHeightPx - viewBottomInRootPx).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val remainingIme = (imeBottomPx.coerceAtLeast(0) - hostConsumedBottom).coerceAtLeast(0)
+        val remainingNav = (navBarBottomPx.coerceAtLeast(0) - hostConsumedBottom).coerceAtLeast(0)
+        return OverlayBottomInsetsPx(
+            imePaddingPx = remainingIme,
+            navBarPaddingPx = (remainingNav - remainingIme).coerceAtLeast(0)
+        )
+    }
+
+    fun computeOverlayTopInsetPx(
+        statusBarTopPx: Int,
+        viewTopInRootPx: Int
+    ): Int = (statusBarTopPx.coerceAtLeast(0) - viewTopInRootPx.coerceAtLeast(0)).coerceAtLeast(0)
+
     fun computeDraggedHeightPx(
         isExpanded: Boolean,
         compactHeightPx: Float,

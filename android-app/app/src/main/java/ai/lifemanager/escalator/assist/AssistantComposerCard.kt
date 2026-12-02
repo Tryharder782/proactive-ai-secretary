@@ -7,6 +7,7 @@ import ai.lifemanager.escalator.ui.theme.FleetingThinkingBar
 import ai.lifemanager.escalator.ui.theme.LocalAppUiStyle
 import ai.lifemanager.escalator.ui.theme.LocalAssistantTokens
 import ai.lifemanager.escalator.ui.theme.ObsidianCard
+import ai.lifemanager.escalator.voice.VoiceDraftComposer
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -47,7 +48,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,6 +82,8 @@ fun AssistantComposerCard(
     onResetSession: (() -> Unit)? = null,
     onOpenStudySprint: ((String) -> Unit)? = null,
     isListening: Boolean = false,
+    isPaused: Boolean = false,
+    manualConfirmationRequired: Boolean = false,
     dictationStatus: String? = null,
     dictationError: Boolean = false,
     onToggleVoiceInput: (() -> Unit)? = null,
@@ -94,6 +99,8 @@ fun AssistantComposerCard(
     val style = LocalAppUiStyle.current
     val tokens = LocalAssistantTokens.current
     val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val canSend = !busy && (text.isNotBlank() || attachedImage != null)
     val replyScrollState = rememberScrollState()
     LaunchedEffect(reply, lastSubmittedPrompt) {
@@ -405,9 +412,10 @@ fun AssistantComposerCard(
             border = BorderStroke(
                 tokens.cardBorderWidth,
                 when {
-                    isListening -> AssistantPalette.AccentBlue.copy(alpha = 0.7f)
-                    busy -> AssistantPalette.AccentIris.copy(alpha = 0.55f)
-                    else -> AssistantPalette.BorderSubtle
+                    isListening -> tokens.accentPrimary.copy(alpha = 0.7f)
+                    isPaused -> tokens.accentSecondary.copy(alpha = 0.65f)
+                    busy -> tokens.accentSecondary.copy(alpha = 0.55f)
+                    else -> tokens.borderSubtle
                 }
             ),
             modifier = Modifier.fillMaxWidth()
@@ -431,24 +439,38 @@ fun AssistantComposerCard(
                         Icon(
                             imageVector = AppIcons.Sparkle,
                             contentDescription = null,
-                            tint = AssistantPalette.AccentBlue,
+                            tint = tokens.accentPrimary,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "Модель готовит ответ…",
                             style = MaterialTheme.typography.labelLarge,
-                            color = AssistantPalette.AccentBlue
+                            color = tokens.accentPrimary
                         )
                     }
+                } else if (dictationError && !dictationStatus.isNullOrBlank()) {
+                    Text(
+                        text = dictationStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.danger
+                    )
+                } else if (isListening && manualConfirmationRequired) {
+                    Text(
+                        text = "Диктовка в черновик · отправка после подтверждения",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.accentPrimary
+                    )
+                } else if (isPaused) {
+                    Text(
+                        text = dictationStatus ?: VoiceDraftComposer.PAUSED_WITH_DRAFT_MESSAGE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.accentSecondary
+                    )
                 } else if (!dictationStatus.isNullOrBlank()) {
                     Text(
                         text = dictationStatus,
                         style = MaterialTheme.typography.bodySmall,
-                        color = when {
-                            dictationError -> AssistantPalette.Danger
-                            isListening -> AssistantPalette.AccentBlue
-                            else -> AssistantPalette.TextMuted
-                        }
+                        color = if (isListening) tokens.accentPrimary else tokens.textMuted
                     )
                 }
 
@@ -538,9 +560,17 @@ fun AssistantComposerCard(
                     ) {
                         if (text.isEmpty()) {
                             Text(
-                                text = if (isListening) "Слушаю…" else "Спросить или поставить задачу…",
+                                text = when {
+                                    isListening -> "Слушаю…"
+                                    isPaused -> "На паузе — введите текст или нажмите микрофон…"
+                                    else -> "Спросить или поставить задачу…"
+                                },
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = if (isListening) AssistantPalette.AccentBlue else AssistantPalette.TextMuted,
+                                color = when {
+                                    isListening -> tokens.accentPrimary
+                                    isPaused -> tokens.accentSecondary
+                                    else -> tokens.textMuted
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -585,42 +615,59 @@ fun AssistantComposerCard(
                         }
                     } else {
                         if (onToggleVoiceInput != null) {
+                            val voiceContentDesc = when {
+                                isListening -> "Пауза голосового ввода"
+                                isPaused || text.isNotBlank() -> "Продолжить голосом"
+                                else -> "Голосовой ввод"
+                            }
                             Surface(
                                 shape = controlShape,
-                                color = if (isListening) AssistantPalette.AccentBlue else AssistantPalette.SurfaceElevated,
+                                color = if (isListening) tokens.accentPrimary else tokens.surfaceElevated,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isListening) AssistantPalette.AccentBlue else AssistantPalette.BorderSubtle
+                                    when {
+                                        isListening -> tokens.accentPrimary
+                                        isPaused -> tokens.accentPrimary.copy(alpha = 0.55f)
+                                        else -> tokens.borderSubtle
+                                    }
                                 ),
                                 modifier = Modifier
                                     .size(controlSize)
                                     .clip(controlShape)
                                     .semantics {
-                                        contentDescription = if (isListening) "Завершить и отправить голос" else "Голосовой ввод"
+                                        contentDescription = voiceContentDesc
                                     }
                                     .clickable(role = Role.Button) {
                                         if (style != AppUiStyle.OBSIDIAN) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        if (!isListening) {
+                                            focusManager.clearFocus()
+                                            keyboardController?.hide()
                                         }
                                         onToggleVoiceInput()
                                     }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = AppIcons.Mic,
+                                        imageVector = if (isListening) AppIcons.Pause else AppIcons.Mic,
                                         contentDescription = null,
-                                        tint = if (isListening) AssistantPalette.OnAccent else AssistantPalette.TextPrimary,
+                                        tint = when {
+                                            isListening -> AssistantPalette.OnAccent
+                                            isPaused -> tokens.accentPrimary
+                                            else -> tokens.textPrimary
+                                        },
                                         modifier = Modifier.size(if (style == AppUiStyle.OBSIDIAN) 18.dp else 20.dp)
                                     )
                                 }
                             }
                         }
 
-                        if (canSend && (!isListening || attachedImage != null)) {
+                        if (canSend) {
                             Surface(
                                 shape = controlShape,
-                                color = AssistantPalette.TextPrimary,
-                                border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                                color = tokens.textPrimary,
+                                border = BorderStroke(1.dp, tokens.borderSubtle),
                                 modifier = Modifier
                                     .size(controlSize)
                                     .clip(controlShape)
@@ -636,7 +683,7 @@ fun AssistantComposerCard(
                                     Icon(
                                         imageVector = AppIcons.ArrowUp,
                                         contentDescription = null,
-                                        tint = if (tokens.isDark) AssistantPalette.Canvas else AssistantPalette.Surface,
+                                        tint = if (tokens.isDark) tokens.canvas else tokens.surface,
                                         modifier = Modifier.size(if (style == AppUiStyle.OBSIDIAN) 18.dp else 20.dp)
                                     )
                                 }

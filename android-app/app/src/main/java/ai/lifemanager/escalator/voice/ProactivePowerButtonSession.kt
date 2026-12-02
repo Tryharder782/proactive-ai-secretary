@@ -26,6 +26,8 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
 import android.view.View
+import android.view.ViewTreeObserver
+import android.view.Window
 import android.view.WindowManager
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,12 +55,12 @@ class ProactivePowerButtonSession(
     private var contentView: ComposeView? = null
     private var dictationClient: VoiceDictationClient? = null
     private var captureClaimed = false
-    private val dictationState = mutableStateOf(DictationState())
+    private val draftState = mutableStateOf(VoiceDraftComposer.State())
+    private var dictationToken = 0L
     private val lastSubmittedPromptState = mutableStateOf<String?>(null)
     private val isSpeakingReplyState = mutableStateOf(false)
     private val replySpeaker = ReplySpeaker(context) { isSpeakingReplyState.value = it }
 
-    private val textInputState = mutableStateOf("")
     private val availableScreenshotState = mutableStateOf<AttachedImagePayload?>(null)
     private val availableScreenshotPreviewState = mutableStateOf<Bitmap?>(null)
     private val attachedScreenshotState = mutableStateOf<AttachedImagePayload?>(null)
@@ -77,35 +79,95 @@ class ProactivePowerButtonSession(
     private var assistWindowTopPx: Int? = null
     private var assistWindowBottomPx: Int? = null
     private var assistBlockedMainWindow = false
+    private var attachedDecorView: View? = null
+    private var decorAttachListener: View.OnAttachStateChangeListener? = null
+    private var decorFocusListener: ViewTreeObserver.OnWindowFocusChangeListener? = null
+
+    private fun applySoftInputMode(hostWindow: Window) {
+        val desiredMode =
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+        @Suppress("DEPRECATION")
+        runCatching { hostWindow.setDecorFitsSystemWindows(false) }
+        runCatching { hostWindow.setSoftInputMode(desiredMode) }
+        runCatching {
+            val attrs = hostWindow.attributes
+            if (attrs.softInputMode != desiredMode) {
+                attrs.softInputMode = desiredMode
+                hostWindow.attributes = attrs
+            }
+        }
+    }
+
+    private fun detachHostWindowListeners() {
+        val prev = attachedDecorView ?: return
+        decorAttachListener?.let { prev.removeOnAttachStateChangeListener(it) }
+        decorFocusListener?.let { listener ->
+            if (prev.viewTreeObserver.isAlive) {
+                prev.viewTreeObserver.removeOnWindowFocusChangeListener(listener)
+            }
+        }
+        attachedDecorView = null
+        decorAttachListener = null
+        decorFocusListener = null
+    }
+
+    private fun configureHostWindow() {
+        // WindowRecomposer searches from the content root, above the ComposeView itself.
+        window.window?.let { hostWindow ->
+            applySoftInputMode(hostWindow)
+            val decor = hostWindow.decorView
+            decor.setViewTreeLifecycleOwner(viewLifecycleOwner)
+            decor.setViewTreeSavedStateRegistryOwner(viewLifecycleOwner)
+            if (attachedDecorView !== decor) {
+                detachHostWindowListeners()
+                val attachListener = object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        window.window?.let(::applySoftInputMode)
+                    }
+
+                    override fun onViewDetachedFromWindow(v: View) = Unit
+                }
+                val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+                    if (hasFocus) {
+                        window.window?.let(::applySoftInputMode)
+                    }
+                }
+                decor.addOnAttachStateChangeListener(attachListener)
+                if (decor.viewTreeObserver.isAlive) {
+                    decor.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+                }
+                attachedDecorView = decor
+                decorAttachListener = attachListener
+                decorFocusListener = focusListener
+            }
+            decor.post { window.window?.let(::applySoftInputMode) }
+        }
+    }
 
     override fun onCreateContentView(): View {
         check(viewLifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED)
         contentView?.disposeComposition()
-        // WindowRecomposer searches from the content root, above the ComposeView itself.
-        window.window?.let { hostWindow ->
-            @Suppress("DEPRECATION")
-            runCatching { hostWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
-            hostWindow.decorView.apply {
-                setViewTreeLifecycleOwner(viewLifecycleOwner)
-                setViewTreeSavedStateRegistryOwner(viewLifecycleOwner)
-            }
-        }
+        configureHostWindow()
         return ComposeView(context).apply {
             setViewTreeLifecycleOwner(viewLifecycleOwner)
             setViewTreeSavedStateRegistryOwner(viewLifecycleOwner)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                val dState = dictationState.value
+                val draft = draftState.value
+                val dState = draft.dictation
                 PowerButtonVoiceOverlaySheet(
                     onDismiss = { hide() },
-                    isListening = dState.isListening,
+                    isListening = draft.isListening,
+                    isPaused = draft.isPaused,
+                    manualConfirmationRequired = draft.manualConfirmationRequired,
                     dictationStatusMessage = if (dState.phase != DictationState.Phase.ERROR) dState.message else null,
                     dictationErrorMessage = if (dState.phase == DictationState.Phase.ERROR) dState.message else null,
-                    onRetryVoice = if (!dState.isListening && dState.phase == DictationState.Phase.ERROR) ({ startDictation() }) else null,
+                    onRetryVoice = if (!draft.isListening && dState.phase == DictationState.Phase.ERROR) ({ startDictation() }) else null,
                     onToggleVoiceInput = ::toggleVoiceInput,
                     lastSubmittedPrompt = lastSubmittedPromptState.value,
-                    textInput = textInputState.value,
-                    onTextInputChange = { textInputState.value = it },
+                    textInput = draft.text,
+                    onTextInputChange = ::handleUserTextChanged,
                     availableScreenshot = availableScreenshotState.value,
                     availableScreenshotPreview = availableScreenshotPreviewState.value,
                     attachedScreenshot = attachedScreenshotState.value,
@@ -120,11 +182,7 @@ class ProactivePowerButtonSession(
                     onToggleSpeakReply = {
                         textReplyState.value?.let(replySpeaker::toggle)
                     },
-                    onTextFieldFocused = {
-                        if (dictationState.value.isListening || dictationClient != null) {
-                            closeDictation()
-                        }
-                    },
+                    onTextFieldFocused = ::pauseDictationForTyping,
                     onAttachCapturedScreenshot = if (availableScreenshotState.value != null) ::attachCapturedScreenshot else null,
                     onClearAttachedScreenshot = ::clearAttachedScreenshot,
                     onSubmitText = { submitTextTurn() },
@@ -148,6 +206,7 @@ class ProactivePowerButtonSession(
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         if (viewLifecycleOwner.lifecycle.currentState == Lifecycle.State.DESTROYED) return
+        configureHostWindow()
         val wasVisible = sessionVisible
         sessionVisible = true
         if (!wasVisible) {
@@ -334,13 +393,13 @@ class ProactivePowerButtonSession(
 
     private fun submitTextTurn(overrideText: String? = null) {
         if (textBusyState.value) return
-        val query = (overrideText ?: textInputState.value).trim()
+        val query = (overrideText ?: draftState.value.text).trim()
         val image = attachedScreenshotState.value
         if (query.isEmpty() && image == null) return
         closeDictation()
         replySpeaker.stop()
         lastSubmittedPromptState.value = query.ifEmpty { "Вопрос по экрану" }
-        textInputState.value = ""
+        draftState.value = VoiceDraftComposer.onSubmittedOrReset()
         textBusyState.value = true
         textToolBadgeState.value = null
         textToolFailedState.value = false
@@ -398,7 +457,8 @@ class ProactivePowerButtonSession(
 
     private fun toggleVoiceInput() {
         val current = dictationClient
-        if (dictationState.value.isListening && current != null) {
+        if (draftState.value.isListening && current != null) {
+            draftState.value = VoiceDraftComposer.onPauseRequested(draftState.value, immediateForTyping = false)
             current.stopListening()
         } else {
             replySpeaker.stop()
@@ -406,14 +466,39 @@ class ProactivePowerButtonSession(
         }
     }
 
+    private fun pauseDictationForTyping() {
+        window.window?.let(::applySoftInputMode)
+        if (!draftState.value.isListening && dictationClient == null) return
+        dictationToken += 1L
+        val current = dictationClient
+        dictationClient = null
+        current?.close()
+        releaseCapture()
+        draftState.value = VoiceDraftComposer.onPauseRequested(draftState.value, immediateForTyping = true)
+    }
+
+    private fun handleUserTextChanged(newText: String) {
+        if (dictationClient != null) {
+            dictationToken += 1L
+            val current = dictationClient
+            dictationClient = null
+            current?.close()
+            releaseCapture()
+        }
+        draftState.value = VoiceDraftComposer.onUserTextChanged(draftState.value, newText)
+    }
+
     private fun startDictation() {
         if (dictationClient != null || textBusyState.value) return
         if (createDictation == null &&
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         ) {
-            dictationState.value = DictationState(
-                phase = DictationState.Phase.ERROR,
-                message = "Нет разрешения на микрофон. Откройте настройки приложения."
+            draftState.value = draftState.value.copy(
+                pausePending = false,
+                dictation = DictationState(
+                    phase = DictationState.Phase.ERROR,
+                    message = "Нет разрешения на микрофон. Откройте настройки приложения."
+                )
             )
             ClientDiagnosticsReporter.report("power_button_assist", "voice_mic_permission_missing", "RECORD_AUDIO denied", level = "warning")
             return
@@ -425,23 +510,26 @@ class ProactivePowerButtonSession(
             }
         } catch (error: RuntimeException) {
             if (BuildConfig.DEBUG) android.util.Log.w("VoiceCapture", "Foreground microphone promotion failed", error)
-            dictationState.value = DictationState(
-                phase = DictationState.Phase.ERROR,
-                message = context.getString(R.string.voice_capture_unavailable)
+            draftState.value = draftState.value.copy(
+                pausePending = false,
+                dictation = DictationState(
+                    phase = DictationState.Phase.ERROR,
+                    message = context.getString(R.string.voice_capture_unavailable)
+                )
             )
             ClientDiagnosticsReporter.report("power_button_assist", "capture_foreground_unavailable", "Microphone foreground promotion failed")
             return
         }
+        dictationToken += 1L
+        val token = dictationToken
         val sessionGen = openGeneration
+        draftState.value = VoiceDraftComposer.onDictationStartRequested(draftState.value)
         var createdRef: VoiceDictationClient? = null
         val callbacks = object : VoiceDictationCallbacks {
             override fun onState(state: DictationState) {
                 val active = createdRef
-                if (sessionGen != openGeneration || active == null || active !== dictationClient) return
-                dictationState.value = state
-                if (state.isListening && state.partialText.isNotBlank()) {
-                    textInputState.value = state.partialText
-                }
+                if (sessionGen != openGeneration || token != dictationToken || active == null || active !== dictationClient) return
+                draftState.value = VoiceDraftComposer.onDictationState(draftState.value, state)
                 if (!state.isListening) {
                     dictationClient = null
                     active.close()
@@ -451,16 +539,17 @@ class ProactivePowerButtonSession(
 
             override fun onFinalResult(text: String) {
                 val active = createdRef
-                if (sessionGen != openGeneration || active == null) return
+                if (sessionGen != openGeneration || token != dictationToken || active == null) return
                 if (dictationClient === active) {
                     dictationClient = null
                     active.close()
                     releaseCapture()
                 }
-                dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
-                val cleaned = text.trim()
-                if (cleaned.isNotEmpty()) {
-                    submitTextTurn(overrideText = cleaned)
+                val reduction = VoiceDraftComposer.onFinalResult(draftState.value, text)
+                draftState.value = reduction.state
+                val autoText = reduction.autoSubmitText
+                if (autoText != null) {
+                    submitTextTurn(overrideText = autoText)
                 }
             }
         }
@@ -475,9 +564,12 @@ class ProactivePowerButtonSession(
                 client.close()
                 releaseCapture()
             }
-            dictationState.value = DictationState(
-                phase = DictationState.Phase.ERROR,
-                message = "Не удалось запустить голосовой ввод."
+            draftState.value = draftState.value.copy(
+                pausePending = false,
+                dictation = DictationState(
+                    phase = DictationState.Phase.ERROR,
+                    message = "Не удалось запустить голосовой ввод."
+                )
             )
         }
     }
@@ -503,6 +595,7 @@ class ProactivePowerButtonSession(
         } finally {
             releaseCapture()
             replySpeaker.close()
+            detachHostWindowListeners()
             viewLifecycleOwner.destroy()
             contentView?.disposeComposition()
             contentView = null
@@ -514,13 +607,14 @@ class ProactivePowerButtonSession(
         // Bump generation before cancelling in-flight jobs so hide cleanup never writes "Запрос отменён." for the next open.
         openGeneration += 1L
         openGenerationState.longValue = openGeneration
+        dictationToken += 1L
         cancelTextTurn()
         replySpeaker.stop()
         screenshotJob?.cancel()
         screenshotJob = null
         clearScreenshots()
         lastSubmittedPromptState.value = null
-        textInputState.value = ""
+        draftState.value = VoiceDraftComposer.onSubmittedOrReset()
         textReplyState.value = null
         textToolBadgeState.value = null
         textToolFailedState.value = false
@@ -568,11 +662,19 @@ class ProactivePowerButtonSession(
     }
 
     private fun closeDictation() {
+        dictationToken += 1L
         val current = dictationClient
         dictationClient = null
         current?.close()
         releaseCapture()
-        dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
+        val cur = draftState.value
+        if (cur.isListening || cur.pausePending || cur.dictation.phase == DictationState.Phase.ERROR) {
+            draftState.value = cur.copy(
+                voicePrefix = cur.text,
+                pausePending = false,
+                dictation = DictationState(phase = DictationState.Phase.IDLE)
+            )
+        }
     }
 
     private fun releaseCapture() {

@@ -56,7 +56,6 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private val settings by lazy { OnboardingSettings(this) }
     private val coreSetupComplete = mutableStateOf(false)
 
-    private val textInput = mutableStateOf("")
     private val attachedImage = mutableStateOf<AttachedImagePayload?>(null)
     private val previewBitmap = mutableStateOf<Bitmap?>(null)
     private val attachmentStatus = mutableStateOf<String?>(null)
@@ -72,7 +71,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private val sessionGenerationState = mutableLongStateOf(0L)
 
     private var dictationClient: VoiceDictationClient? = null
-    private val dictationState = mutableStateOf(DictationState())
+    private val draftState = mutableStateOf(VoiceDraftComposer.State())
+    private var dictationToken = 0L
     private val lastSubmittedPrompt = mutableStateOf<String?>(null)
     private val isSpeakingReply = mutableStateOf(false)
     private val replySpeaker by lazy { ReplySpeaker(applicationContext) { isSpeakingReply.value = it } }
@@ -89,12 +89,15 @@ class QuickAssistOverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching { window.setDecorFitsSystemWindows(false) }
         ClientDiagnosticsReporter.installCrashHandler()
         refreshSetupStatus(intent)
         if (shouldAutoStartDictation(intent)) {
             startDictation()
         }
         setContent {
+            val draft = draftState.value
+            val dState = draft.dictation
             AssistantTheme {
                 DraggableExpandableSheet(
                     resetKey = sessionGenerationState.longValue,
@@ -115,8 +118,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                             )
                         }
                         AssistantComposerCard(
-                            text = textInput.value,
-                            onTextChange = { textInput.value = it },
+                            text = draft.text,
+                            onTextChange = ::handleUserTextChanged,
                             attachedImage = attachedImage.value,
                             previewBitmap = previewBitmap.value,
                             attachmentStatus = attachmentStatus.value,
@@ -127,7 +130,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                             hasActiveSession = previousInteractionId.value != null,
                             studyTaskId = studyTaskId.value,
                             primaryAttachLabel = "Фото / скриншот",
-                            onFieldFocused = { closeDictation() },
+                            onFieldFocused = ::pauseDictationForTyping,
                             onAttachAction = ::launchPicker,
                             onClearAttachment = ::clearAttachment,
                             onSubmit = { submitText() },
@@ -143,9 +146,11 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                                 attachmentStatus.value = null
                             },
                             onOpenStudySprint = ::openStudySprint,
-                            isListening = dictationState.value.isListening,
-                            dictationStatus = if (dictationState.value.isListening) "Слушаю…" else dictationState.value.message,
-                            dictationError = dictationState.value.phase == DictationState.Phase.ERROR,
+                            isListening = draft.isListening,
+                            isPaused = draft.isPaused,
+                            manualConfirmationRequired = draft.manualConfirmationRequired,
+                            dictationStatus = if (draft.isListening) "Слушаю…" else dState.message,
+                            dictationError = dState.phase == DictationState.Phase.ERROR,
                             onToggleVoiceInput = ::toggleVoiceInput,
                             isSpeakingReply = isSpeakingReply.value,
                             onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
@@ -218,11 +223,12 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private fun resetOverlayState() {
         sessionGeneration += 1L
         sessionGenerationState.longValue = sessionGeneration
+        dictationToken += 1L
         submitJob?.cancel()
         submitJob = null
         replySpeaker.stop()
         textBusy.value = false
-        textInput.value = ""
+        draftState.value = VoiceDraftComposer.onSubmittedOrReset()
         lastSubmittedPrompt.value = null
         clearAttachment()
         textReply.value = null
@@ -294,12 +300,12 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private fun submitText(overrideText: String? = null) {
         if (textBusy.value) return
         val image = attachedImage.value
-        val query = (overrideText ?: textInput.value).trim()
+        val query = (overrideText ?: draftState.value.text).trim()
         if (query.isEmpty() && image == null) return
         closeDictation()
         replySpeaker.stop()
         lastSubmittedPrompt.value = query.ifEmpty { "Вопрос по изображению" }
-        textInput.value = ""
+        draftState.value = VoiceDraftComposer.onSubmittedOrReset()
         textBusy.value = true
         toolBadge.value = null
         toolError.value = false
@@ -364,12 +370,32 @@ class QuickAssistOverlayActivity : ComponentActivity() {
 
     private fun toggleVoiceInput() {
         val current = dictationClient
-        if (dictationState.value.isListening && current != null) {
+        if (draftState.value.isListening && current != null) {
+            draftState.value = VoiceDraftComposer.onPauseRequested(draftState.value, immediateForTyping = false)
             current.stopListening()
         } else {
             replySpeaker.stop()
             startDictation()
         }
+    }
+
+    private fun pauseDictationForTyping() {
+        if (!draftState.value.isListening && dictationClient == null) return
+        dictationToken += 1L
+        val current = dictationClient
+        dictationClient = null
+        current?.close()
+        draftState.value = VoiceDraftComposer.onPauseRequested(draftState.value, immediateForTyping = true)
+    }
+
+    private fun handleUserTextChanged(newText: String) {
+        if (dictationClient != null) {
+            dictationToken += 1L
+            val current = dictationClient
+            dictationClient = null
+            current?.close()
+        }
+        draftState.value = VoiceDraftComposer.onUserTextChanged(draftState.value, newText)
     }
 
     private fun startDictation() {
@@ -380,18 +406,18 @@ class QuickAssistOverlayActivity : ComponentActivity() {
             openMainActivity()
             return
         }
+        dictationToken += 1L
+        val token = dictationToken
         val requestGen = sessionGeneration
+        draftState.value = VoiceDraftComposer.onDictationStartRequested(draftState.value)
         var createdRef: VoiceDictationClient? = null
         val client = AndroidVoiceDictationClient(
             applicationContext,
             object : VoiceDictationCallbacks {
                 override fun onState(state: DictationState) {
                     val active = createdRef
-                    if (requestGen != sessionGeneration || active == null || active !== dictationClient) return
-                    dictationState.value = state
-                    if (state.isListening && state.partialText.isNotBlank()) {
-                        textInput.value = state.partialText
-                    }
+                    if (requestGen != sessionGeneration || token != dictationToken || active == null || active !== dictationClient) return
+                    draftState.value = VoiceDraftComposer.onDictationState(draftState.value, state)
                     if (!state.isListening) {
                         dictationClient = null
                         active.close()
@@ -400,15 +426,16 @@ class QuickAssistOverlayActivity : ComponentActivity() {
 
                 override fun onFinalResult(text: String) {
                     val active = createdRef
-                    if (requestGen != sessionGeneration || active == null) return
+                    if (requestGen != sessionGeneration || token != dictationToken || active == null) return
                     if (dictationClient === active) {
                         dictationClient = null
                         active.close()
                     }
-                    dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
-                    val cleaned = text.trim()
-                    if (cleaned.isNotEmpty()) {
-                        submitText(overrideText = cleaned)
+                    val reduction = VoiceDraftComposer.onFinalResult(draftState.value, text)
+                    draftState.value = reduction.state
+                    val autoText = reduction.autoSubmitText
+                    if (autoText != null) {
+                        submitText(overrideText = autoText)
                     }
                 }
             }
@@ -420,10 +447,18 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     }
 
     private fun closeDictation() {
+        dictationToken += 1L
         val current = dictationClient
         dictationClient = null
         current?.close()
-        dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
+        val cur = draftState.value
+        if (cur.isListening || cur.pausePending || cur.dictation.phase == DictationState.Phase.ERROR) {
+            draftState.value = cur.copy(
+                voicePrefix = cur.text,
+                pausePending = false,
+                dictation = DictationState(phase = DictationState.Phase.IDLE)
+            )
+        }
     }
 
     private fun openStudySprint(taskId: String) {

@@ -37,6 +37,7 @@ import ai.lifemanager.escalator.voice.AndroidVoiceDictationClient
 import ai.lifemanager.escalator.voice.DictationState
 import ai.lifemanager.escalator.voice.VoiceDictationCallbacks
 import ai.lifemanager.escalator.voice.VoiceDictationClient
+import ai.lifemanager.escalator.voice.VoiceDraftComposer
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -83,7 +84,6 @@ class MainActivity : ComponentActivity() {
     private val materialContent = mutableStateOf("")
     private val materials = mutableStateOf<List<StudyMaterialResponse>>(emptyList())
 
-    private val assistantTextInput = mutableStateOf("")
     private val attachedImage = mutableStateOf<AttachedImagePayload?>(null)
     private val attachedPreview = mutableStateOf<Bitmap?>(null)
     private val attachmentStatus = mutableStateOf<String?>(null)
@@ -96,7 +96,8 @@ class MainActivity : ComponentActivity() {
     private var textJob: Job? = null
 
     private var dictationClient: VoiceDictationClient? = null
-    private val dictationState = mutableStateOf(DictationState())
+    private val draftState = mutableStateOf(VoiceDraftComposer.State())
+    private var dictationToken = 0L
     private val lastSubmittedPrompt = mutableStateOf<String?>(null)
     private val isSpeakingReply = mutableStateOf(false)
     private val replySpeaker by lazy { ReplySpeaker(applicationContext) { isSpeakingReply.value = it } }
@@ -141,7 +142,8 @@ class MainActivity : ComponentActivity() {
             materialSubject.value = savedInstanceState.getString(KEY_MATERIAL_SUBJECT).orEmpty()
             materialTitle.value = savedInstanceState.getString(KEY_MATERIAL_TITLE).orEmpty()
             materialContent.value = savedInstanceState.getString(KEY_MATERIAL_CONTENT).orEmpty()
-            assistantTextInput.value = savedInstanceState.getString(KEY_ASSISTANT_TEXT).orEmpty()
+            val restoredDraft = savedInstanceState.getString(KEY_ASSISTANT_TEXT).orEmpty()
+            draftState.value = VoiceDraftComposer.onUserTextChanged(VoiceDraftComposer.State(), restoredDraft)
             textReply.value = savedInstanceState.getString(KEY_ASSISTANT_REPLY)
             previousInteractionId.value = savedInstanceState.getString(KEY_PREVIOUS_INTERACTION_ID)
             if (showMaterials.value) refreshMaterials()
@@ -264,11 +266,12 @@ class MainActivity : ComponentActivity() {
                     activeTaskCount = activeTasksCount
                 )
             } else {
+                val homeDraft = draftState.value
                 AssistantHomeScreen(
                     setupItems = items.value,
                     coreSetupComplete = coreCompleteNow,
-                    textInput = assistantTextInput.value,
-                    onTextInputChange = { assistantTextInput.value = it },
+                    textInput = homeDraft.text,
+                    onTextInputChange = ::handleAssistantTextChanged,
                     attachedImage = attachedImage.value,
                     previewBitmap = attachedPreview.value,
                     attachmentStatus = attachmentStatus.value,
@@ -278,7 +281,8 @@ class MainActivity : ComponentActivity() {
                     textToolError = textToolError.value,
                     hasActiveTextSession = previousInteractionId.value != null,
                     activeStudyTaskId = activeStudyTaskId.value,
-                    dictationState = dictationState.value,
+                    dictationState = homeDraft.dictation,
+                    manualConfirmationRequired = homeDraft.manualConfirmationRequired,
                     lastSubmittedPrompt = lastSubmittedPrompt.value,
                     isSpeakingReply = isSpeakingReply.value,
                     snackbarMessage = message.value,
@@ -297,7 +301,7 @@ class MainActivity : ComponentActivity() {
                         attachmentStatus.value = null
                     },
                     onToggleVoiceInput = ::toggleVoiceInput,
-                    onStopDictation = { closeDictation() },
+                    onStopDictation = ::pauseDictationForTyping,
                     onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
                     onOpenStudySprint = ::openStudySprint,
                     onOpenTodayTasks = ::openTasksFromNav,
@@ -332,7 +336,7 @@ class MainActivity : ComponentActivity() {
         outState.putString(KEY_MATERIAL_SUBJECT, materialSubject.value)
         outState.putString(KEY_MATERIAL_TITLE, materialTitle.value)
         outState.putString(KEY_MATERIAL_CONTENT, materialContent.value)
-        outState.putString(KEY_ASSISTANT_TEXT, assistantTextInput.value)
+        outState.putString(KEY_ASSISTANT_TEXT, draftState.value.text)
         outState.putString(KEY_ASSISTANT_REPLY, textReply.value)
         outState.putString(KEY_PREVIOUS_INTERACTION_ID, previousInteractionId.value)
     }
@@ -460,7 +464,7 @@ class MainActivity : ComponentActivity() {
     private fun submitAssistantText(overrideText: String? = null) {
         if (textBusy.value) return
         val currentImage = attachedImage.value
-        val currentText = (overrideText ?: assistantTextInput.value).trim()
+        val currentText = (overrideText ?: draftState.value.text).trim()
         if (currentText.isEmpty() && currentImage == null) {
             message.value = "Введите вопрос или прикрепите скриншот."
             return
@@ -468,7 +472,7 @@ class MainActivity : ComponentActivity() {
         closeDictation()
         replySpeaker.stop()
         lastSubmittedPrompt.value = currentText.ifEmpty { "Вопрос по изображению" }
-        assistantTextInput.value = ""
+        draftState.value = VoiceDraftComposer.onSubmittedOrReset()
         textBusy.value = true
         textToolBadge.value = null
         textToolError.value = false
@@ -523,9 +527,29 @@ class MainActivity : ComponentActivity() {
         textBusy.value = false
     }
 
+    private fun pauseDictationForTyping() {
+        if (!draftState.value.isListening && dictationClient == null) return
+        dictationToken += 1L
+        val current = dictationClient
+        dictationClient = null
+        current?.close()
+        draftState.value = VoiceDraftComposer.onPauseRequested(draftState.value, immediateForTyping = true)
+    }
+
+    private fun handleAssistantTextChanged(newText: String) {
+        if (dictationClient != null) {
+            dictationToken += 1L
+            val current = dictationClient
+            dictationClient = null
+            current?.close()
+        }
+        draftState.value = VoiceDraftComposer.onUserTextChanged(draftState.value, newText)
+    }
+
     private fun toggleVoiceInput() {
         val current = dictationClient
-        if (dictationState.value.isListening && current != null) {
+        if (draftState.value.isListening && current != null) {
+            draftState.value = VoiceDraftComposer.onPauseRequested(draftState.value, immediateForTyping = false)
             current.stopListening()
             return
         }
@@ -537,17 +561,17 @@ class MainActivity : ComponentActivity() {
         }
         if (dictationClient != null || textBusy.value) return
         replySpeaker.stop()
+        dictationToken += 1L
+        val token = dictationToken
+        draftState.value = VoiceDraftComposer.onDictationStartRequested(draftState.value)
         var createdRef: VoiceDictationClient? = null
         val client = AndroidVoiceDictationClient(
             applicationContext,
             object : VoiceDictationCallbacks {
                 override fun onState(state: DictationState) {
                     val active = createdRef
-                    if (active == null || active !== dictationClient) return
-                    dictationState.value = state
-                    if (state.isListening && state.partialText.isNotBlank()) {
-                        assistantTextInput.value = state.partialText
-                    }
+                    if (token != dictationToken || active == null || active !== dictationClient) return
+                    draftState.value = VoiceDraftComposer.onDictationState(draftState.value, state)
                     if (!state.isListening) {
                         dictationClient = null
                         active.close()
@@ -556,14 +580,16 @@ class MainActivity : ComponentActivity() {
 
                 override fun onFinalResult(text: String) {
                     val active = createdRef ?: return
+                    if (token != dictationToken) return
                     if (dictationClient === active) {
                         dictationClient = null
                         active.close()
                     }
-                    dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
-                    val cleaned = text.trim()
-                    if (cleaned.isNotEmpty()) {
-                        submitAssistantText(overrideText = cleaned)
+                    val reduction = VoiceDraftComposer.onFinalResult(draftState.value, text)
+                    draftState.value = reduction.state
+                    val autoText = reduction.autoSubmitText
+                    if (autoText != null) {
+                        submitAssistantText(overrideText = autoText)
                     }
                 }
             }
@@ -575,10 +601,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun closeDictation() {
+        dictationToken += 1L
         val current = dictationClient
         dictationClient = null
         current?.close()
-        dictationState.value = DictationState(phase = DictationState.Phase.IDLE)
+        val cur = draftState.value
+        if (cur.isListening || cur.pausePending || cur.dictation.phase == DictationState.Phase.ERROR) {
+            draftState.value = cur.copy(
+                voicePrefix = cur.text,
+                pausePending = false,
+                dictation = DictationState(phase = DictationState.Phase.IDLE)
+            )
+        }
     }
 
     private fun openStudySprint(taskId: String) {

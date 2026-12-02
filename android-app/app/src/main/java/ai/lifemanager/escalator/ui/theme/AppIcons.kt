@@ -73,6 +73,23 @@ object AppIcons {
         }
     }
 
+    val Pause: ImageVector by lazy {
+        fillIcon("Pause") {
+            path(fill = SolidColor(Color.White)) {
+                moveTo(7f, 5.5f)
+                horizontalLineTo(10.5f)
+                verticalLineTo(18.5f)
+                horizontalLineTo(7f)
+                close()
+                moveTo(13.5f, 5.5f)
+                horizontalLineTo(17f)
+                verticalLineTo(18.5f)
+                horizontalLineTo(13.5f)
+                close()
+            }
+        }
+    }
+
     val ArrowUp: ImageVector by lazy {
         strokeIcon("ArrowUp") {
             path(

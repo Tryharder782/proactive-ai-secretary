@@ -24,9 +24,24 @@ class AndroidVoiceDictationClient(
     private var lastPartialText = ""
     private var lastRms = 0f
 
+    private val stopFinalizeFallback = Runnable {
+        if (closed || !listening || !stoppedByUser) return@Runnable
+        listening = false
+        stoppedByUser = false
+        val recoveredPartial = lastPartialText
+        lastPartialText = ""
+        destroyRecognizer()
+        DictationBeepSuppressor.scheduleRestore(appContext)
+        callbacks.onState(DictationState(phase = DictationState.Phase.IDLE))
+        if (recoveredPartial.isNotBlank()) {
+            callbacks.onFinalResult(recoveredPartial)
+        }
+    }
+
     override fun startListening() {
         runOnMain {
             if (closed) return@runOnMain
+            mainHandler.removeCallbacks(stopFinalizeFallback)
             val engine = ensureRecognizer()
             if (engine == null) {
                 listening = false
@@ -89,6 +104,8 @@ class AndroidVoiceDictationClient(
         runOnMain {
             if (closed || !listening) return@runOnMain
             stoppedByUser = true
+            mainHandler.removeCallbacks(stopFinalizeFallback)
+            mainHandler.postDelayed(stopFinalizeFallback, STOP_FINALIZE_TIMEOUT_MS)
             runCatching { recognizer?.stopListening() }
         }
     }
@@ -96,6 +113,7 @@ class AndroidVoiceDictationClient(
     override fun cancel() {
         runOnMain {
             if (closed) return@runOnMain
+            mainHandler.removeCallbacks(stopFinalizeFallback)
             listening = false
             stoppedByUser = false
             lastPartialText = ""
@@ -108,6 +126,7 @@ class AndroidVoiceDictationClient(
     override fun close() {
         runOnMain {
             if (closed) return@runOnMain
+            mainHandler.removeCallbacks(stopFinalizeFallback)
             closed = true
             listening = false
             stoppedByUser = false
@@ -173,6 +192,7 @@ class AndroidVoiceDictationClient(
 
         override fun onResults(results: Bundle?) {
             if (closed || !listening) return
+            mainHandler.removeCallbacks(stopFinalizeFallback)
             listening = false
             stoppedByUser = false
             DictationBeepSuppressor.scheduleRestore(appContext)
@@ -191,6 +211,7 @@ class AndroidVoiceDictationClient(
 
         override fun onError(error: Int) {
             if (closed || !listening) return
+            mainHandler.removeCallbacks(stopFinalizeFallback)
             listening = false
             val userStopped = stoppedByUser
             val recoveredPartial = lastPartialText
@@ -241,5 +262,9 @@ class AndroidVoiceDictationClient(
 
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() === mainHandler.looper) block() else mainHandler.post(block)
+    }
+
+    companion object {
+        private const val STOP_FINALIZE_TIMEOUT_MS = 900L
     }
 }

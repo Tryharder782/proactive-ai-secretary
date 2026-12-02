@@ -91,4 +91,54 @@ class SheetExpandLogicTest {
             SheetExpandLogic.resolveDrag(true, -50f, -200f, expandThreshold, dismissThreshold, flingVelocity)
         )
     }
+
+    @Test
+    fun overlayBottomInsetsAvoidDoubleCountingWhenHostWindowResizedForIme() {
+        // Edge-to-edge full-height host: Compose must pad full IME and zero extra nav bar.
+        val edgeToEdgeIme = SheetExpandLogic.computeOverlayBottomInsetsPx(
+            imeBottomPx = 920,
+            navBarBottomPx = 120,
+            rootHeightPx = 2400,
+            viewBottomInRootPx = 2400
+        )
+        assertEquals(920, edgeToEdgeIme.imePaddingPx)
+        assertEquals(0, edgeToEdgeIme.navBarPaddingPx)
+
+        // Legacy/framework-shrunk host (mContentFrame bottom moved above IME): zero double padding!
+        val resizedHost = SheetExpandLogic.computeOverlayBottomInsetsPx(
+            imeBottomPx = 920,
+            navBarBottomPx = 120,
+            rootHeightPx = 2400,
+            viewBottomInRootPx = 1480
+        )
+        assertEquals(0, resizedHost.imePaddingPx)
+        assertEquals(0, resizedHost.navBarPaddingPx)
+
+        // Partial framework offset (e.g. nav bar already consumed by parent): only remaining IME added.
+        val partialHost = SheetExpandLogic.computeOverlayBottomInsetsPx(
+            imeBottomPx = 920,
+            navBarBottomPx = 120,
+            rootHeightPx = 2400,
+            viewBottomInRootPx = 2280
+        )
+        assertEquals(800, partialHost.imePaddingPx)
+        assertEquals(0, partialHost.navBarPaddingPx)
+
+        // Keyboard closed in edge-to-edge mode: reserve nav bar padding inside sheet only.
+        val imeClosed = SheetExpandLogic.computeOverlayBottomInsetsPx(
+            imeBottomPx = 0,
+            navBarBottomPx = 120,
+            rootHeightPx = 2400,
+            viewBottomInRootPx = 2400
+        )
+        assertEquals(0, imeClosed.imePaddingPx)
+        assertEquals(120, imeClosed.navBarPaddingPx)
+    }
+
+    @Test
+    fun overlayTopInsetAccountsForHostOffsetFromTop() {
+        assertEquals(96, SheetExpandLogic.computeOverlayTopInsetPx(statusBarTopPx = 96, viewTopInRootPx = 0))
+        assertEquals(0, SheetExpandLogic.computeOverlayTopInsetPx(statusBarTopPx = 96, viewTopInRootPx = 96))
+        assertEquals(36, SheetExpandLogic.computeOverlayTopInsetPx(statusBarTopPx = 96, viewTopInRootPx = 60))
+    }
 }
