@@ -38,7 +38,10 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     question_schema = actual["components"]["schemas"].pop("QuestionRequest")
     assert question_schema["additionalProperties"] is False
     assert question_schema["properties"]["question"]["maxLength"] == 2000
-    assert {"image_base64", "image_mime_type"} <= set(question_schema["properties"])
+    assert {"image_base64", "image_mime_type", "attachments"} <= set(question_schema["properties"])
+    turn_attachment_schema = actual["components"]["schemas"].pop("TurnAttachmentRequest")
+    assert turn_attachment_schema["additionalProperties"] is False
+    assert set(turn_attachment_schema["required"]) == {"data_base64", "mime_type"}
     live_image_path = actual["paths"].pop("/api/v1/live-voice/{session_id}/image")
     assert live_image_path["post"]["security"] == [{"HTTPBearer": []}]
     assert live_image_path["delete"]["security"] == [{"HTTPBearer": []}]
@@ -46,7 +49,7 @@ def test_openapi_preserves_baseline_except_documented_contract_changes() -> None
     assert live_image_schema["additionalProperties"] is False
     assert set(live_image_schema["required"]) == {"image_base64", "image_mime_type"}
     voice_req = actual["components"]["schemas"]["VoiceTurnRequest"]
-    for field in ("image_base64", "image_mime_type", "synthesize_reply_audio"):
+    for field in ("image_base64", "image_mime_type", "attachments", "synthesize_reply_audio"):
         assert field in voice_req["properties"]
         voice_req["properties"].pop(field)
     voice_trigger = voice_req["properties"]["trigger_source"]

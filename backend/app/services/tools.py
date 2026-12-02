@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from app.api.contracts import ActiveSubagentSession, AndroidAlarmDirective, TimerCancellation
 from app.db.repository import MemoryRepository
 from app.runtime import AppState
+from app.schemas.attachments import ValidatedAttachment
 from app.schemas.persona import UserPersonaState
 from app.schemas.tools import (
     AnswerQuestionArgs,
@@ -78,6 +79,7 @@ class ToolContext:
     recent_created_tasks: list[RecentTaskCandidate] = field(default_factory=list)
     create_task_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     attached_image: tuple[str, str] | None = None
+    attached_files: tuple[ValidatedAttachment, ...] = ()
     request_id: str | None = None
     locked_task_id: str | None = None
 
@@ -496,16 +498,23 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
             raise ValueError("Empty question")
         try:
             async with asyncio.timeout(35):
+                answer_kwargs: dict[str, Any] = {
+                    "image": ctx.attached_image,
+                    "parent_meter": ctx.usage_meter,
+                }
+                if ctx.attached_files:
+                    answer_kwargs["attachments"] = ctx.attached_files
                 outcome.payload = await answer_question(
                     parsed.question.strip(),
                     ctx.state,
                     ctx.persona.timezone_info,
-                    image=ctx.attached_image,
-                    parent_meter=ctx.usage_meter,
+                    **answer_kwargs,
                 )
         except TimeoutError:
             return ToolOutcome({"error": "answer_timeout", "answer": "Не удалось дождаться ответа. Попробуйте ещё раз."}, is_error=True)
         outcome.payload["has_image"] = ctx.attached_image is not None
+        if ctx.attached_files:
+            outcome.payload["attachment_count"] = len(ctx.attached_files)
         outcome.is_error = outcome.payload.get("route") == "orchestrator_required"
 
     elif name == "cancel_timer":
@@ -1160,7 +1169,11 @@ async def _dispatch(name: str, args: Any, ctx: ToolContext) -> ToolOutcome:
                 currency=currency,
                 base_currency=base_currency,
             )
-            source = "receipt_photo" if ctx.attached_image is not None else "assistant"
+            source = (
+                "receipt_photo"
+                if (ctx.attached_image is not None or any(att.is_image or att.is_pdf for att in ctx.attached_files))
+                else "assistant"
+            )
             created = await ctx.repo.create_finance_transaction(
                 ctx.user_id,
                 kind=kind,

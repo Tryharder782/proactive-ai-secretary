@@ -1,8 +1,10 @@
 """Unit and endpoint tests for P-72 fast confirmations, adaptive thinking_level, and parallel tool dispatch."""
 
 import asyncio
+from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -217,6 +219,9 @@ def test_fast_confirmation_formats_clean_mutations_and_skips_unsafe_cases(person
         )
         == "Остановил таймер «Чай»."
     )
+    tomorrow = (datetime.now(ZoneInfo("Asia/Tokyo")) + timedelta(days=1)).date()
+    tomorrow_iso = tomorrow.isoformat()
+    tomorrow_dm = tomorrow.strftime("%d.%m")
     assert (
         build_fast_confirmation_reply(
             [
@@ -227,7 +232,7 @@ def test_fast_confirmation_formats_clean_mutations_and_skips_unsafe_cases(person
                             "status": "rescheduled",
                             "mode": "bargain",
                             "title": "Экзамен",
-                            "new_scheduled_at": "2026-12-03T19:00:00+09:00",
+                            "new_scheduled_at": f"{tomorrow_iso}T19:00:00+09:00",
                             "fallback_action": "Открыть билет 1",
                         }
                     ),
@@ -235,14 +240,14 @@ def test_fast_confirmation_formats_clean_mutations_and_skips_unsafe_cases(person
             ],
             persona=persona,
         )
-        == "Перенёс задачу «Экзамен» на 03.12 в 19:00. План Б: Открыть билет 1."
+        == f"Перенёс задачу «Экзамен» на {tomorrow_dm} в 19:00. План Б: Открыть билет 1."
     )
     assert (
         build_fast_confirmation_reply(
-            [("update_task", ToolOutcome({"status": "updated", "title": "Отчёт", "schedule_changed": True, "scheduled_at_iso": "2026-12-03T15:00:00+09:00"}))],
+            [("update_task", ToolOutcome({"status": "updated", "title": "Отчёт", "schedule_changed": True, "scheduled_at_iso": f"{tomorrow_iso}T15:00:00+09:00"}))],
             persona=persona,
         )
-        == "Обновил задачу «Отчёт» — на 03.12 в 15:00."
+        == f"Обновил задачу «Отчёт» — на {tomorrow_dm} в 15:00."
     )
     assert (
         build_fast_confirmation_reply(

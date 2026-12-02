@@ -9,9 +9,17 @@ import ai.lifemanager.escalator.ui.theme.LocalAssistantTokens
 import ai.lifemanager.escalator.ui.theme.ObsidianCard
 import ai.lifemanager.escalator.voice.VoiceDraftComposer
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +31,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +49,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,19 +79,21 @@ import androidx.compose.ui.unit.dp
 fun AssistantComposerCard(
     text: String,
     onTextChange: (String) -> Unit,
-    attachedImage: AttachedImagePayload?,
-    previewBitmap: Bitmap?,
-    attachmentStatus: String?,
+    attachments: List<ComposerAttachment> = emptyList(),
+    attachmentStatus: String? = null,
+    attachmentStatusIsError: Boolean = false,
     busy: Boolean,
     reply: String?,
     toolBadge: String?,
     isToolError: Boolean = false,
     hasActiveSession: Boolean = false,
     studyTaskId: String? = null,
-    primaryAttachLabel: String = "Прикрепить скриншот / фото",
+    primaryAttachLabel: String = "Прикрепить фото или файл",
     onFieldFocused: () -> Unit = {},
-    onAttachAction: (() -> Unit)? = null,
-    onClearAttachment: () -> Unit = {},
+    onPickMedia: (() -> Unit)? = null,
+    onPickFiles: (() -> Unit)? = null,
+    onRemoveAttachment: (String) -> Unit = {},
+    onAttachmentMenuOpened: () -> Unit = {},
     onSubmit: () -> Unit,
     onCancel: () -> Unit,
     onResetSession: (() -> Unit)? = null,
@@ -101,11 +118,27 @@ fun AssistantComposerCard(
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val canSend = !busy && (text.isNotBlank() || attachedImage != null)
+    val canSend = !busy && (text.isNotBlank() || attachments.isNotEmpty())
+    val hasScreenshotAttached = attachments.any { it.source == ComposerAttachment.Source.SCREENSHOT }
+    val canAttachScreen = onAttachScreenChip != null && !hasScreenshotAttached
+    val atMaxAttachments = attachments.size >= ComposerAttachment.MAX_ATTACHMENTS
+    val hasAnyAttachOption = onPickMedia != null || onPickFiles != null || canAttachScreen
+    var showAttachStrip by remember { mutableStateOf(false) }
+    var limitStatus by remember { mutableStateOf<String?>(null) }
+
     val replyScrollState = rememberScrollState()
     LaunchedEffect(reply, lastSubmittedPrompt) {
         replyScrollState.scrollTo(0)
     }
+    LaunchedEffect(busy) {
+        if (busy) showAttachStrip = false
+    }
+    LaunchedEffect(attachments.size) {
+        if (!atMaxAttachments) limitStatus = null
+    }
+
+    val effectiveAttachmentStatus = limitStatus ?: attachmentStatus
+    val effectiveStatusIsError = limitStatus != null || attachmentStatusIsError
     val hasReplyCard = reply != null ||
         toolBadge != null ||
         studyTaskId != null ||
@@ -362,7 +395,7 @@ fun AssistantComposerCard(
             Spacer(modifier = Modifier.weight(1f))
         }
 
-        if (screenChipLabel != null && attachedImage == null && onAttachScreenChip != null) {
+        if (screenChipLabel != null && !hasScreenshotAttached && onAttachScreenChip != null) {
             Surface(
                 shape = RoundedCornerShape(chipCorner),
                 color = AssistantPalette.SurfaceElevated,
@@ -474,54 +507,89 @@ fun AssistantComposerCard(
                     )
                 }
 
-                if (attachedImage != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (previewBitmap != null) {
-                            Image(
-                                bitmap = previewBitmap.asImageBitmap(),
-                                contentDescription = "Прикреплённое изображение",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
-                        }
-                        Text(
-                            text = attachmentStatus ?: "Изображение прикреплено",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AssistantPalette.TextSecondary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Surface(
-                            shape = controlShape,
-                            color = AssistantPalette.SurfaceElevated,
-                            border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
-                            modifier = Modifier
-                                .size(if (style == AppUiStyle.OBSIDIAN) 30.dp else 44.dp)
-                                .clip(controlShape)
-                                .semantics { contentDescription = "Убрать вложение" }
-                                .clickable(enabled = !busy, role = Role.Button, onClick = onClearAttachment)
+                if (attachments.isNotEmpty()) {
+                    val totalBytes = attachments.sumOf { it.byteCount }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = AppIcons.Close,
-                                    contentDescription = null,
-                                    tint = AssistantPalette.TextSecondary,
-                                    modifier = Modifier.size(15.dp)
+                            items(attachments, key = { it.id }) { item ->
+                                AttachmentPreviewTile(
+                                    item = item,
+                                    busy = busy,
+                                    tokens = tokens,
+                                    onRemove = { onRemoveAttachment(item.id) }
                                 )
                             }
                         }
+                        Text(
+                            text = "Вложения: ${attachments.size}/${ComposerAttachment.MAX_ATTACHMENTS} · ${AttachmentEncoder.formatFileSizeRu(totalBytes)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = tokens.textMuted
+                        )
                     }
-                } else if (!attachmentStatus.isNullOrBlank()) {
+                }
+
+                if (!effectiveAttachmentStatus.isNullOrBlank()) {
                     Text(
-                        text = attachmentStatus,
+                        text = effectiveAttachmentStatus,
                         style = MaterialTheme.typography.bodySmall,
-                        color = AssistantPalette.Danger
+                        color = if (effectiveStatusIsError) tokens.danger else tokens.accentPrimary
                     )
+                }
+
+                AnimatedVisibility(
+                    visible = showAttachStrip && !busy && hasAnyAttachOption,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        if (onPickMedia != null) {
+                            AttachOptionChip(
+                                icon = AppIcons.ImageAttach,
+                                label = "Фото",
+                                tokens = tokens,
+                                enabled = !busy,
+                                onClick = {
+                                    showAttachStrip = false
+                                    limitStatus = null
+                                    onPickMedia()
+                                }
+                            )
+                        }
+                        if (onPickFiles != null) {
+                            AttachOptionChip(
+                                icon = AppIcons.FileDoc,
+                                label = "Файл / PDF",
+                                tokens = tokens,
+                                enabled = !busy,
+                                onClick = {
+                                    showAttachStrip = false
+                                    limitStatus = null
+                                    onPickFiles()
+                                }
+                            )
+                        }
+                        if (onAttachScreenChip != null && !hasScreenshotAttached) {
+                            AttachOptionChip(
+                                icon = AppIcons.Sparkle,
+                                label = "Экран",
+                                tokens = tokens,
+                                enabled = !busy,
+                                onClick = {
+                                    showAttachStrip = false
+                                    limitStatus = null
+                                    onAttachScreenChip()
+                                }
+                            )
+                        }
+                    }
                 }
 
                 Row(
@@ -529,22 +597,44 @@ fun AssistantComposerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (onAttachAction != null) {
+                    if (hasAnyAttachOption || attachments.isNotEmpty()) {
                         Surface(
                             shape = controlShape,
-                            color = AssistantPalette.SurfaceElevated,
-                            border = BorderStroke(1.dp, AssistantPalette.BorderSubtle),
+                            color = if (showAttachStrip) tokens.accentPrimary.copy(alpha = 0.14f) else tokens.surfaceElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    showAttachStrip -> tokens.accentPrimary.copy(alpha = 0.70f)
+                                    else -> tokens.borderSubtle
+                                }
+                            ),
                             modifier = Modifier
                                 .size(controlSize)
                                 .clip(controlShape)
                                 .semantics { contentDescription = primaryAttachLabel }
-                                .clickable(enabled = !busy, role = Role.Button, onClick = onAttachAction)
+                                .clickable(enabled = !busy, role = Role.Button) {
+                                    if (style != AppUiStyle.OBSIDIAN) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    if (atMaxAttachments && !showAttachStrip) {
+                                        limitStatus = "Максимум ${ComposerAttachment.MAX_ATTACHMENTS} вложения в одном запросе."
+                                    } else {
+                                        limitStatus = null
+                                        val next = !showAttachStrip
+                                        showAttachStrip = next
+                                        if (next) onAttachmentMenuOpened()
+                                    }
+                                }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = AppIcons.ImageAttach,
+                                    imageVector = AppIcons.Paperclip,
                                     contentDescription = null,
-                                    tint = AssistantPalette.TextSecondary,
+                                    tint = when {
+                                        showAttachStrip -> tokens.accentPrimary
+                                        atMaxAttachments -> tokens.textMuted
+                                        else -> tokens.textSecondary
+                                    },
                                     modifier = Modifier.size(if (style == AppUiStyle.OBSIDIAN) 18.dp else 20.dp)
                                 )
                             }
@@ -581,7 +671,15 @@ fun AssistantComposerCard(
                             enabled = !busy,
                             maxLines = 4,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { if (canSend) onSubmit() }),
+                            keyboardActions = KeyboardActions(
+                                onSend = {
+                                    if (canSend) {
+                                        showAttachStrip = false
+                                        limitStatus = null
+                                        onSubmit()
+                                    }
+                                }
+                            ),
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = AssistantPalette.TextPrimary,
                                 fontWeight = FontWeight.Normal
@@ -676,6 +774,8 @@ fun AssistantComposerCard(
                                         if (style != AppUiStyle.OBSIDIAN) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
+                                        showAttachStrip = false
+                                        limitStatus = null
                                         onSubmit()
                                     }
                             ) {
@@ -691,6 +791,144 @@ fun AssistantComposerCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachOptionChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tokens: ai.lifemanager.escalator.ui.theme.AssistantThemeTokens,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(tokens.chipCorner),
+        color = tokens.surfaceElevated,
+        border = BorderStroke(1.dp, tokens.borderStrong),
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(tokens.chipCorner))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tokens.accentPrimary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.textPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachmentPreviewTile(
+    item: ComposerAttachment,
+    busy: Boolean,
+    tokens: ai.lifemanager.escalator.ui.theme.AssistantThemeTokens,
+    onRemove: () -> Unit
+) {
+    val thumb = item.previewBitmap?.takeUnless { it.isRecycled }
+    val borderColor = if (item.source == ComposerAttachment.Source.SCREENSHOT) {
+        tokens.accentSecondary.copy(alpha = 0.60f)
+    } else {
+        tokens.borderStrong
+    }
+    Surface(
+        shape = RoundedCornerShape(tokens.controlCorner),
+        color = tokens.surfaceElevated,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.heightIn(min = 52.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(start = 7.dp, top = 4.dp, bottom = 4.dp, end = 2.dp)
+        ) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb.asImageBitmap(),
+                    contentDescription = item.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(tokens.canvas)
+                        .border(1.dp, tokens.borderSubtle, RoundedCornerShape(8.dp))
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = if (item.isImage()) AppIcons.ImageAttach else AppIcons.FileDoc,
+                            contentDescription = null,
+                            tint = tokens.accentPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = item.extensionBadge(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = tokens.accentPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+                modifier = Modifier.widthIn(min = 60.dp, max = 140.dp)
+            ) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tokens.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = AttachmentEncoder.formatFileSizeRu(item.byteCount),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = tokens.textMuted,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(tokens.controlCorner))
+                    .semantics { contentDescription = "Убрать вложение ${item.displayName}" }
+                    .clickable(enabled = !busy, role = Role.Button, onClick = onRemove)
+            ) {
+                Icon(
+                    imageVector = AppIcons.Close,
+                    contentDescription = null,
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
             }
         }
     }

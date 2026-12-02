@@ -24,6 +24,7 @@ import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.TodayTasksResponse
 import ai.lifemanager.escalator.net.dto.SystemStatusResponse
 import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.dto.TurnAttachmentRequest
 import ai.lifemanager.escalator.net.dto.AppUpdateInfoResponse
 import ai.lifemanager.escalator.net.dto.AppUsageDeleteResponse
 import ai.lifemanager.escalator.net.dto.AppUsageSummaryResponse
@@ -47,8 +48,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import ai.lifemanager.escalator.net.dto.QuestionResponse
 import okhttp3.Call
@@ -96,13 +99,20 @@ class BackendOrchestratorRestClient(
     suspend fun answerQuestion(
         question: String,
         imageBase64: String? = null,
-        imageMimeType: String? = null
+        imageMimeType: String? = null,
+        attachments: List<TurnAttachmentRequest>? = null
     ): BackendResult<QuestionResponse> {
         val payload = buildJsonObject {
             if (question.isNotBlank()) put("question", question.trim())
             if (imageBase64 != null && imageMimeType != null) {
                 put("image_base64", imageBase64)
                 put("image_mime_type", imageMimeType)
+            }
+            if (!attachments.isNullOrEmpty()) {
+                put(
+                    "attachments",
+                    JsonArray(attachments.map { BackendJson.format.encodeToJsonElement(it) })
+                )
             }
         }.toString()
         return post("/api/v1/assistant/question", payload) { raw ->
@@ -117,6 +127,7 @@ class BackendOrchestratorRestClient(
         previousInteractionId: String? = null,
         imageBase64: String? = null,
         imageMimeType: String? = null,
+        attachments: List<TurnAttachmentRequest>? = null,
         synthesizeReplyAudio: Boolean? = null,
         onAlarmDirective: suspend (AndroidAlarmDirective) -> Unit
     ): BackendResult<VoiceTurnResponse> {
@@ -129,6 +140,7 @@ class BackendOrchestratorRestClient(
                     previousInteractionId = previousInteractionId,
                     imageBase64 = imageBase64,
                     imageMimeType = imageMimeType,
+                    attachments = attachments?.takeIf { it.isNotEmpty() },
                     synthesizeReplyAudio = synthesizeReplyAudio
                 )
             )

@@ -2,6 +2,7 @@ package ai.lifemanager.escalator.net
 
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.dto.TurnAttachmentRequest
 import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
 import android.content.Context
 import kotlinx.coroutines.CancellationException
@@ -20,6 +21,7 @@ object AndroidVoiceTurnClient {
         expectedGeneration: String? = null,
         imageBase64: String? = null,
         imageMimeType: String? = null,
+        attachments: List<TurnAttachmentRequest>? = null,
         synthesizeReplyAudio: Boolean? = null
     ): BackendResult<VoiceTurnResponse> {
         val snapshot = try {
@@ -35,6 +37,7 @@ object AndroidVoiceTurnClient {
             previousInteractionId = previousInteractionId,
             imageBase64 = imageBase64,
             imageMimeType = imageMimeType,
+            attachments = attachments,
             synthesizeReplyAudio = synthesizeReplyAudio
         ) { directive ->
             require(expectedTaskId == null || directive.taskId == expectedTaskId)

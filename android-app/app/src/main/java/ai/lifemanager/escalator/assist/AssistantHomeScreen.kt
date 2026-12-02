@@ -20,7 +20,6 @@ import ai.lifemanager.escalator.ui.theme.LocalAssistantTokens
 import ai.lifemanager.escalator.ui.theme.ObsidianCard
 import ai.lifemanager.escalator.ui.theme.StyleNavigationBar
 import ai.lifemanager.escalator.voice.DictationState
-import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,9 +82,9 @@ fun AssistantHomeScreen(
     coreSetupComplete: Boolean,
     textInput: String,
     onTextInputChange: (String) -> Unit,
-    attachedImage: AttachedImagePayload?,
-    previewBitmap: Bitmap?,
+    attachments: List<ComposerAttachment>,
     attachmentStatus: String?,
+    attachmentStatusIsError: Boolean = false,
     textBusy: Boolean,
     textReply: String?,
     textToolBadge: String?,
@@ -97,8 +96,9 @@ fun AssistantHomeScreen(
     lastSubmittedPrompt: String?,
     isSpeakingReply: Boolean,
     snackbarMessage: String?,
-    onAttachImage: () -> Unit,
-    onClearImage: () -> Unit,
+    onPickMedia: () -> Unit,
+    onPickFiles: () -> Unit,
+    onRemoveAttachment: (String) -> Unit,
     onSubmitText: () -> Unit,
     onCancelText: () -> Unit,
     onResetTextSession: () -> Unit,
@@ -278,19 +278,21 @@ fun AssistantHomeScreen(
                         AssistantComposerCard(
                             text = textInput,
                             onTextChange = onTextInputChange,
-                            attachedImage = attachedImage,
-                            previewBitmap = previewBitmap,
+                            attachments = attachments,
                             attachmentStatus = attachmentStatus,
+                            attachmentStatusIsError = attachmentStatusIsError,
                             busy = textBusy,
                             reply = textReply,
                             toolBadge = textToolBadge,
                             isToolError = textToolError,
                             hasActiveSession = hasActiveTextSession,
                             studyTaskId = activeStudyTaskId,
-                            primaryAttachLabel = "Фото / скриншот",
+                            primaryAttachLabel = "Прикрепить фото или файл",
                             onFieldFocused = onStopDictation,
-                            onAttachAction = onAttachImage,
-                            onClearAttachment = onClearImage,
+                            onPickMedia = onPickMedia,
+                            onPickFiles = onPickFiles,
+                            onRemoveAttachment = onRemoveAttachment,
+                            onAttachmentMenuOpened = onStopDictation,
                             onSubmit = onSubmitText,
                             onCancel = onCancelText,
                             onResetSession = onResetTextSession,

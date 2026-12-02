@@ -26,6 +26,7 @@ from app.prompts import (
     build_orchestrator_turn_input,
 )
 from app.runtime import AppState, get_db, get_runtime, normalize_session_history
+from app.schemas.attachments import format_attachment_input_preview
 from app.schemas.tools import (
     ORCHESTRATOR_TOOL_DECLARATIONS,
 )
@@ -112,11 +113,12 @@ async def handle_orchestrator_voice_turn(
             turn_input = f"{turn_input}\n<PREVIOUS_TURN>{fast_summary}</PREVIOUS_TURN>"
 
     thinking_level = "medium" if req.force_deep_planning else state.settings.orchestrator_thinking_level
+    attachments = req.validated_attachments()
     image = req.validated_image()
-    modality = "multimodal" if image else "text"
+    modality = "multimodal" if attachments else "text"
     request_id = str(uuid4())
     started = monotonic()
-    input_preview = f"[фото] {req.voice_transcript}".strip() if image else req.voice_transcript
+    input_preview = format_attachment_input_preview(req.voice_transcript, attachments, image=image)
     current_round_ctx: Dict[str, Any] = {
         "state": state,
         "user_id": user_id,
@@ -130,7 +132,7 @@ async def handle_orchestrator_voice_turn(
     }
     contents: list[types.Content] = [
         *build_genai_history_contents(prior_history),
-        build_genai_user_content(turn_input, image),
+        build_genai_user_content(turn_input, image=image, attachments=attachments or None),
     ]
 
     with UsageMeter(user_id=user_id, request_id=request_id, endpoint="/api/v1/orchestrator/voice-turn") as usage_meter:
@@ -161,6 +163,7 @@ async def handle_orchestrator_voice_turn(
             recognized_text=req.voice_transcript if len(req.voice_transcript) <= 2048 else "",
             usage_meter=usage_meter,
             attached_image=image,
+            attached_files=attachments,
             request_id=request_id,
         )
         rounds = 0
@@ -394,6 +397,9 @@ async def handle_orchestrator_voice_turn(
                     "trigger_source": req.trigger_source,
                     "has_image": image is not None,
                     "image_bytes": req.image_byte_count(),
+                    "attachment_count": len(attachments),
+                    "attachment_bytes": req.attachment_byte_count(),
+                    "attachment_mimes": [att.mime_type for att in attachments],
                     "action_count": len(executed_actions),
                     "alarm_count": len(alarm_directives),
                     "timer_cancellations": len(timer_cancellations),

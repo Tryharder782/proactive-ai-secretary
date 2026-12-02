@@ -14,6 +14,7 @@ import ai.lifemanager.escalator.net.dto.StudyMaterialUpsertRequest
 import ai.lifemanager.escalator.net.dto.TaskUpdateRequest
 import ai.lifemanager.escalator.net.dto.SubagentTurnRequest
 import ai.lifemanager.escalator.net.dto.TriggerSource
+import ai.lifemanager.escalator.net.dto.TurnAttachmentRequest
 import ai.lifemanager.escalator.net.dto.VoiceTurnResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,15 @@ class BackendOrchestratorRestClientTest {
         assertEquals("Столица Японии?", kotlinx.serialization.json.Json.parseToJsonElement(request.body.readUtf8()).jsonObject["question"]?.jsonPrimitive?.content)
         server.enqueue(MockResponse().setBody("""{"route":"execute_anything","answer":"Готово"}"""))
         assertTrue(client.answerQuestion("Вопрос") is BackendResult.Failure)
+        server.takeRequest()
+
+        val pdf = TurnAttachmentRequest(dataBase64 = "JVBERi0=", mimeType = "application/pdf", filename = "doc.pdf")
+        server.enqueue(MockResponse().setBody("""{"route":"answer","answer":"Ок.","model":"configured-model","weather":[],"usage":{}}"""))
+        val multiRes = client.answerQuestion("Разбери", attachments = listOf(pdf))
+        assertTrue(multiRes is BackendResult.Success)
+        val multiJson = kotlinx.serialization.json.Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertTrue(multiJson.containsKey("attachments"))
+        assertTrue(multiJson["attachments"].toString().contains("doc.pdf"))
     }
 
     @Test
@@ -162,6 +172,28 @@ class BackendOrchestratorRestClientTest {
         client.sendVoiceTurn("Привет", TriggerSource.POWER_BUTTON, onAlarmDirective = {})
         val payload = BackendJson.format.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertEquals(setOf("voice_transcript"), payload.keys)
+    }
+
+    @Test
+    fun sendVoiceTurnSerializesMultipleAttachments() = runBlocking {
+        server.enqueue(MockResponse().setBody(valid))
+        val items = listOf(
+            TurnAttachmentRequest(dataBase64 = "iVBORw==", mimeType = "image/png", filename = "photo.png"),
+            TurnAttachmentRequest(dataBase64 = "JVBERi0=", mimeType = "application/pdf", filename = "notes.pdf")
+        )
+        val result = client.sendVoiceTurn(
+            transcript = "Посмотри",
+            triggerSource = TriggerSource.TEXT_INPUT,
+            attachments = items,
+            synthesizeReplyAudio = false,
+            onAlarmDirective = {}
+        )
+        assertTrue(result is BackendResult.Success)
+        val body = BackendJson.format.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertTrue(body.containsKey("attachments"))
+        val encoded = body["attachments"].toString()
+        assertTrue(encoded.contains("photo.png"))
+        assertTrue(encoded.contains("notes.pdf"))
     }
 
     @Test

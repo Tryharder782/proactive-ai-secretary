@@ -145,6 +145,8 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 _BINARY_OR_SECRET_KEYS = frozenset(
     {
         "image_base64",
+        "data_base64",
+        "attachments",
         "audio_base64",
         "base64",
         "data",

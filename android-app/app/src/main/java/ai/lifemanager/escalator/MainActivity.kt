@@ -10,9 +10,8 @@ import ai.lifemanager.escalator.appusage.AppUsageSyncPolicy
 import ai.lifemanager.escalator.assist.AssistantHomeScreen
 import ai.lifemanager.escalator.assist.AssistantTurnCoordinator
 import ai.lifemanager.escalator.assist.AssistantTurnOutcome
-import ai.lifemanager.escalator.assist.AttachedImagePayload
-import ai.lifemanager.escalator.assist.ImageAttachmentResult
-import ai.lifemanager.escalator.assist.ImageEncoder
+import ai.lifemanager.escalator.assist.AttachmentEncoder
+import ai.lifemanager.escalator.assist.ComposerAttachment
 import ai.lifemanager.escalator.assist.ReplySpeaker
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
@@ -66,7 +65,6 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -145,9 +143,9 @@ class MainActivity : ComponentActivity() {
     private val materialContent = mutableStateOf("")
     private val materials = mutableStateOf<List<StudyMaterialResponse>>(emptyList())
 
-    private val attachedImage = mutableStateOf<AttachedImagePayload?>(null)
-    private val attachedPreview = mutableStateOf<Bitmap?>(null)
+    private val attachments = mutableStateOf<List<ComposerAttachment>>(emptyList())
     private val attachmentStatus = mutableStateOf<String?>(null)
+    private val attachmentStatusIsError = mutableStateOf(false)
     private val textBusy = mutableStateOf(false)
     private val textReply = mutableStateOf<String?>(null)
     private val textToolBadge = mutableStateOf<String?>(null)
@@ -169,12 +167,26 @@ class MainActivity : ComponentActivity() {
         message.value = getString(if (granted) R.string.setup_permission_granted else R.string.setup_permission_denied)
     }
     private val settingsRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refresh() }
-    private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) {
-            attachmentStatus.value = "Выбор изображения отменён."
+    private val pickMedia = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(ComposerAttachment.MAX_ATTACHMENTS)
+    ) { uris ->
+        if (uris.isEmpty()) {
+            attachmentStatus.value = null
+            attachmentStatusIsError.value = false
             ClientDiagnosticsReporter.report("main_home", "image_picker_cancelled", "User cancelled image selection", level = "info")
         } else {
-            attachSelectedUri(uri)
+            attachSelectedUris(uris)
+        }
+    }
+    private val pickDocuments = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) {
+            attachmentStatus.value = null
+            attachmentStatusIsError.value = false
+            ClientDiagnosticsReporter.report("main_home", "file_picker_cancelled", "User cancelled document selection", level = "info")
+        } else {
+            attachSelectedUris(uris)
         }
     }
 
@@ -453,9 +465,9 @@ class MainActivity : ComponentActivity() {
                     coreSetupComplete = coreCompleteNow,
                     textInput = homeDraft.text,
                     onTextInputChange = ::handleAssistantTextChanged,
-                    attachedImage = attachedImage.value,
-                    previewBitmap = attachedPreview.value,
+                    attachments = attachments.value,
                     attachmentStatus = attachmentStatus.value,
+                    attachmentStatusIsError = attachmentStatusIsError.value,
                     textBusy = textBusy.value,
                     textReply = textReply.value,
                     textToolBadge = textToolBadge.value,
@@ -467,8 +479,9 @@ class MainActivity : ComponentActivity() {
                     lastSubmittedPrompt = lastSubmittedPrompt.value,
                     isSpeakingReply = isSpeakingReply.value,
                     snackbarMessage = message.value,
-                    onAttachImage = ::launchImagePicker,
-                    onClearImage = ::clearAttachedImage,
+                    onPickMedia = ::launchMediaPicker,
+                    onPickFiles = ::launchFilePicker,
+                    onRemoveAttachment = ::removeAttachment,
                     onSubmitText = { submitAssistantText() },
                     onCancelText = ::cancelAssistantText,
                     onResetTextSession = {
@@ -480,6 +493,7 @@ class MainActivity : ComponentActivity() {
                         activeStudyTaskId.value = null
                         textReply.value = null
                         attachmentStatus.value = null
+                        attachmentStatusIsError.value = false
                     },
                     onToggleVoiceInput = ::toggleVoiceInput,
                     onStopDictation = ::pauseDictationForTyping,
@@ -580,7 +594,7 @@ class MainActivity : ComponentActivity() {
         textJob?.cancel()
         closeDictation()
         replySpeaker.close()
-        clearAttachedImage()
+        clearAttachments()
         super.onDestroy()
     }
 
@@ -689,60 +703,91 @@ class MainActivity : ComponentActivity() {
         refreshAppUsage(forceSync = true)
     }
 
-    private fun launchImagePicker() {
+    private fun launchMediaPicker() {
         if (textBusy.value) return
+        if (attachments.value.size >= ComposerAttachment.MAX_ATTACHMENTS) {
+            attachmentStatus.value = "Максимум ${ComposerAttachment.MAX_ATTACHMENTS} вложения в одном запросе."
+            attachmentStatusIsError.value = true
+            return
+        }
+        closeDictation()
         try {
             pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } catch (_: ActivityNotFoundException) {
             attachmentStatus.value = "На устройстве не найден системный выбор изображений."
+            attachmentStatusIsError.value = true
             ClientDiagnosticsReporter.report("main_home", "image_picker_unavailable", "No photo picker activity", level = "warning")
         }
     }
 
-    private fun attachSelectedUri(uri: Uri) {
+    private fun launchFilePicker() {
         if (textBusy.value) return
+        if (attachments.value.size >= ComposerAttachment.MAX_ATTACHMENTS) {
+            attachmentStatus.value = "Максимум ${ComposerAttachment.MAX_ATTACHMENTS} вложения в одном запросе."
+            attachmentStatusIsError.value = true
+            return
+        }
+        closeDictation()
+        try {
+            pickDocuments.launch(arrayOf("*/*"))
+        } catch (_: ActivityNotFoundException) {
+            attachmentStatus.value = "На устройстве не найден системный выбор файлов."
+            attachmentStatusIsError.value = true
+            ClientDiagnosticsReporter.report("main_home", "file_picker_unavailable", "No document picker activity", level = "warning")
+        }
+    }
+
+    private fun attachSelectedUris(uris: List<Uri>) {
+        if (textBusy.value || uris.isEmpty()) return
         textBusy.value = true
-        attachmentStatus.value = "Подготовка изображения..."
+        attachmentStatus.value = "Подготовка вложений…"
+        attachmentStatusIsError.value = false
+        val existing = attachments.value
         lifecycleScope.launch {
             try {
-                val encoded = withContext(Dispatchers.Default) {
-                    ImageEncoder.decodeUriAndEncode(applicationContext, uri, "main_home")
+                val batch = withContext(Dispatchers.Default) {
+                    AttachmentEncoder.encodeBatch(applicationContext, uris, existing, "main_home")
                 }
-                when (encoded) {
-                    is ImageAttachmentResult.Ready -> {
-                        clearAttachedImage()
-                        attachedImage.value = encoded.payload
-                        attachedPreview.value = encoded.preview
-                        attachmentStatus.value = null
-                    }
-                    is ImageAttachmentResult.Failed -> {
-                        attachmentStatus.value = encoded.message
-                    }
+                if (batch.added.isNotEmpty()) {
+                    attachments.value = attachments.value + batch.added
                 }
+                attachmentStatus.value = batch.firstError
+                attachmentStatusIsError.value = batch.firstError != null
             } finally {
                 textBusy.value = false
             }
         }
     }
 
-    private fun clearAttachedImage() {
-        attachedPreview.value?.let { if (!it.isRecycled) it.recycle() }
-        attachedPreview.value = null
-        attachedImage.value = null
+    private fun removeAttachment(id: String) {
+        val current = attachments.value
+        val removed = current.firstOrNull { it.id == id } ?: return
+        removed.previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+        attachments.value = current.filterNot { it.id == id }
         attachmentStatus.value = null
+        attachmentStatusIsError.value = false
+    }
+
+    private fun clearAttachments() {
+        attachments.value.forEach { item ->
+            item.previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+        }
+        attachments.value = emptyList()
+        attachmentStatus.value = null
+        attachmentStatusIsError.value = false
     }
 
     private fun submitAssistantText(overrideText: String? = null) {
         if (textBusy.value) return
-        val currentImage = attachedImage.value
+        val currentAttachments = attachments.value
         val currentText = (overrideText ?: draftState.value.text).trim()
-        if (currentText.isEmpty() && currentImage == null) {
-            message.value = "Введите вопрос или прикрепите скриншот."
+        if (currentText.isEmpty() && currentAttachments.isEmpty()) {
+            message.value = "Введите вопрос или прикрепите вложение."
             return
         }
         closeDictation()
         replySpeaker.stop()
-        lastSubmittedPrompt.value = currentText.ifEmpty { "Вопрос по изображению" }
+        lastSubmittedPrompt.value = currentText.ifEmpty { AttachmentEncoder.defaultPromptForAttachments(currentAttachments) }
         draftState.value = VoiceDraftComposer.onSubmittedOrReset()
         textBusy.value = true
         textToolBadge.value = null
@@ -755,7 +800,7 @@ class MainActivity : ComponentActivity() {
                         context = applicationContext,
                         restClient = restClient(),
                         text = currentText,
-                        image = currentImage,
+                        attachments = currentAttachments,
                         triggerSource = TriggerSource.TEXT_INPUT,
                         previousInteractionId = previousInteractionId.value,
                         entrySource = "main_home"
@@ -767,7 +812,7 @@ class MainActivity : ComponentActivity() {
                         textToolBadge.value = outcome.toolBadge
                         textToolError.value = outcome.warningMessage != null
                         if (outcome.studyTaskId != null) activeStudyTaskId.value = outcome.studyTaskId
-                        clearAttachedImage()
+                        clearAttachments()
                         if (outcome.toolBadge == "Идея сохранена") {
                             lifecycleScope.launch { reloadIdeas(reportError = false) }
                         } else if (outcome.toolBadge?.contains("бюджет", ignoreCase = true) == true) {

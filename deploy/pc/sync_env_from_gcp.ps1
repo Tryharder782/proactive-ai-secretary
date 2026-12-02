@@ -19,6 +19,9 @@ if ([string]::IsNullOrWhiteSpace($RemoteHost)) {
 if ([string]::IsNullOrWhiteSpace($RemoteHost)) {
     throw "Pass -RemoteHost <gcp-ip-or-host> or set GCP_SSH_HOST."
 }
+if ([string]::IsNullOrWhiteSpace($RemoteHost)) {
+    throw "Pass -RemoteHost <gcp-ip-or-host> or set GCP_SSH_HOST."
+}
 if (-not (Test-Path $SshKey)) {
     throw "SSH private key not found: $SshKey"
 }
@@ -68,6 +71,8 @@ $parsed["DB_POOL_MAX_SIZE"] = "6"
 $parsed["ORCHESTRATOR_THINKING_LEVEL"] = "low"
 $parsed["QUESTION_THINKING_LEVEL"] = "low"
 $parsed["ORCHESTRATOR_FAST_CONFIRM_ENABLED"] = "true"
+$parsed["GCP_SSH_HOST"] = $RemoteHost
+$parsed["GCP_SSH_USER"] = $RemoteUser
 $parsed["GCP_SSH_HOST"] = $RemoteHost
 $parsed["GCP_SSH_USER"] = $RemoteUser
 $parsed["GCP_SSH_HOST"] = $RemoteHost

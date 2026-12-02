@@ -4,6 +4,7 @@ package ai.lifemanager.escalator.voice.ui
 
 import ai.lifemanager.escalator.assist.AssistantComposerCard
 import ai.lifemanager.escalator.assist.AttachedImagePayload
+import ai.lifemanager.escalator.assist.ComposerAttachment
 import ai.lifemanager.escalator.ui.theme.AdaptiveMetrics
 import ai.lifemanager.escalator.ui.theme.AppIcons
 import ai.lifemanager.escalator.ui.theme.AppUiStyle
@@ -87,9 +88,9 @@ fun PowerButtonVoiceOverlaySheet(
     onTextInputChange: (String) -> Unit = {},
     availableScreenshot: AttachedImagePayload? = null,
     availableScreenshotPreview: Bitmap? = null,
-    attachedScreenshot: AttachedImagePayload? = null,
-    attachedScreenshotPreview: Bitmap? = null,
+    attachments: List<ComposerAttachment> = emptyList(),
     screenshotStatusMessage: String? = null,
+    attachmentStatusIsError: Boolean = false,
     textBusy: Boolean = false,
     textReply: String? = null,
     textToolBadge: String? = null,
@@ -99,7 +100,9 @@ fun PowerButtonVoiceOverlaySheet(
     onToggleSpeakReply: (() -> Unit)? = null,
     onTextFieldFocused: () -> Unit = {},
     onAttachCapturedScreenshot: (() -> Unit)? = null,
-    onClearAttachedScreenshot: () -> Unit = {},
+    onPickMedia: (() -> Unit)? = null,
+    onPickFiles: (() -> Unit)? = null,
+    onRemoveAttachment: (String) -> Unit = {},
     onSubmitText: () -> Unit = {},
     onCancelText: () -> Unit = {},
     onResetTextSession: () -> Unit = {},
@@ -242,21 +245,24 @@ fun PowerButtonVoiceOverlaySheet(
                     }
                 }
 
+                val hasScreenshotAttached = attachments.any { it.source == ComposerAttachment.Source.SCREENSHOT }
                 AssistantComposerCard(
                     text = textInput,
                     onTextChange = onTextInputChange,
-                    attachedImage = attachedScreenshot,
-                    previewBitmap = attachedScreenshotPreview,
+                    attachments = attachments,
                     attachmentStatus = screenshotStatusMessage,
+                    attachmentStatusIsError = attachmentStatusIsError,
                     busy = textBusy,
                     reply = textReply,
                     toolBadge = textToolBadge,
                     isToolError = textToolFailed,
                     hasActiveSession = hasActiveTextSession,
-                    primaryAttachLabel = "Спросить об экране",
+                    primaryAttachLabel = "Прикрепить фото или файл",
                     onFieldFocused = onTextFieldFocused,
-                    onAttachAction = null,
-                    onClearAttachment = onClearAttachedScreenshot,
+                    onPickMedia = onPickMedia,
+                    onPickFiles = onPickFiles,
+                    onRemoveAttachment = onRemoveAttachment,
+                    onAttachmentMenuOpened = onTextFieldFocused,
                     onSubmit = onSubmitText,
                     onCancel = onCancelText,
                     onResetSession = onResetTextSession,
@@ -273,7 +279,7 @@ fun PowerButtonVoiceOverlaySheet(
                     isSpeakingReply = isSpeakingReply,
                     onToggleSpeakReply = onToggleSpeakReply,
                     lastSubmittedPrompt = lastSubmittedPrompt,
-                    screenChipLabel = if (availableScreenshot != null && attachedScreenshot == null) "Спросить об экране" else null,
+                    screenChipLabel = if (availableScreenshot != null && !hasScreenshotAttached) "Спросить об экране" else null,
                     screenChipPreview = availableScreenshotPreview,
                     onAttachScreenChip = onAttachCapturedScreenshot,
                     modifier = Modifier.weight(1f, fill = fillExpanded),

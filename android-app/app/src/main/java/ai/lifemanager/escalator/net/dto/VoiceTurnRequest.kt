@@ -11,5 +11,6 @@ data class VoiceTurnRequest(
     @SerialName("force_deep_planning") val forceDeepPlanning: Boolean = false,
     @SerialName("image_base64") val imageBase64: String? = null,
     @SerialName("image_mime_type") val imageMimeType: String? = null,
+    @SerialName("attachments") val attachments: List<TurnAttachmentRequest>? = null,
     @SerialName("synthesize_reply_audio") val synthesizeReplyAudio: Boolean? = null
 )

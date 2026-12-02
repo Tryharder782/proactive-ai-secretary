@@ -1,6 +1,7 @@
 """One current question, neutral Flash answers, read-only weather and bounded tool rounds."""
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from time import monotonic
 from typing import Any
@@ -12,6 +13,7 @@ from pydantic import ValidationError
 
 from app.runtime import AppState
 from app.prompts import QUESTION_SYSTEM_PROMPT
+from app.schemas.attachments import ValidatedAttachment, format_attachment_input_preview
 from app.schemas.tools import QUESTION_TOOL_DECLARATIONS as QUESTION_TOOLS, RouteRequest
 from app.services.llm import (
     build_genai_function_response_content,
@@ -30,6 +32,7 @@ async def answer_question(
     user_timezone: ZoneInfo,
     *,
     image: tuple[str, str] | None = None,
+    attachments: Sequence[ValidatedAttachment] | None = None,
     parent_meter: UsageMeter | None = None,
     user_id: UUID | None = None,
     endpoint: str = "/api/v1/assistant/question",
@@ -38,7 +41,8 @@ async def answer_question(
     now = datetime.now(user_timezone)
     weather: list[dict[str, Any]] = []
     seen: set[str] = set()
-    modality = "multimodal" if image else "text"
+    has_attachments = bool(attachments) or image is not None
+    modality = "multimodal" if has_attachments else "text"
     effective_user_id = user_id if user_id is not None else getattr(parent_meter, "user_id", None)
     effective_request_id = request_id if request_id is not None else getattr(parent_meter, "request_id", None)
     effective_endpoint = "tool:answer_question" if (parent_meter is not None and endpoint == "/api/v1/assistant/question") else endpoint
@@ -55,13 +59,15 @@ async def answer_question(
         else None
     )
     result: dict[str, Any] = {"route": "answer", "answer": "Не удалось получить ответ. Попробуйте ещё раз."}
-    input_preview = f"[фото] {question}".strip() if image else question
+    input_preview = format_attachment_input_preview(question, attachments, image=image)
     current_round_ctx = {**base_ctx, "round_index": 1, "input_preview": input_preview} if base_ctx is not None else None
     question_payload = json.dumps(
         {"now": now.isoformat(), "timezone": user_timezone.key, "question": question},
         ensure_ascii=False,
     )
-    contents: list[types.Content] = [build_genai_user_content(question_payload, image)]
+    contents: list[types.Content] = [
+        build_genai_user_content(question_payload, image=image, attachments=attachments)
+    ]
     with UsageMeter(scope="assistant", parent=parent_meter) as meter:
         interaction = await create_generate_content_interaction(
             state.genai_client,

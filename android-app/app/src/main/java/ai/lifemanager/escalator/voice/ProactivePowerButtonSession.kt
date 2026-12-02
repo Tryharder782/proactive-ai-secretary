@@ -5,9 +5,13 @@ package ai.lifemanager.escalator.voice
 import ai.lifemanager.escalator.BuildConfig
 import ai.lifemanager.escalator.MainActivity
 import ai.lifemanager.escalator.R
+import ai.lifemanager.escalator.assist.AssistOverlayHandoff
 import ai.lifemanager.escalator.assist.AssistantTurnCoordinator
 import ai.lifemanager.escalator.assist.AssistantTurnOutcome
 import ai.lifemanager.escalator.assist.AttachedImagePayload
+import ai.lifemanager.escalator.assist.AttachmentEncoder
+import ai.lifemanager.escalator.assist.AttachmentPickerAction
+import ai.lifemanager.escalator.assist.ComposerAttachment
 import ai.lifemanager.escalator.assist.ImageAttachmentResult
 import ai.lifemanager.escalator.assist.ImageEncoder
 import ai.lifemanager.escalator.assist.ReplySpeaker
@@ -63,9 +67,9 @@ class ProactivePowerButtonSession(
 
     private val availableScreenshotState = mutableStateOf<AttachedImagePayload?>(null)
     private val availableScreenshotPreviewState = mutableStateOf<Bitmap?>(null)
-    private val attachedScreenshotState = mutableStateOf<AttachedImagePayload?>(null)
-    private val attachedScreenshotPreviewState = mutableStateOf<Bitmap?>(null)
+    private val attachmentsState = mutableStateOf<List<ComposerAttachment>>(emptyList())
     private val screenshotStatusMessageState = mutableStateOf<String?>(null)
+    private val attachmentStatusIsErrorState = mutableStateOf(false)
     private val textBusyState = mutableStateOf(false)
     private val textReplyState = mutableStateOf<String?>(null)
     private val textToolBadgeState = mutableStateOf<String?>(null)
@@ -176,9 +180,9 @@ class ProactivePowerButtonSession(
                     onTextInputChange = ::handleUserTextChanged,
                     availableScreenshot = availableScreenshotState.value,
                     availableScreenshotPreview = availableScreenshotPreviewState.value,
-                    attachedScreenshot = attachedScreenshotState.value,
-                    attachedScreenshotPreview = attachedScreenshotPreviewState.value,
+                    attachments = attachmentsState.value,
                     screenshotStatusMessage = screenshotStatusMessageState.value,
+                    attachmentStatusIsError = attachmentStatusIsErrorState.value,
                     textBusy = textBusyState.value,
                     textReply = textReplyState.value,
                     textToolBadge = textToolBadgeState.value,
@@ -190,7 +194,9 @@ class ProactivePowerButtonSession(
                     },
                     onTextFieldFocused = ::pauseDictationForTyping,
                     onAttachCapturedScreenshot = if (availableScreenshotState.value != null) ::attachCapturedScreenshot else null,
-                    onClearAttachedScreenshot = ::clearAttachedScreenshot,
+                    onPickMedia = { handoffToAttachmentPicker(AttachmentPickerAction.MEDIA) },
+                    onPickFiles = { handoffToAttachmentPicker(AttachmentPickerAction.FILE) },
+                    onRemoveAttachment = ::removeAttachment,
                     onSubmitText = { submitTextTurn() },
                     onCancelText = ::cancelTextTurn,
                     onResetTextSession = {
@@ -201,6 +207,7 @@ class ProactivePowerButtonSession(
                         textToolFailedState.value = false
                         textReplyState.value = null
                         screenshotStatusMessageState.value = null
+                        attachmentStatusIsErrorState.value = false
                     },
                     scrollResetKey = openGenerationState.longValue
                 )
@@ -243,8 +250,9 @@ class ProactivePowerButtonSession(
         assistBlockedMainWindow = mainWindow?.rootViewNode?.let {
             it.isAssistBlocked && !hasValidAssistUi(it)
         } == true
-        if (assistBlockedMainWindow && (availableScreenshotState.value != null || attachedScreenshotState.value != null)) {
+        if (assistBlockedMainWindow && (availableScreenshotState.value != null || attachmentsState.value.any { it.source == ComposerAttachment.Source.SCREENSHOT })) {
             clearScreenshots()
+            attachmentStatusIsErrorState.value = true
             screenshotStatusMessageState.value = PROTECTED_SCREENSHOT_MESSAGE
             ClientDiagnosticsReporter.report(
                 source = "power_button_assist",
@@ -284,6 +292,7 @@ class ProactivePowerButtonSession(
         screenshotJob?.cancel()
         if (screenshot == null) {
             clearScreenshots()
+            attachmentStatusIsErrorState.value = false
             screenshotStatusMessageState.value = PROTECTED_SCREENSHOT_MESSAGE
             ClientDiagnosticsReporter.report(
                 source = "power_button_assist",
@@ -327,6 +336,7 @@ class ProactivePowerButtonSession(
                 }
                 if (isProtectedBlackout) {
                     clearScreenshots()
+                    attachmentStatusIsErrorState.value = true
                     screenshotStatusMessageState.value = PROTECTED_SCREENSHOT_MESSAGE
                     ClientDiagnosticsReporter.report(
                         source = "power_button_assist",
@@ -343,8 +353,10 @@ class ProactivePowerButtonSession(
                         availableScreenshotState.value = encoded.payload
                         availableScreenshotPreviewState.value = encoded.preview
                         screenshotStatusMessageState.value = null
+                        attachmentStatusIsErrorState.value = false
                     }
                     is ImageAttachmentResult.Failed -> {
+                        attachmentStatusIsErrorState.value = true
                         screenshotStatusMessageState.value = encoded.message
                     }
                     null -> Unit
@@ -360,9 +372,16 @@ class ProactivePowerButtonSession(
     private fun attachCapturedScreenshot() {
         val payload = availableScreenshotState.value ?: return
         val preview = availableScreenshotPreviewState.value ?: return
-        attachedScreenshotState.value = payload
-        attachedScreenshotPreviewState.value = preview.copy(Bitmap.Config.ARGB_8888, false)
+        if (attachmentsState.value.any { it.source == ComposerAttachment.Source.SCREENSHOT }) return
+        AttachmentEncoder.checkCanAdd(attachmentsState.value, payload.byteCount)?.let { err ->
+            attachmentStatusIsErrorState.value = true
+            screenshotStatusMessageState.value = err
+            return
+        }
+        val copy = preview.takeUnless { it.isRecycled }?.copy(Bitmap.Config.ARGB_8888, false)
+        attachmentsState.value = attachmentsState.value + ComposerAttachment.fromScreenshot(payload, copy)
         screenshotStatusMessageState.value = null
+        attachmentStatusIsErrorState.value = false
         ClientDiagnosticsReporter.report(
             source = "power_button_assist",
             code = "assist_screenshot_attached",
@@ -376,13 +395,26 @@ class ProactivePowerButtonSession(
         )
     }
 
-    private fun clearAttachedScreenshot() {
-        attachedScreenshotPreviewState.value?.let {
+    private fun removeAttachment(id: String) {
+        val current = attachmentsState.value
+        val removed = current.firstOrNull { it.id == id } ?: return
+        removed.previewBitmap?.let {
             if (!it.isRecycled && it !== availableScreenshotPreviewState.value) it.recycle()
         }
-        attachedScreenshotPreviewState.value = null
-        attachedScreenshotState.value = null
+        attachmentsState.value = current.filterNot { it.id == id }
         screenshotStatusMessageState.value = null
+        attachmentStatusIsErrorState.value = false
+    }
+
+    private fun clearAttachedItems() {
+        attachmentsState.value.forEach { item ->
+            item.previewBitmap?.let {
+                if (!it.isRecycled && it !== availableScreenshotPreviewState.value) it.recycle()
+            }
+        }
+        attachmentsState.value = emptyList()
+        screenshotStatusMessageState.value = null
+        attachmentStatusIsErrorState.value = false
     }
 
     private fun clearAvailableScreenshot() {
@@ -392,19 +424,70 @@ class ProactivePowerButtonSession(
     }
 
     private fun clearScreenshots() {
-        clearAttachedScreenshot()
+        clearAttachedItems()
         clearAvailableScreenshot()
         screenshotStatusMessageState.value = null
+        attachmentStatusIsErrorState.value = false
+    }
+
+    private fun handoffToAttachmentPicker(action: AttachmentPickerAction) {
+        if (textBusyState.value) return
+        if (attachmentsState.value.size >= ComposerAttachment.MAX_ATTACHMENTS) {
+            attachmentStatusIsErrorState.value = true
+            screenshotStatusMessageState.value = "Максимум ${ComposerAttachment.MAX_ATTACHMENTS} вложения в одном запросе."
+            return
+        }
+        closeDictation()
+        replySpeaker.stop()
+        val payload = AssistOverlayHandoff.Payload(
+            pickerAction = action,
+            draftText = draftState.value.text,
+            availableScreenshot = availableScreenshotState.value,
+            availableScreenshotPreview = availableScreenshotPreviewState.value
+                ?.takeUnless { it.isRecycled }
+                ?.copy(Bitmap.Config.ARGB_8888, false),
+            attachments = attachmentsState.value.map { it.copyPreviewForTransfer() },
+            previousInteractionId = previousInteractionIdState.value,
+            lastSubmittedPrompt = lastSubmittedPromptState.value,
+            textReply = textReplyState.value,
+            textToolBadge = textToolBadgeState.value,
+            textToolFailed = textToolFailedState.value
+        )
+        val handoffId = AssistOverlayHandoff.stage(payload)
+        ClientDiagnosticsReporter.report(
+            source = "power_button_assist",
+            code = "assist_attachment_handoff",
+            message = "Handing off overlay to QuickAssistOverlayActivity for attachment picker",
+            details = buildJsonObject {
+                put("picker_action", action.name.lowercase())
+                put("attachment_count", payload.attachments.size)
+                put("has_screen", payload.availableScreenshot != null)
+            }.toString(),
+            level = "info"
+        )
+        val intent = Intent(context, QuickAssistOverlayActivity::class.java)
+            .setAction(QuickAssistOverlayActivity.ACTION_HANDOFF_ATTACH)
+            .putExtra(QuickAssistOverlayActivity.EXTRA_HANDOFF_ID, handoffId)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val launched = runCatching { startAssistantActivity(intent) }.isSuccess ||
+            runCatching { context.startActivity(intent) }.isSuccess
+        if (!launched) {
+            AssistOverlayHandoff.clear()
+            attachmentStatusIsErrorState.value = true
+            screenshotStatusMessageState.value = "Не удалось открыть выбор вложений."
+            return
+        }
+        hide()
     }
 
     private fun submitTextTurn(overrideText: String? = null) {
         if (textBusyState.value) return
         val query = (overrideText ?: draftState.value.text).trim()
-        val image = attachedScreenshotState.value
-        if (query.isEmpty() && image == null) return
+        val currentAttachments = attachmentsState.value
+        if (query.isEmpty() && currentAttachments.isEmpty()) return
         closeDictation()
         replySpeaker.stop()
-        lastSubmittedPromptState.value = query.ifEmpty { "Вопрос по экрану" }
+        lastSubmittedPromptState.value = query.ifEmpty { AttachmentEncoder.defaultPromptForAttachments(currentAttachments) }
         draftState.value = VoiceDraftComposer.onSubmittedOrReset()
         textBusyState.value = true
         textToolBadgeState.value = null
@@ -418,7 +501,7 @@ class ProactivePowerButtonSession(
                     context = context.applicationContext,
                     restClient = restClient,
                     text = query,
-                    image = image,
+                    attachments = currentAttachments,
                     triggerSource = TriggerSource.ASSIST_OVERLAY,
                     previousInteractionId = previousInteractionIdState.value,
                     entrySource = "power_button_assist"
@@ -430,7 +513,7 @@ class ProactivePowerButtonSession(
                         previousInteractionIdState.value = outcome.interactionId ?: previousInteractionIdState.value
                         textToolBadgeState.value = outcome.toolBadge
                         textToolFailedState.value = outcome.warningMessage != null
-                        clearAttachedScreenshot()
+                        clearAttachedItems()
                     }
                     is AssistantTurnOutcome.Cancelled -> {
                         textReplyState.value = "Запрос отменён."

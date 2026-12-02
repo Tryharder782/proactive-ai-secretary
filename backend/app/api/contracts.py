@@ -5,7 +5,14 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator,
 
 from app.build_info import BuildInfo
 from app.config import MODEL_SUBAGENT_TUTOR
-from app.schemas.attachments import ImageMimeType, MAX_IMAGE_BASE64_CHARS, validate_image_attachment
+from app.schemas.attachments import (
+    ImageMimeType,
+    MAX_ATTACHMENTS_PER_TURN,
+    MAX_IMAGE_BASE64_CHARS,
+    TurnAttachmentRequest,
+    ValidatedAttachment,
+    validate_turn_attachments,
+)
 from app.schemas.persona import UserPersonaState
 from app.schemas.tools import EscalationLevelEnum, normalize_date_only_iso
 from app.services.recurrence import normalize_recurrence_rule
@@ -51,29 +58,51 @@ class VoiceTurnRequest(BaseModel):
     )
     image_base64: Optional[str] = Field(default=None, max_length=MAX_IMAGE_BASE64_CHARS)
     image_mime_type: Optional[ImageMimeType] = None
+    attachments: Optional[List[TurnAttachmentRequest]] = Field(default=None, max_length=MAX_ATTACHMENTS_PER_TURN)
     synthesize_reply_audio: Optional[bool] = Field(
         default=None, description="Override TTS synthesis for text-first turns when False."
     )
     _image_bytes: int = PrivateAttr(default=0)
+    _validated_attachments: tuple[ValidatedAttachment, ...] = PrivateAttr(default=())
 
     @model_validator(mode="after")
     def validate_multimodal_turn(self) -> "VoiceTurnRequest":
-        validated_image = validate_image_attachment(self.image_base64, self.image_mime_type)
-        if validated_image is not None:
-            self.image_base64, self.image_mime_type, self._image_bytes = validated_image  # type: ignore[assignment]
+        merged = validate_turn_attachments(self.image_base64, self.image_mime_type, self.attachments)
+        if self.image_base64 is not None and self.image_mime_type is not None and merged:
+            first = merged[0]
+            self.image_base64 = first.data_base64
+            self.image_mime_type = first.mime_type  # type: ignore[assignment]
+            self._image_bytes = first.byte_count
+        self._validated_attachments = merged
         cleaned = self.voice_transcript.strip()
-        if not cleaned and validated_image is None:
-            raise ValueError("voice_transcript must not be empty without an attached image")
-        self.voice_transcript = cleaned or "Посмотри на прикреплённое изображение и помоги с задачей."
+        if not cleaned and not merged:
+            raise ValueError("voice_transcript must not be empty without an attachment")
+        if cleaned:
+            self.voice_transcript = cleaned
+        elif len(merged) == 1 and merged[0].is_image:
+            self.voice_transcript = "Посмотри на прикреплённое изображение и помоги с задачей."
+        else:
+            self.voice_transcript = "Посмотри на прикреплённые вложения и помоги с задачей."
         return self
+
+    def validated_attachments(self) -> tuple[ValidatedAttachment, ...]:
+        return self._validated_attachments
 
     def validated_image(self) -> tuple[str, str] | None:
         if self.image_base64 and self.image_mime_type:
             return (self.image_base64, self.image_mime_type)
+        first_image = next((item for item in self._validated_attachments if item.is_image), None)
+        if first_image is not None:
+            return (first_image.data_base64, first_image.mime_type)
         return None
 
     def image_byte_count(self) -> int:
-        return self._image_bytes
+        if self._image_bytes:
+            return self._image_bytes
+        return sum(item.byte_count for item in self._validated_attachments if item.is_image)
+
+    def attachment_byte_count(self) -> int:
+        return sum(item.byte_count for item in self._validated_attachments)
 
 
 class AndroidAlarmDirective(BaseModel):

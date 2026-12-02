@@ -2,14 +2,16 @@ package ai.lifemanager.escalator.voice
 
 import ai.lifemanager.escalator.MainActivity
 import ai.lifemanager.escalator.R
+import ai.lifemanager.escalator.assist.AssistOverlayHandoff
 import ai.lifemanager.escalator.assist.AssistantComposerCard
 import ai.lifemanager.escalator.assist.AssistantTurnCoordinator
 import ai.lifemanager.escalator.assist.AssistantTurnOutcome
-import ai.lifemanager.escalator.ui.theme.AssistantTheme
+import ai.lifemanager.escalator.assist.AttachmentEncoder
+import ai.lifemanager.escalator.assist.AttachmentPickerAction
 import ai.lifemanager.escalator.assist.AttachedImagePayload
-import ai.lifemanager.escalator.assist.ImageAttachmentResult
-import ai.lifemanager.escalator.assist.ImageEncoder
+import ai.lifemanager.escalator.assist.ComposerAttachment
 import ai.lifemanager.escalator.assist.ReplySpeaker
+import ai.lifemanager.escalator.ui.theme.AssistantTheme
 import ai.lifemanager.escalator.config.AppConfig
 import ai.lifemanager.escalator.escalation.EscalationAlarmScheduler
 import ai.lifemanager.escalator.escalation.FullScreenLockActivity
@@ -56,9 +58,11 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private val settings by lazy { OnboardingSettings(this) }
     private val coreSetupComplete = mutableStateOf(false)
 
-    private val attachedImage = mutableStateOf<AttachedImagePayload?>(null)
-    private val previewBitmap = mutableStateOf<Bitmap?>(null)
+    private val availableScreenshot = mutableStateOf<AttachedImagePayload?>(null)
+    private val availableScreenshotPreview = mutableStateOf<Bitmap?>(null)
+    private val attachments = mutableStateOf<List<ComposerAttachment>>(emptyList())
     private val attachmentStatus = mutableStateOf<String?>(null)
+    private val attachmentStatusIsError = mutableStateOf(false)
     private val textBusy = mutableStateOf(false)
     private val textReply = mutableStateOf<String?>(null)
     private val toolBadge = mutableStateOf<String?>(null)
@@ -66,7 +70,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private val previousInteractionId = mutableStateOf<String?>(null)
     private val studyTaskId = mutableStateOf<String?>(null)
     private var submitJob: Job? = null
-    private var awaitingImagePicker = false
+    private var awaitingAttachmentPicker = false
     private var sessionGeneration = 0L
     private val sessionGenerationState = mutableLongStateOf(0L)
 
@@ -77,13 +81,29 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     private val isSpeakingReply = mutableStateOf(false)
     private val replySpeaker by lazy { ReplySpeaker(applicationContext) { isSpeakingReply.value = it } }
 
-    private val pickMedia = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        awaitingImagePicker = false
-        if (uri == null) {
-            attachmentStatus.value = "Выбор изображения отменён."
-            ClientDiagnosticsReporter.report("quick_assist", "image_picker_cancelled", "Cancelled picker", level = "info")
+    private val pickMedia = registerForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(ComposerAttachment.MAX_ATTACHMENTS)
+    ) { uris ->
+        awaitingAttachmentPicker = false
+        if (uris.isEmpty()) {
+            attachmentStatus.value = null
+            attachmentStatusIsError.value = false
+            ClientDiagnosticsReporter.report("quick_assist", "image_picker_cancelled", "Cancelled media picker", level = "info")
         } else {
-            attachUri(uri)
+            attachUris(uris)
+        }
+    }
+
+    private val pickDocuments = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        awaitingAttachmentPicker = false
+        if (uris.isEmpty()) {
+            attachmentStatus.value = null
+            attachmentStatusIsError.value = false
+            ClientDiagnosticsReporter.report("quick_assist", "file_picker_cancelled", "Cancelled file picker", level = "info")
+        } else {
+            attachUris(uris)
         }
     }
 
@@ -93,7 +113,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         ClientDiagnosticsReporter.init(applicationContext)
         ClientDiagnosticsReporter.installCrashHandler()
         refreshSetupStatus(intent)
-        if (shouldAutoStartDictation(intent)) {
+        val handledHandoff = applyHandoffIfPresent(intent)
+        if (!handledHandoff && shouldAutoStartDictation(intent)) {
             startDictation()
         }
         setContent {
@@ -118,22 +139,26 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                                 color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        val currentAttachments = attachments.value
+                        val hasScreen = availableScreenshot.value != null
                         AssistantComposerCard(
                             text = draft.text,
                             onTextChange = ::handleUserTextChanged,
-                            attachedImage = attachedImage.value,
-                            previewBitmap = previewBitmap.value,
+                            attachments = currentAttachments,
                             attachmentStatus = attachmentStatus.value,
+                            attachmentStatusIsError = attachmentStatusIsError.value,
                             busy = textBusy.value,
                             reply = textReply.value,
                             toolBadge = toolBadge.value,
                             isToolError = toolError.value,
                             hasActiveSession = previousInteractionId.value != null,
                             studyTaskId = studyTaskId.value,
-                            primaryAttachLabel = "Фото / скриншот",
+                            primaryAttachLabel = "Прикрепить фото или файл",
                             onFieldFocused = ::pauseDictationForTyping,
-                            onAttachAction = ::launchPicker,
-                            onClearAttachment = ::clearAttachment,
+                            onPickMedia = ::launchMediaPicker,
+                            onPickFiles = ::launchFilePicker,
+                            onRemoveAttachment = ::removeAttachment,
+                            onAttachmentMenuOpened = ::pauseDictationForTyping,
                             onSubmit = { submitText() },
                             onCancel = ::cancelSubmit,
                             onResetSession = {
@@ -145,6 +170,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                                 textReply.value = null
                                 studyTaskId.value = null
                                 attachmentStatus.value = null
+                                attachmentStatusIsError.value = false
                             },
                             onOpenStudySprint = ::openStudySprint,
                             isListening = draft.isListening,
@@ -156,6 +182,13 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                             isSpeakingReply = isSpeakingReply.value,
                             onToggleSpeakReply = { textReply.value?.let(replySpeaker::toggle) },
                             lastSubmittedPrompt = lastSubmittedPrompt.value,
+                            screenChipLabel = if (hasScreen && currentAttachments.none { it.source == ComposerAttachment.Source.SCREENSHOT }) {
+                                "Спросить об экране"
+                            } else {
+                                null
+                            },
+                            screenChipPreview = availableScreenshotPreview.value,
+                            onAttachScreenChip = if (hasScreen) ::attachCapturedScreenshot else null,
                             modifier = Modifier.weight(1f, fill = fillExpanded),
                             fillAvailableHeight = fillExpanded
                         )
@@ -182,7 +215,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         closeDictation()
         setIntent(intent)
         refreshSetupStatus(intent)
-        if (shouldAutoStartDictation(intent)) {
+        val handledHandoff = applyHandoffIfPresent(intent)
+        if (!handledHandoff && shouldAutoStartDictation(intent)) {
             startDictation()
         }
     }
@@ -199,7 +233,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (!awaitingImagePicker && !isChangingConfigurations) {
+        if (!awaitingAttachmentPicker && !isChangingConfigurations) {
             resetOverlayState()
         }
         super.onStop()
@@ -211,7 +245,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         submitJob?.cancel()
         closeDictation()
         replySpeaker.close()
-        clearAttachment()
+        clearAttachments()
+        clearAvailableScreenshot()
         super.onDestroy()
     }
 
@@ -231,7 +266,8 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         textBusy.value = false
         draftState.value = VoiceDraftComposer.onSubmittedOrReset()
         lastSubmittedPrompt.value = null
-        clearAttachment()
+        clearAttachments()
+        clearAvailableScreenshot()
         textReply.value = null
         toolBadge.value = null
         toolError.value = false
@@ -255,57 +291,162 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         )
     }
 
-    private fun launchPicker() {
-        if (textBusy.value) return
+    private fun applyHandoffIfPresent(incoming: Intent?): Boolean {
+        if (incoming?.action != ACTION_HANDOFF_ATTACH) return false
+        val handoff = AssistOverlayHandoff.consume(incoming.getStringExtra(EXTRA_HANDOFF_ID))
+        if (handoff == null) {
+            ClientDiagnosticsReporter.report("quick_assist", "handoff_missing_or_expired", "Attachment handoff missing or expired", level = "info")
+            return false
+        }
+        if (handoff.draftText.isNotBlank()) {
+            draftState.value = VoiceDraftComposer.onUserTextChanged(VoiceDraftComposer.State(), handoff.draftText)
+        }
+        availableScreenshot.value = handoff.availableScreenshot
+        availableScreenshotPreview.value = handoff.availableScreenshotPreview
+        attachments.value = handoff.attachments
+        previousInteractionId.value = handoff.previousInteractionId
+        lastSubmittedPrompt.value = handoff.lastSubmittedPrompt
+        textReply.value = handoff.textReply
+        toolBadge.value = handoff.textToolBadge
+        toolError.value = handoff.textToolFailed
+        awaitingAttachmentPicker = true
+        window.decorView.post {
+            when (handoff.pickerAction) {
+                AttachmentPickerAction.MEDIA -> launchMediaPicker()
+                AttachmentPickerAction.FILE -> launchFilePicker()
+            }
+        }
+        return true
+    }
+
+    private fun launchMediaPicker() {
+        if (textBusy.value) {
+            awaitingAttachmentPicker = false
+            return
+        }
+        if (attachments.value.size >= ComposerAttachment.MAX_ATTACHMENTS) {
+            awaitingAttachmentPicker = false
+            attachmentStatus.value = "Максимум ${ComposerAttachment.MAX_ATTACHMENTS} вложения в одном запросе."
+            attachmentStatusIsError.value = true
+            return
+        }
+        closeDictation()
         try {
-            awaitingImagePicker = true
+            awaitingAttachmentPicker = true
             pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } catch (_: ActivityNotFoundException) {
-            awaitingImagePicker = false
+            awaitingAttachmentPicker = false
             attachmentStatus.value = "На устройстве не найден системный выбор изображений."
+            attachmentStatusIsError.value = true
             ClientDiagnosticsReporter.report("quick_assist", "image_picker_unavailable", "No photo picker", level = "warning")
         }
     }
 
-    private fun attachUri(uri: Uri) {
+    private fun launchFilePicker() {
+        if (textBusy.value) {
+            awaitingAttachmentPicker = false
+            return
+        }
+        if (attachments.value.size >= ComposerAttachment.MAX_ATTACHMENTS) {
+            awaitingAttachmentPicker = false
+            attachmentStatus.value = "Максимум ${ComposerAttachment.MAX_ATTACHMENTS} вложения в одном запросе."
+            attachmentStatusIsError.value = true
+            return
+        }
+        closeDictation()
+        try {
+            awaitingAttachmentPicker = true
+            pickDocuments.launch(arrayOf("*/*"))
+        } catch (_: ActivityNotFoundException) {
+            awaitingAttachmentPicker = false
+            attachmentStatus.value = "На устройстве не найден системный выбор файлов."
+            attachmentStatusIsError.value = true
+            ClientDiagnosticsReporter.report("quick_assist", "file_picker_unavailable", "No document picker", level = "warning")
+        }
+    }
+
+    private fun attachUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         textBusy.value = true
-        attachmentStatus.value = "Подготовка изображения..."
+        attachmentStatus.value = "Подготовка вложений…"
+        attachmentStatusIsError.value = false
+        val existing = attachments.value
+        val requestGen = sessionGeneration
         lifecycleScope.launch {
             try {
-                when (
-                    val result = withContext(Dispatchers.Default) {
-                        ImageEncoder.decodeUriAndEncode(applicationContext, uri, "quick_assist")
-                    }
-                ) {
-                    is ImageAttachmentResult.Ready -> {
-                        clearAttachment()
-                        attachedImage.value = result.payload
-                        previewBitmap.value = result.preview
-                        attachmentStatus.value = null
-                    }
-                    is ImageAttachmentResult.Failed -> attachmentStatus.value = result.message
+                val batch = withContext(Dispatchers.Default) {
+                    AttachmentEncoder.encodeBatch(applicationContext, uris, existing, "quick_assist")
                 }
+                if (requestGen != sessionGeneration) {
+                    batch.added.forEach { item ->
+                        item.previewBitmap?.let { if (!it.isRecycled) it.recycle() }
+                    }
+                    return@launch
+                }
+                if (batch.added.isNotEmpty()) {
+                    attachments.value = attachments.value + batch.added
+                }
+                attachmentStatus.value = batch.firstError
+                attachmentStatusIsError.value = batch.firstError != null
             } finally {
-                textBusy.value = false
+                if (requestGen == sessionGeneration) {
+                    textBusy.value = false
+                }
             }
         }
     }
 
-    private fun clearAttachment() {
-        previewBitmap.value?.let { if (!it.isRecycled) it.recycle() }
-        previewBitmap.value = null
-        attachedImage.value = null
+    private fun attachCapturedScreenshot() {
+        val payload = availableScreenshot.value ?: return
+        val preview = availableScreenshotPreview.value ?: return
+        if (attachments.value.any { it.source == ComposerAttachment.Source.SCREENSHOT }) return
+        AttachmentEncoder.checkCanAdd(attachments.value, payload.byteCount)?.let { err ->
+            attachmentStatus.value = err
+            attachmentStatusIsError.value = true
+            return
+        }
+        val copy = preview.takeUnless { it.isRecycled }?.copy(Bitmap.Config.ARGB_8888, false)
+        attachments.value = attachments.value + ComposerAttachment.fromScreenshot(payload, copy)
         attachmentStatus.value = null
+        attachmentStatusIsError.value = false
+    }
+
+    private fun removeAttachment(id: String) {
+        val current = attachments.value
+        val removed = current.firstOrNull { it.id == id } ?: return
+        removed.previewBitmap?.let {
+            if (!it.isRecycled && it !== availableScreenshotPreview.value) it.recycle()
+        }
+        attachments.value = current.filterNot { it.id == id }
+        attachmentStatus.value = null
+        attachmentStatusIsError.value = false
+    }
+
+    private fun clearAttachments() {
+        attachments.value.forEach { item ->
+            item.previewBitmap?.let {
+                if (!it.isRecycled && it !== availableScreenshotPreview.value) it.recycle()
+            }
+        }
+        attachments.value = emptyList()
+        attachmentStatus.value = null
+        attachmentStatusIsError.value = false
+    }
+
+    private fun clearAvailableScreenshot() {
+        availableScreenshotPreview.value?.let { if (!it.isRecycled) it.recycle() }
+        availableScreenshotPreview.value = null
+        availableScreenshot.value = null
     }
 
     private fun submitText(overrideText: String? = null) {
         if (textBusy.value) return
-        val image = attachedImage.value
+        val currentAttachments = attachments.value
         val query = (overrideText ?: draftState.value.text).trim()
-        if (query.isEmpty() && image == null) return
+        if (query.isEmpty() && currentAttachments.isEmpty()) return
         closeDictation()
         replySpeaker.stop()
-        lastSubmittedPrompt.value = query.ifEmpty { "Вопрос по изображению" }
+        lastSubmittedPrompt.value = query.ifEmpty { AttachmentEncoder.defaultPromptForAttachments(currentAttachments) }
         draftState.value = VoiceDraftComposer.onSubmittedOrReset()
         textBusy.value = true
         toolBadge.value = null
@@ -319,7 +460,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                     context = applicationContext,
                     restClient = restClient,
                     text = query,
-                    image = image,
+                    attachments = currentAttachments,
                     triggerSource = TriggerSource.ASSIST_OVERLAY,
                     previousInteractionId = previousInteractionId.value,
                     entrySource = "quick_assist"
@@ -332,7 +473,7 @@ class QuickAssistOverlayActivity : ComponentActivity() {
                         toolBadge.value = outcome.toolBadge
                         toolError.value = outcome.warningMessage != null
                         if (outcome.studyTaskId != null) studyTaskId.value = outcome.studyTaskId
-                        clearAttachment()
+                        clearAttachments()
                     }
                     is AssistantTurnOutcome.Cancelled -> textReply.value = "Запрос отменён."
                     is AssistantTurnOutcome.Failed -> {
@@ -481,5 +622,10 @@ class QuickAssistOverlayActivity : ComponentActivity() {
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, R.string.assist_settings_unavailable, Toast.LENGTH_LONG).show()
         }
+    }
+
+    companion object {
+        const val ACTION_HANDOFF_ATTACH = "ai.lifemanager.escalator.ACTION_HANDOFF_ATTACH"
+        const val EXTRA_HANDOFF_ID = "extra_handoff_id"
     }
 }

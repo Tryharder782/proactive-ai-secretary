@@ -18,25 +18,28 @@ object AssistantTurnCoordinator {
         context: Context,
         restClient: BackendOrchestratorRestClient,
         text: String,
-        image: AttachedImagePayload?,
+        attachments: List<ComposerAttachment> = emptyList(),
         triggerSource: TriggerSource,
         previousInteractionId: String?,
         entrySource: String
     ): AssistantTurnOutcome {
         val trimmed = text.trim()
-        if (trimmed.isEmpty() && image == null) {
-            return AssistantTurnOutcome.Failed("Введите вопрос или прикрепите изображение.")
+        if (trimmed.isEmpty() && attachments.isEmpty()) {
+            return AssistantTurnOutcome.Failed("Введите вопрос или прикрепите вложение.")
         }
         val startedMs = System.currentTimeMillis()
+        val hasImage = attachments.any { it.isImage() }
+        val totalBytes = attachments.sumOf { it.byteCount }
         ClientDiagnosticsReporter.report(
             source = entrySource,
             code = "assistant_submit_started",
-            message = "Submitted assistant text/screenshot turn",
+            message = "Submitted assistant multimodal turn",
             details = buildJsonObject {
                 put("trigger_source", triggerSource.name.lowercase())
                 put("text_len", trimmed.length)
-                put("has_image", image != null)
-                put("image_bytes", image?.byteCount ?: 0)
+                put("has_image", hasImage)
+                put("attachment_count", attachments.size)
+                put("attachment_bytes", totalBytes)
                 put("has_session_id", previousInteractionId != null)
             }.toString(),
             level = "info"
@@ -46,7 +49,7 @@ object AssistantTurnCoordinator {
                 context = context,
                 restClient = restClient,
                 transcript = trimmed,
-                image = image,
+                attachments = attachments,
                 triggerSource = triggerSource,
                 previousInteractionId = previousInteractionId,
                 entrySource = entrySource,
@@ -59,7 +62,8 @@ object AssistantTurnCoordinator {
                 message = "In-flight assistant request cancelled by user or lifecycle",
                 details = buildJsonObject {
                     put("elapsed_ms", System.currentTimeMillis() - startedMs)
-                    put("has_image", image != null)
+                    put("has_image", hasImage)
+                    put("attachment_count", attachments.size)
                 }.toString(),
                 level = "info"
             )
@@ -71,20 +75,21 @@ object AssistantTurnCoordinator {
         context: Context,
         restClient: BackendOrchestratorRestClient,
         transcript: String,
-        image: AttachedImagePayload?,
+        attachments: List<ComposerAttachment>,
         triggerSource: TriggerSource,
         previousInteractionId: String?,
         entrySource: String,
         startedMs: Long
     ): AssistantTurnOutcome {
+        val dtos = attachments.map { it.toRequestDto() }.takeIf { it.isNotEmpty() }
+        val hasImage = attachments.any { it.isImage() }
         val firstAttempt = AndroidVoiceTurnClient.send(
             context = context,
             client = restClient,
             transcript = transcript,
             triggerSource = triggerSource,
             previousInteractionId = previousInteractionId,
-            imageBase64 = image?.base64,
-            imageMimeType = image?.mimeType,
+            attachments = dtos,
             synthesizeReplyAudio = false
         )
         val turn = if (
@@ -105,8 +110,7 @@ object AssistantTurnCoordinator {
                 transcript = transcript,
                 triggerSource = triggerSource,
                 previousInteractionId = null,
-                imageBase64 = image?.base64,
-                imageMimeType = image?.mimeType,
+                attachments = dtos,
                 synthesizeReplyAudio = false
             )
         } else {
@@ -127,7 +131,8 @@ object AssistantTurnCoordinator {
                     entrySource = entrySource,
                     route = "orchestrator",
                     startedMs = startedMs,
-                    hasImage = image != null,
+                    hasImage = hasImage,
+                    attachmentCount = attachments.size,
                     alarmCount = alarmCount,
                     hasWarning = turn.warning != null
                 )
@@ -199,6 +204,7 @@ object AssistantTurnCoordinator {
         route: String,
         startedMs: Long,
         hasImage: Boolean,
+        attachmentCount: Int,
         alarmCount: Int,
         hasWarning: Boolean
     ) {
@@ -210,6 +216,7 @@ object AssistantTurnCoordinator {
                 put("route", route)
                 put("elapsed_ms", System.currentTimeMillis() - startedMs)
                 put("has_image", hasImage)
+                put("attachment_count", attachmentCount)
                 put("alarm_count", alarmCount)
                 put("has_warning", hasWarning)
             }.toString(),

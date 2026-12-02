@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from functools import lru_cache
@@ -13,6 +14,8 @@ from uuid import uuid4
 
 from google import genai
 from google.genai import types
+
+from app.schemas.attachments import ValidatedAttachment
 
 from app.services.usage import UsageMeter
 from app.services.usage_ledger import (
@@ -96,12 +99,50 @@ def _build_thinking_config(level: str | None) -> types.ThinkingConfig | None:
     return types.ThinkingConfig(thinking_level=mapped)
 
 
-def build_genai_user_content(text: str, image: tuple[str, str] | None = None) -> types.Content:
-    """Build a standard user Content item with optional inline image bytes."""
-    parts: list[types.Part] = [types.Part.from_text(text=text)]
-    if image is not None:
+def build_genai_user_content(
+    text: str,
+    image: tuple[str, str] | None = None,
+    *,
+    attachments: Sequence[ValidatedAttachment] | None = None,
+) -> types.Content:
+    """Build a standard user Content item with optional inline images, PDFs, and UTF-8 text files."""
+    resolved: list[ValidatedAttachment] = []
+    if attachments:
+        resolved.extend(attachments)
+    elif image is not None:
         image_b64, mime_type = image
-        parts.append(types.Part.from_bytes(data=base64.b64decode(image_b64), mime_type=mime_type))
+        resolved.append(
+            ValidatedAttachment(
+                data_base64=image_b64,
+                mime_type=mime_type,
+                byte_count=0,
+                filename=None,
+            )
+        )
+
+    binary_manifest = [
+        f"{idx}. {att.filename} ({att.mime_type})"
+        for idx, att in enumerate(resolved, start=1)
+        if not att.is_text and att.filename
+    ]
+    text_body = (
+        f"{text}\n<ATTACHED_FILES>{'; '.join(binary_manifest)}</ATTACHED_FILES>"
+        if binary_manifest
+        else text
+    )
+    parts: list[types.Part] = [types.Part.from_text(text=text_body)]
+    for att in resolved:
+        raw = base64.b64decode(att.data_base64)
+        if att.is_text:
+            decoded = raw.decode("utf-8").lstrip("\ufeff")
+            safe_name = (att.filename or "file.txt").replace('"', "'")
+            parts.append(
+                types.Part.from_text(
+                    text=f'<ATTACHED_FILE name="{safe_name}" mime="{att.mime_type}">\n{decoded}\n</ATTACHED_FILE>'
+                )
+            )
+        else:
+            parts.append(types.Part.from_bytes(data=raw, mime_type=att.mime_type))
     return types.Content(role="user", parts=parts)
 
 
