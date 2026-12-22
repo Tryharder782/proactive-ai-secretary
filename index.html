@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<title>Скачать приложение</title>
+<style>:root{color-scheme:light dark}body{font:18px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.25rem}
+progress{width:100%}a.b{display:inline-block;padding:.8rem 1.2rem;border-radius:.7rem;background:#1f5fd0;color:#fff;text-decoration:none}[hidden]{display:none!important}</style>
+</head><body><h1>Версия 17</h1><p id="s" role="status">Загружаю…</p><progress id="p" max="1" value="0"></progress>
+<p><a id="d" class="b" hidden>Скачать ещё раз</a></p>
+<script>
+(async()=>{const s=document.getElementById('s'),p=document.getElementById('p'),d=document.getElementById('d');
+try{
+ const h=location.hash.slice(1);
+ if(!/^[A-Za-z0-9_-]{43}$/.test(h)){p.hidden=true;s.textContent='Нужна полная ссылка с ключом после знака #.';return}
+ const raw=Uint8Array.from(atob(h.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0));
+ const r=await fetch('app-17.bin');if(!r.ok)throw new Error('HTTP '+r.status);
+ const total=+r.headers.get('content-length')||0,parts=[];let n=0;const rd=r.body.getReader();
+ for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);n+=value.length;if(total)p.value=Math.min(1,n/total)}
+ const buf=new Uint8Array(await new Blob(parts).arrayBuffer());
+ s.textContent='Расшифровываю…';
+ const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
+ const apk=await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.subarray(0,12)},key,buf.subarray(12));
+ d.href=URL.createObjectURL(new Blob([apk],{type:'application/vnd.android.package-archive'}));
+ d.download='assistant-secretary-17.apk';d.hidden=false;p.hidden=true;
+ s.textContent='Готово. Скачивание началось. Если нет, нажмите кнопку.';d.click();
+}catch(e){p.hidden=true;s.textContent=e.name==='OperationError'?'Ключ в ссылке не подходит. Проверьте, что она скопирована целиком.':'Не получилось: '+e.message+'. Обновите страницу.'}
+})();
+</script></body></html>
